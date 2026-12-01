@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { buildM3UContent, buildPlayerArguments, buildPlayerProtocolUrl, extractDirectStreamUrl, prepareExternalPlayerHandoff } from '../src/lib/externalPlayer.ts';
+
+const source = 'https://media.example/video.mp4?signature=a%2Bb%2520c';
+const relay = '/api/streamProxy?' + new URLSearchParams({ url: source });
+const meta = {
+  url: relay, title: 'A title\n#EXTVLCOPT:test', currentTime: 12.8,
+  subtitleUrl: 'https://sub.example/English%20CC.vtt',
+  requestHeaders: { 'User-Agent': 'Nuvio test', Referer: 'https://media.example/', Origin: 'https://media.example', Cookie: 'private' },
+};
+
+test('handoff preserves the exact signed upstream URL', () => {
+  assert.equal(extractDirectStreamUrl(relay), source);
+  assert.equal(buildPlayerProtocolUrl('mpv', { url: source }), 'mpv://' + source);
+  assert.equal(buildPlayerProtocolUrl('mpv', { url: 'blob:https://nuvio.example/id' }), '');
+  assert.equal(extractDirectStreamUrl('https://api.torbox.app/v1/api/webdl/requestdl?token=private'), '');
+});
+
+test('the browser is muted and paused before handoff and a live position of zero wins', () => {
+  const browserPlayer = {
+    currentTime: 0,
+    muted: false,
+    pause() {
+      assert.equal(this.muted, true);
+      this.currentTime = 1;
+    },
+  };
+  assert.deepEqual(prepareExternalPlayerHandoff(meta, browserPlayer), { ...meta, currentTime: 0 });
+  assert.equal(browserPlayer.currentTime, 1);
+  assert.deepEqual(prepareExternalPlayerHandoff(meta, null), meta);
+});
+
+test('mpv arguments include title, resume, captions and supported provider headers', () => {
+  const args = buildPlayerArguments('mpv', meta);
+  assert.ok(args.includes('--start=12'));
+  assert.ok(args.includes('--sub-file=https://sub.example/English%20CC.vtt'));
+  assert.ok(args.includes('--referrer=https://media.example/'));
+  assert.ok(args.includes('--http-header-fields-append=Origin: https://media.example'));
+  assert.ok(args.every(arg => !arg.includes('private') && !arg.includes('\n')));
+  assert.deepEqual(args.slice(-2), ['--', source]);
+});
+
+test('VLC playlist keeps its supported request context and cannot inject playlist lines', () => {
+  const playlist = buildM3UContent(meta);
+  assert.match(playlist, /#EXTVLCOPT:start-time=12/);
+  assert.match(playlist, /#EXTVLCOPT:http-user-agent=Nuvio test/);
+  assert.match(playlist, /#EXTVLCOPT:input-slave=https:\/\/sub.example\/English%20CC.vtt/);
+  assert.doesNotMatch(playlist, /^#EXTVLCOPT:test/m);
+  assert.equal(playlist.trimEnd().split('\n').at(-1), source);
+  const args = buildPlayerArguments('vlc', meta);
+  assert.equal(args[0], source);
+  assert.ok(args.includes(':http-referrer=https://media.example/'));
+});
