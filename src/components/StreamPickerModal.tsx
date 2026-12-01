@@ -1,0 +1,376 @@
+"use client";
+
+import React, { useState, useEffect, useRef } from "react";
+import { TMDBMovie, fetchExternalIds, resolveStremioIdToMovie } from "@/lib/tmdb";
+import { canRequestAddonStreams, StreamItem, fetchUserAddons, fetchStreamsFromAddon } from "@/lib/addonService";
+import {
+  fetchPlugins,
+  getPluginsEnabledGlobal,
+  getGroupPluginsByRepo,
+  loadScraperSettings,
+} from "@/lib/plugins";
+import { config } from "@/lib/config";
+import { executeScraper } from "@/lib/pluginRuntime";
+import { useDialogFocus } from "@/lib/useDialogFocus";
+import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
+import { useProfiles } from "@/lib/useProfiles";
+import { orderStreamAddons, settleStreamSource, type StreamSource } from "@/lib/streamPickerState";
+
+interface StreamPickerModalProps {
+  tmdbId: number | string;
+  type: string;
+  season?: number;
+  episode?: number;
+  onClose: () => void;
+  onPlayStream: (stream: StreamItem) => void;
+}
+
+export default function StreamPickerModal({ tmdbId, type: mediaType, season, episode, onClose, onPlayStream }: StreamPickerModalProps) {
+  useLockBodyScroll(true);
+  const panel = useDialogFocus(true, onClose);
+  const resultsPanel = useRef<HTMLDivElement>(null);
+  const { activeProfileId, loading: profilesLoading } = useProfiles();
+  const [sources, setSources] = useState<StreamSource[]>([]);
+  const [loadingAddons, setLoadingAddons] = useState(true);
+  const [loadingPlugins, setLoadingPlugins] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const [movieData, setMovieData] = useState<TMDBMovie | null>(null);
+  const streamProxyEnabled = config.streamProxyEnabled;
+  const isSeries = mediaType === "tv" || mediaType === "series" || !!season;
+
+  useEffect(() => {
+    if (profilesLoading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const pluginsEnabled = getPluginsEnabledGlobal();
+    setSources([]);
+    setLoadingAddons(true);
+    setLoadingPlugins(pluginsEnabled);
+    setErrors([]);
+    setSelectedSourceId(null);
+    setMovieData(null);
+
+    if (!tmdbId || tmdbId === "NaN") {
+      setErrors(["Invalid metadata ID."]);
+      setLoadingAddons(false);
+      setLoadingPlugins(false);
+      return;
+    }
+
+    const type = isSeries ? "tv" : "movie";
+    const addonMediaType = isSeries ? "series" : "movie";
+    const safeSeason = season ?? 1;
+    const safeEpisode = episode ?? 1;
+    const providedImdbId = typeof tmdbId === "string" && tmdbId.startsWith("tt") ? tmdbId : null;
+    const imdbId = providedImdbId
+      ? Promise.resolve(providedImdbId)
+      : fetchExternalIds(tmdbId, type).then((ids) => ids?.imdb_id ?? null).catch(() => null);
+
+    void resolveStremioIdToMovie(providedImdbId ?? `tmdb:${tmdbId}`, type).then((meta) => {
+      if (!signal.aborted && meta) setMovieData(meta);
+    }).catch(() => {});
+
+    const finish = (id: string, streams: StreamItem[] | null) => {
+      if (!signal.aborted) setSources((current) => settleStreamSource(current, id, streams));
+    };
+    const register = (items: Array<{ id: string; name: string }>, prepend = false) => {
+      const pending = items.map((item): StreamSource => ({ ...item, status: "loading", streams: [] }));
+      setSources((current) => prepend ? [...pending, ...current] : [...current, ...pending]);
+    };
+
+    async function loadAddons() {
+      try {
+        const addons = orderStreamAddons(await fetchUserAddons(activeProfileId)).filter(canRequestAddonStreams);
+        if (signal.aborted) return;
+        const entries = addons.map((addon) => ({ addon, id: `addon:${addon.url}`, name: addon.name }));
+        register(entries.map(({ id, name }) => ({ id, name })), true);
+        setLoadingAddons(false);
+        if (!entries.length) return;
+
+        const baseId = await imdbId ?? `tmdb:${tmdbId}`;
+        if (signal.aborted) return;
+        const videoId = isSeries ? `${baseId}:${safeSeason}:${safeEpisode}` : baseId;
+        await Promise.all(entries.map(async ({ addon, id }) => {
+          try {
+            const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(18000)]);
+            const streams = await fetchStreamsFromAddon(addon, addonMediaType, videoId, requestSignal);
+            const forceProxy = /pengu/i.test(addon.name + addon.url);
+            finish(id, streams.map((stream) => ({
+              ...stream,
+              addonName: addon.name,
+              proxy: streamProxyEnabled && (forceProxy || stream.proxy),
+            })));
+          } catch {
+            finish(id, null);
+          }
+        }));
+      } catch {
+        if (signal.aborted) return;
+        setErrors((current) => [...current, "Couldn’t load your installed add-ons."]);
+        setLoadingAddons(false);
+      }
+    }
+
+    async function loadPlugins() {
+      try {
+        const repos = orderStreamAddons(await fetchPlugins());
+        if (signal.aborted) return;
+        const groupByRepo = getGroupPluginsByRepo();
+        const entries = repos.filter((repo) => repo.enabled).flatMap((repo) => {
+          const scrapers = (repo.scrapers ?? []).filter(
+            (scraper) => scraper.enabled && (!scraper.supportedTypes || scraper.supportedTypes.includes(type)),
+          );
+          return groupByRepo
+            ? scrapers.length ? [{ repo, scrapers, id: `repo:${repo.url}`, name: repo.name }] : []
+            : scrapers.map((scraper) => ({
+              repo, scrapers: [scraper], id: `scraper:${repo.url}:${scraper.id}`, name: scraper.name,
+            }));
+        });
+        register(entries.map(({ id, name }) => ({ id, name })));
+        setLoadingPlugins(false);
+        if (!entries.length) return;
+
+        const imdb = await imdbId;
+        if (signal.aborted) return;
+        await Promise.all(entries.map(async ({ repo, scrapers, id, name }) => {
+          const batches = await Promise.allSettled(scrapers.map(async (scraper) => {
+            const usesTmdb = ["anikototv", "hianime", "animepahe", "allanime", "anikoto"].includes(scraper.id);
+            const results = await executeScraper(
+              repo.url, scraper.filename, usesTmdb ? String(tmdbId) : imdb ?? String(tmdbId),
+              type, safeSeason, safeEpisode, scraper.id, loadScraperSettings(scraper.id),
+            );
+            return results.map((result): StreamItem => {
+              const title = result.title || result.name || `Stream from ${scraper.name}`;
+              return {
+                name: title,
+                title,
+                description: [
+                  result.quality, result.size, result.language && `Lang: ${result.language}`,
+                  result.seeders !== undefined && `Seeders: ${result.seeders}`,
+                ].filter(Boolean).join(" | ") || result.provider || scraper.name,
+                url: result.url,
+                infoHash: result.infoHash,
+                addonName: name,
+                addonUrl: repo.url,
+                headers: result.headers,
+                subtitles: result.subtitles,
+                proxy: streamProxyEnabled,
+              };
+            });
+          }));
+          const streams = batches.flatMap((batch) => batch.status === "fulfilled" ? batch.value : []);
+          finish(id, !streams.length && batches.some((batch) => batch.status === "rejected") ? null : streams);
+        }));
+      } catch {
+        if (signal.aborted) return;
+        setErrors((current) => [...current, "Couldn’t load your plugins."]);
+        setLoadingPlugins(false);
+      }
+    }
+
+    void loadAddons();
+    if (pluginsEnabled) void loadPlugins();
+    return () => controller.abort();
+  }, [activeProfileId, tmdbId, isSeries, season, episode, streamProxyEnabled, profilesLoading]);
+
+  const listedSources = loadingAddons ? [] : sources;
+  const selectedSource = listedSources.find((source) => source.id === selectedSourceId);
+  const visibleSources = selectedSource ? [selectedSource] : listedSources;
+  const pending = visibleSources.filter((source) => source.status === "loading").length;
+  const discovering = !selectedSource && (loadingAddons || loadingPlugins);
+  const loading = discovering || pending > 0;
+  const failed = visibleSources.filter((source) => source.status === "failed").length;
+  const streamCount = visibleSources.reduce((count, source) => count + source.streams.length, 0);
+  const hasStreams = streamCount > 0;
+  const chooseSource = (sourceId: string | null) => {
+    setSelectedSourceId(sourceId);
+    if (resultsPanel.current) resultsPanel.current.scrollTop = 0;
+  };
+
+  const modalContent = (
+    <div
+      className="modal-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4 overscroll-contain"
+      style={{ background: "rgba(0,0,0,0.85)", overscrollBehavior: "contain" }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stream-picker-title"
+        tabIndex={-1}
+        className="slide-up relative bg-[#1a1a1a] rounded-2xl overflow-hidden w-full max-w-xl max-h-[85dvh] flex flex-col shadow-2xl border border-white/10 overscroll-contain"
+        style={{ overscrollBehavior: "contain" }}
+      >
+        
+        {/* Header */}
+        <div className="p-5 border-b border-white/10 flex justify-between items-center">
+          <div>
+            <h2 id="stream-picker-title" className="text-xl font-bold text-white line-clamp-1">{movieData ? movieData.title || movieData.name : "Select Stream"}</h2>
+            <p className="text-[#888] text-sm mt-1">
+              {movieData 
+                ? (isSeries && season && episode ? `S${season} E${episode}` : (movieData.release_date || movieData.first_air_date || "").split("-")[0]) 
+                : "Stream Selection" + (isSeries && season && episode ? ` - S${season} E${episode}` : "")}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close stream picker"
+            className="size-11 shrink-0 bg-white/5 hover:bg-white/10 rounded-full flex items-center justify-center text-white transition-colors"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="shrink-0 border-b border-white/10 px-4 sm:px-5">
+          <div role="group" aria-label="Stream add-ons" className="-mx-1 flex gap-2 overflow-x-auto px-1 py-2 [scrollbar-color:#595959_transparent] [scrollbar-width:thin]">
+            <button
+              type="button"
+              aria-pressed={!selectedSource}
+              onClick={() => chooseSource(null)}
+              className={`nuvio-press shrink-0 rounded-full px-4 min-h-10 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white ${!selectedSource ? "bg-white text-black focus-visible:outline-black" : "bg-white/10 text-white/75 hover:bg-white/15"}`}
+            >
+              <span>All</span>
+            </button>
+            {listedSources.map((source) => (
+              <button
+                key={source.id}
+                type="button"
+                aria-pressed={source.id === selectedSourceId}
+                title={source.status === "loading" ? `Searching ${source.name}` : source.status === "failed" ? `${source.name} could not be reached` : source.name}
+                onClick={() => chooseSource(source.id)}
+                className={`nuvio-press shrink-0 max-w-[15rem] rounded-full px-4 min-h-10 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white ${source.id === selectedSourceId ? "bg-white text-black focus-visible:outline-black" : "bg-white/10 text-white/75 hover:bg-white/15"}`}
+              >
+                <span className="flex items-center gap-2">
+                  <span className="truncate">{source.name}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`size-3 shrink-0 rounded-full ${source.status === "loading"
+                      ? "border border-current/25 border-t-current motion-safe:animate-spin"
+                      : source.status === "failed" ? "scale-50 bg-red-400" : "invisible"}`}
+                  />
+                </span>
+              </button>
+            ))}
+          </div>
+          <p role="status" className="flex min-h-8 items-center gap-2 pb-2 text-xs text-white/65">
+            {loading && <span aria-hidden="true" className="size-3 shrink-0 rounded-full border border-white/25 border-t-white motion-safe:animate-spin" />}
+            {!selectedSource && loadingAddons ? "Loading your add-ons…"
+              : pending ? (selectedSource ? `Searching ${selectedSource.name}…` : `Searching ${pending} ${pending === 1 ? "source" : "sources"}…`)
+              : discovering ? "Loading plugins…"
+              : failed ? `${failed} ${failed === 1 ? "source" : "sources"} couldn’t be reached`
+              : hasStreams ? `${streamCount} ${streamCount === 1 ? "stream" : "streams"}` : ""}
+          </p>
+        </div>
+
+        <div ref={resultsPanel} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
+          {errors.length > 0 && !selectedSource && (
+            <p className="mb-4 text-sm text-red-300">{errors.join(" ")}</p>
+          )}
+          {loading && !hasStreams ? (
+            <div aria-hidden="true" className="space-y-3">
+              {[0, 1].map((row) => (
+                <div key={row} className="h-[4.5rem] rounded-xl border border-white/5 bg-white/[0.035] px-4 py-4">
+                  <div className="h-3 w-3/5 rounded bg-white/12 motion-safe:animate-pulse" />
+                  <div className="mt-3 h-2.5 w-2/5 rounded bg-white/7 motion-safe:animate-pulse" />
+                </div>
+              ))}
+            </div>
+          ) : !hasStreams ? (
+            <div className="px-4 py-8 text-center">
+              <p className="font-semibold text-white">
+                {selectedSource?.status === "failed" ? "Add-on unavailable"
+                  : sources.length === 0 && errors.length === 0 ? "No streaming add-ons" : "No streams found"}
+              </p>
+              <p className="mt-1 text-sm text-white/65">
+                {selectedSource?.status === "failed" ? "Choose another source or reopen the picker to retry."
+                  : sources.length === 0 ? "Check your installed add-ons in Settings."
+                  : "No playable streams were returned for this selection."}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {visibleSources.filter((source) => source.streams.length > 0).map((source) => (
+                <section key={source.id} aria-label={source.name} className="space-y-2 motion-safe:animate-[stream-results-in_180ms_ease-out_both]">
+                  {!selectedSource && <h3 className="break-words text-sm font-semibold text-white/85">{source.name}</h3>}
+                  {source.streams.map((stream, idx) => (
+                    <div
+                      key={idx}
+                      className="w-full bg-[#222] hover:bg-[#333] border border-white/5 rounded-xl flex transition-colors group overflow-hidden"
+                    >
+                      <button
+                        onClick={() => onPlayStream(stream)}
+                        className="flex-1 min-w-0 p-4 text-left"
+                      >
+                        <span className="text-white font-semibold text-sm line-clamp-2 break-words">
+                          {stream.title || stream.name || "Unknown Stream"}
+                        </span>
+                        {stream.description && (
+                          <p className="mt-1 text-white/65 text-xs line-clamp-2 break-words">{stream.description}</p>
+                        )}
+                      </button>
+                      {stream.url && !stream.url.startsWith("intent:") && (
+                        <div className="flex flex-col border-l border-white/5 flex-shrink-0 w-12">
+                          <button
+                            title="Copy link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigator.clipboard.writeText(stream.url!);
+                            }}
+                            className="flex-1 flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 transition-colors border-b border-white/5"
+                          >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
+                            </svg>
+                          </button>
+                          <a
+                            href={stream.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download={movieData ? `${movieData.title || movieData.name}.mp4` : "video.mp4"}
+                            title="Download stream"
+                            onClick={(e) => e.stopPropagation()}
+                            className="flex-1 flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+                          >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                            </svg>
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+
+      </div>
+    </div>
+  );
+
+  // State to track fullscreen element so we can portal into it
+  const [fsNode, setFsNode] = useState<Element | null>(null);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const updateFs = () => setFsNode(document.fullscreenElement || null);
+    updateFs();
+    document.addEventListener("fullscreenchange", updateFs);
+    document.addEventListener("webkitfullscreenchange", updateFs);
+    return () => {
+      document.removeEventListener("fullscreenchange", updateFs);
+      document.removeEventListener("webkitfullscreenchange", updateFs);
+    };
+  }, []);
+
+  if (typeof window !== "undefined") {
+    const { createPortal } = require("react-dom");
+    return createPortal(modalContent, fsNode || document.body);
+  }
+  return null;
+}
