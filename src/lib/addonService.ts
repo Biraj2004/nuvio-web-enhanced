@@ -1,12 +1,7 @@
-import { createBrowserClient } from "@supabase/ssr";
-import { fetchAddons, fetchAddonManifest } from "./addons";
+import { fetchAddons } from "./addons";
+import { supabase } from "./supabase";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-
-export const createAddonClient = () => {
-  return createBrowserClient(supabaseUrl, supabaseAnonKey);
-};
+export const createAddonClient = () => supabase;
 
 export interface NuvioAddon {
   url: string;
