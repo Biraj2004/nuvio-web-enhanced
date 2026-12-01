@@ -1,0 +1,145 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "responseHeaders": [
+        {
+          "header": "Access-Control-Allow-Origin",
+          "operation": "set",
+          "value": "*"
+        },
+        {
+          "header": "Access-Control-Expose-Headers",
+          "operation": "append",
+          "value": "Content-Range, Accept-Ranges"
+        },
+        {
+          "header": "Cross-Origin-Resource-Policy",
+          "operation": "set",
+          "value": "cross-origin"
+        }
+      ]
+    },
+    "condition": {
+      "initiatorDomains": [
+        "nuvio-web.vercel.app",
+        "localhost",
+        "127.0.0.1"
+      ],
+      "requestDomains": [
+        "torbox.app",
+        "real-debrid.com",
+        "real-debrid.net"
+      ],
+      "excludedRequestDomains": [
+        "api.torbox.app",
+        "api.real-debrid.com",
+        "app.torbox.app",
+        "auth.torbox.app"
+      ],
+      "regexFilter": "^https://[^/]+/[^?#]+\\.(?:mp4|mkv|webm|mov|m3u8|ts|m4s|m4a|aac|vtt|srt)(?:[?#]|$)",
+      "isUrlFilterCaseSensitive": false,
+      "requestMethods": [
+        "get",
+        "head"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "media"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "responseHeaders": [
+        {
+          "header": "Access-Control-Allow-Origin",
+          "operation": "set",
+          "value": "*"
+        },
+        {
+          "header": "Access-Control-Expose-Headers",
+          "operation": "append",
+          "value": "Content-Range, Accept-Ranges, Content-Disposition"
+        },
+        {
+          "header": "Cross-Origin-Resource-Policy",
+          "operation": "set",
+          "value": "cross-origin"
+        }
+      ]
+    },
+    "condition": {
+      "initiatorDomains": [
+        "nuvio-web.vercel.app",
+        "localhost",
+        "127.0.0.1"
+      ],
+      "requestDomains": [
+        "api.torbox.app"
+      ],
+      "regexFilter": "^https://api\\.torbox\\.app/v1/api/(?:webdl|torrents|usenet)/requestdl(?:\\?|$)",
+      "requestMethods": [
+        "get",
+        "head"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "media"
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "responseHeaders": [
+        {
+          "header": "Access-Control-Allow-Origin",
+          "operation": "set",
+          "value": "*"
+        },
+        {
+          "header": "Access-Control-Expose-Headers",
+          "operation": "append",
+          "value": "Content-Range, Accept-Ranges, Content-Disposition"
+        },
+        {
+          "header": "Cross-Origin-Resource-Policy",
+          "operation": "set",
+          "value": "cross-origin"
+        }
+      ]
+    },
+    "condition": {
+      "initiatorDomains": [
+        "nuvio-web.vercel.app",
+        "localhost",
+        "127.0.0.1"
+      ],
+      "requestDomains": [
+        "tb-cdn.cx",
+        "tb-cdn.io",
+        "tb-cdn.pw",
+        "tb-cdn.sh",
+        "tb-cdn.st",
+        "tb-cdn.to",
+        "tb-cdn.earth"
+      ],
+      "requestMethods": [
+        "get",
+        "head"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "media"
+      ]
+    }
+  }
+]

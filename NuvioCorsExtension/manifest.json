@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "Nuvio CORS Unlocker",
+  "version": "1.1.2",
+  "description": "Optional direct playback for supported media hosts in Nuvio Web.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Nuvio media compatibility",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": [
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "https://nuvio-web.vercel.app/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*.torbox.app/*",
+    "https://*.real-debrid.com/*",
+    "https://*.real-debrid.net/*",
+    "https://*.tb-cdn.cx/*",
+    "https://*.tb-cdn.io/*",
+    "https://*.tb-cdn.pw/*",
+    "https://*.tb-cdn.sh/*",
+    "https://*.tb-cdn.st/*",
+    "https://*.tb-cdn.to/*",
+    "https://*.tb-cdn.earth/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "nuvio_media",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  }
+}
