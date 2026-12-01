@@ -1,28 +1,30 @@
 import { NextResponse } from 'next/server';
 
+export const runtime = 'nodejs';
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const imdbId = searchParams.get('imdb_id');
-  const season = searchParams.get('season');
-  const episode = searchParams.get('episode');
+  const imdbId = searchParams.get('imdb_id')?.trim();
+  const season = searchParams.get('season')?.trim();
+  const episode = searchParams.get('episode')?.trim();
 
   if (!imdbId || !season || !episode) {
     return NextResponse.json({ error: 'Missing parameters' }, { status: 400 });
   }
+  if (!/^tt\d+$/.test(imdbId) || !/^\d+$/.test(season) || !/^\d+$/.test(episode)) {
+    return NextResponse.json({ error: 'Invalid parameters' }, { status: 400 });
+  }
 
   try {
-    // We make the request server-to-server to bypass browser CORS restrictions.
-    // We use the env variable for the upstream API URL, avoiding hardcoded URLs.
     const baseUrl = (process.env.NEXT_PUBLIC_INTRODB_API_URL || "https://api.introdb.app").replace(/\/$/, '');
-    const url = `${baseUrl}/segments?imdb_id=${imdbId}&season=${season}&episode=${episode}`;
+    const query = new URLSearchParams({ imdb_id: imdbId, season, episode });
+    const url = `${baseUrl}/segments?${query.toString()}`;
     const response = await fetch(url, {
       headers: {
         'Accept': 'application/json',
-        // Some APIs require a User-Agent, so we add a generic one just in case
         'User-Agent': 'NuvioMedia/1.0',
       },
-      // Cache the response to save API calls
-      next: { revalidate: 3600 } 
+      next: { revalidate: 3600 },
     });
 
     if (!response.ok) {
