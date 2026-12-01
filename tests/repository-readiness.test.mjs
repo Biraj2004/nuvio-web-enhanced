@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { allowsLocalCompatibilityRequest } from "../src/lib/localCompatibility.ts";
 import { GET as getTraktConfiguration, POST as exchangeTraktToken } from "../src/app/api/trakt/oauth/route.ts";
+import { resolveTorboxUrl } from "../src/lib/torboxPolicy.ts";
+import { isSupabaseConfigured } from "../src/lib/supabase.ts";
 
 test("the extension's manifest references files included in the source package", () => {
   const root = "NuvioCorsExtension";
@@ -68,4 +70,18 @@ test("Trakt OAuth uses the server secret and returns only token fields", async (
   const response = await exchangeTraktToken(request(origin));
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), { access_token: "example" });
+});
+
+test("TorBox proxy only allows requests to api.torbox.app /v1/api/ paths", () => {
+  assert.equal(
+    resolveTorboxUrl("/v1/api/torrents/requestdl?token=__KEY__&torrent_id=1", "key 1")?.href,
+    "https://api.torbox.app/v1/api/torrents/requestdl?token=key%201&torrent_id=1",
+  );
+  assert.equal(resolveTorboxUrl("@evil.example/v1/api/user/me", "secret"), null);
+  assert.equal(resolveTorboxUrl("https://evil.example/v1/api/user/me", "secret"), null);
+  assert.equal(resolveTorboxUrl("/other/path", "secret"), null);
+});
+
+test("Supabase client initializes safely when build environment variables are absent", () => {
+  assert.equal(typeof isSupabaseConfigured, "boolean");
 });

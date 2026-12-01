@@ -29,6 +29,18 @@ npm run start
 
 Set the production variables before building. Use HTTPS in production. A static export cannot run the relay, provider proxies, or OAuth token handler. Keep the Windows launcher and local compatibility routes disabled on a public host.
 
+## Deploy to Vercel
+
+1. Import the repository into Vercel using the **Next.js** framework preset (also declared in `vercel.json`) and Node.js 22.x or 24.x (`engines.node` in `package.json` requires `>=22.18.0`).
+2. Add environment variables in **Vercel → Project Settings → Environment Variables** before deploying (`NEXT_PUBLIC_*` variables are inlined at build time):
+   - Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_TMDB_API_KEY`.
+   - Optional metadata/links: `NEXT_PUBLIC_PARENTAL_GUIDE_API_URL`, `NEXT_PUBLIC_IMDB_RATINGS_API_BASE_URL`, `NEXT_PUBLIC_INTRODB_API_URL`, `NEXT_PUBLIC_YOUTUBE_PROXY_URL`, `NEXT_PUBLIC_AVATAR_PUBLIC_BASE_URL`, `NEXT_PUBLIC_TV_LOGIN_REDIRECT_BASE_URL`.
+   - Optional Trakt OAuth: `NEXT_PUBLIC_TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET` (Server-only), `NEXT_PUBLIC_TRAKT_API_URL=https://api.trakt.tv`, and `NEXT_PUBLIC_TRAKT_REDIRECT_URI=https://<your-vercel-domain>/trakt/callback` (register this exact HTTPS URL in your Trakt application; do not use `urn:ietf:wg:oauth:2.0:oob`).
+   - Media relay: `NEXT_PUBLIC_STREAM_PROXY=true` and optional `NUVIO_MEDIA_HOSTS`. Note that `/api/streamProxy` runs in Node.js serverless functions subject to Vercel's function execution limits; for large streams, direct playback or the Chromium CORS extension is recommended.
+   - Keep `NUVIO_NATIVE_HANDOFF=false` and `NUVIO_LOCAL_COMPATIBILITY=false` (or unset) on Vercel.
+3. `NEXT_PUBLIC_SITE_URL` is optional on Vercel: when unset, metadata automatically resolves from `VERCEL_PROJECT_PRODUCTION_URL` or `VERCEL_URL`.
+4. If using the optional `NuvioCorsExtension` on a custom Vercel domain, add that domain to `host_permissions` in `NuvioCorsExtension/manifest.json` and `initiatorDomains` in `NuvioCorsExtension/rules.json`.
+
 ## Trusted localhost integrations
 
 For the Windows launcher, set `NUVIO_NATIVE_HANDOFF=true` and run `npm run dev -- --hostname 127.0.0.1`. Open the app using that loopback address. The local launcher uses installed mpv or VLC and their existing configuration. If you use Trakt on this origin, register the exact loopback callback address in Trakt.
