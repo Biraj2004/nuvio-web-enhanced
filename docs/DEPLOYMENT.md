@@ -1,0 +1,38 @@
+# Configuration and deployment
+
+Use Node.js 24 LTS and the committed npm lockfile. Copy [the example environment](../.env.example) to `.env.local` for local development. Set runtime secrets through the deployment host’s secret settings.
+
+## Configure services
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The compatible Nuvio Supabase instance and its publishable or anon key. Never use a service-role key here. |
+| `NEXT_PUBLIC_TMDB_API_KEY` | TMDB lookup and catalogs. Use an application key intended for this client. |
+| `NEXT_PUBLIC_SITE_URL` | The canonical public origin used in page metadata. |
+| `NEXT_PUBLIC_TRAKT_CLIENT_ID`, `NEXT_PUBLIC_TRAKT_REDIRECT_URI`, and `TRAKT_CLIENT_SECRET` | Optional Trakt OAuth. Register the exact `/trakt/callback` URL. Keep the secret server-side. |
+| `NEXT_PUBLIC_STREAM_PROXY` and `NUVIO_MEDIA_HOSTS` | Browser media relay and extra approved HTTPS hosts. See [playback compatibility](PLAYBACK_COMPATIBILITY.md). |
+| `NUVIO_NATIVE_HANDOFF` | Optional Windows desktop launcher on a server bound to loopback. |
+| `NUVIO_LOCAL_COMPATIBILITY` | Optional generic proxies and server-side plugin execution for a trusted local server. Leave disabled on public deployments. |
+
+Variables prefixed with `NEXT_PUBLIC_` are visible in the browser and require a rebuild when changed. If a prior deployment used the legacy public Trakt secret variable, rotate that secret in Trakt and configure the replacement only as `TRAKT_CLIENT_SECRET`.
+
+A blank Supabase project does not provide the profiles, add-ons, plugins, collections, library, playback settings, and watch-history tables and RPCs used by this client. Supply the compatible Nuvio backend before enabling cloud features. Verify account and profile isolation with row-level security, including reads and writes through RPCs. The [library guide](LIBRARY_SYNC.md) describes the profiles and origins to test.
+
+## Start a production build
+
+```bash
+npm ci
+npm test
+npm run build
+npm run start
+```
+
+Set the production variables before building. Use HTTPS in production. A static export cannot run the relay, provider proxies, or OAuth token handler. Keep the Windows launcher and local compatibility routes disabled on a public host.
+
+## Trusted localhost integrations
+
+For the Windows launcher, set `NUVIO_NATIVE_HANDOFF=true` and run `npm run dev -- --hostname 127.0.0.1`. Open the app using that loopback address. The local launcher uses installed mpv or VLC and their existing configuration. If you use Trakt on this origin, register the exact loopback callback address in Trakt.
+
+Legacy plugins that need server-side execution or generic cross-origin fetching may need `NUVIO_LOCAL_COMPATIBILITY=true` on the same loopback-bound server. Install plugins you trust. The flag enables `/api/proxy`, `/api/proxyBulk`, and `/api/scraperRun` for matching loopback browser origins. These routes are separate from the host-checked media relay. Keep the local server off public networks.
+
+When reporting a problem, include the app, browser, and OS version, the feature affected, and reproducible steps. Redact authorization headers, tokens, account identifiers, signed stream URLs, and add-on configuration URLs.
