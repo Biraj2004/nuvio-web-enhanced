@@ -58,7 +58,6 @@ export async function POST(req: NextRequest) {
           {
             status: 200,
             headers: {
-              "Access-Control-Allow-Origin": "*",
               "Cache-Control": "no-store",
               "X-Proxy-Cache": "HIT",
             },
@@ -179,7 +178,6 @@ export async function POST(req: NextRequest) {
       {
         status: 200,
         headers: {
-          "Access-Control-Allow-Origin": "*",
           "Cache-Control": "no-store",
           "X-Proxy-Cache": "MISS",
         },
@@ -188,18 +186,19 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json(
       { error: "Failed to proxy request", detail: String(err) },
-      { status: 500, headers: { "Access-Control-Allow-Origin": "*" } }
+      { status: 500 }
     );
   }
 }
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
+  if (!allowsLocalCompatibilityRequest(req)) {
+    return new NextResponse(null, { status: 403 });
+  }
   return new NextResponse(null, {
     status: 204,
     headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Allow": "POST, OPTIONS",
     },
   });
 }

@@ -259,7 +259,6 @@ export async function POST(req: NextRequest) {
       {
         status: 200,
         headers: {
-          "Access-Control-Allow-Origin": "*",
           "Cache-Control": "no-store",
         },
       }
@@ -268,18 +267,19 @@ export async function POST(req: NextRequest) {
     console.error("[scraperRun] Error:", err);
     return NextResponse.json(
       { error: String(err), results: [] },
-      { status: 200, headers: { "Access-Control-Allow-Origin": "*" } }
+      { status: 200 }
     );
   }
 }
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
+  if (!allowsLocalCompatibilityRequest(req)) {
+    return new NextResponse(null, { status: 403 });
+  }
   return new NextResponse(null, {
     status: 204,
     headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Allow": "POST, OPTIONS",
     },
   });
 }
