@@ -4,8 +4,6 @@ import React, { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import MoviPlayerScreen from "./MoviPlayerScreen";
 import LocalPlayerScreen from "./LocalPlayerScreen";
-import PlaysVideoPlayerScreen from "./PlaysVideoPlayerScreen";
-import VlcPlayerScreen from "./VlcPlayerScreen";
 
 export default function PlayerScreen() {
   const [engine, setEngine] = useState<string | null>(null);

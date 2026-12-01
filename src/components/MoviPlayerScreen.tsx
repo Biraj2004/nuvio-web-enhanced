@@ -276,6 +276,11 @@ function forceStereoDownmix(moviElement: any) {
 // code intact; jsdelivr serves it with Cross-Origin-Resource-Policy:
 // cross-origin so it's compatible with our COEP: require-corp headers.
 
+function isLanguageMatch(trackLang: string, trackLabel: string, pref: string) {
+  if (!pref || pref.toLowerCase() === "none") return false;
+  return languageMatchesPreference(trackLang, pref) || languageMatchesPreference(trackLabel, pref);
+}
+
 const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: string, onInit: (p: any) => void }) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<any>(null);
@@ -358,6 +363,7 @@ const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: st
     />
   );
 }, (prev, next) => prev.resolvedSrc === next.resolvedSrc);
+MoviPlayerWrapper.displayName = "MoviPlayerWrapper";
 
 export default function MoviPlayerScreen() {
   const { user } = useAuth();
@@ -613,6 +619,11 @@ export default function MoviPlayerScreen() {
 
   const resetSubtitleStyle = () => updateSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
 
+  // Subtitle timing offset in seconds. Positive = show subtitles LATER (mpv/VLC
+  // convention), which fixes subtitles that appear ahead of the audio.
+  const [subtitleDelay, setSubtitleDelayState] = useState(0);
+  const subtitleDelayRef = useRef(0);
+
   // Subtitle timing offset (seconds). Positive = subtitles appear later.
   // Applies to BOTH the custom external-subtitle overlay (via activeSubCue, which
   // reads subtitleDelay state) and movi-player's own renderer for built-in/muxed
@@ -661,10 +672,6 @@ export default function MoviPlayerScreen() {
   const [activeExternalSub, setActiveExternalSub] = useState<string | null>(null);
   const activeExternalSubRef = useRef<string | null>(null);
   useEffect(() => { activeExternalSubRef.current = activeExternalSub; }, [activeExternalSub]);
-  // Subtitle timing offset in seconds. Positive = show subtitles LATER (mpv/VLC
-  // convention), which fixes subtitles that appear ahead of the audio.
-  const [subtitleDelay, setSubtitleDelayState] = useState(0);
-  const subtitleDelayRef = useRef(0);
   // Parsed cues for the custom overlay renderer
   const [externalSubCues, setExternalSubCues] = useState<SubtitleCue[]>([]);
   useEffect(() => {
@@ -1274,11 +1281,6 @@ export default function MoviPlayerScreen() {
       }
       setPlayerError("Failed to decode stream");
     }
-  };
-
-  const isLanguageMatch = (trackLang: string, trackLabel: string, pref: string) => {
-    if (!pref || pref.toLowerCase() === "none") return false;
-    return languageMatchesPreference(trackLang, pref) || languageMatchesPreference(trackLabel, pref);
   };
 
   onTracksChangeRef.current = (e: any) => {
