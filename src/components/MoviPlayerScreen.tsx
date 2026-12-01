@@ -581,31 +581,32 @@ export default function MoviPlayerScreen() {
     pullPlaybackSettings().then(db => {
       if (!mounted) return;
       playbackSettingsRef.current = db;
-      setSubtitleStyle(prev => {
-        let edge: SubtitleEdge = "shadow";
-        let bgColor = db.subtitleBackgroundColor || "transparent";
-        let bgPct = 0;
+      const prev = subtitleStyleRef.current;
+      let edge: SubtitleEdge = "shadow";
+      let bgColor = db.subtitleBackgroundColor || "transparent";
+      let bgPct = 0;
 
-        if (db.subtitleOutline) {
-          edge = "outline";
-        } else if (bgColor && bgColor !== "transparent" && bgColor !== "#00000000") {
-          bgPct = 75;
-          edge = "none";
-        } else {
-          bgColor = "transparent";
-        }
+      if (db.subtitleOutline) {
+        edge = "outline";
+      } else if (bgColor && bgColor !== "transparent" && bgColor !== "#00000000") {
+        bgPct = 75;
+        edge = "none";
+      } else {
+        bgColor = "transparent";
+      }
 
-        const newStyle = {
-          ...prev,
-          color: db.subtitleTextColor || prev.color,
-          bgColor: bgColor,
-          bgPct: bgPct !== 0 ? bgPct : prev.bgPct,
-          edge: edge,
-          sizePct: db.subtitleSize ? Math.round((db.subtitleSize / 12) * 100) : prev.sizePct,
-        };
-        updateSubtitleStyle(newStyle);
-        return newStyle;
-      });
+      const newStyle: SubtitleStyle = {
+        ...prev,
+        color: db.subtitleTextColor || prev.color,
+        bgColor,
+        bgPct: bgPct !== 0 ? bgPct : prev.bgPct,
+        edge,
+        sizePct: db.subtitleSize ? Math.round((db.subtitleSize / 12) * 100) : prev.sizePct,
+      };
+      subtitleStyleRef.current = newStyle;
+      setSubtitleStyle(newStyle);
+      applySubtitleStyleToPlayer(videoRef.current, newStyle);
+      try { localStorage.setItem("nuvio.subBgColor", newStyle.bgColor); } catch { /* ok */ }
     });
     return () => { mounted = false; };
   }, []);

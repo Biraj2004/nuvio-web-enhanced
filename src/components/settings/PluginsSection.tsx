@@ -402,7 +402,7 @@ export default function PluginsSection() {
           <p className="text-xs font-bold text-[#666] uppercase tracking-widest mb-3">Providers</p>
           <div className="bg-[#1a1a1a] border border-white/5 rounded-2xl overflow-hidden divide-y divide-white/5">
             {allScrapers.map((s) => (
-              <div key={s.id} className={`px-5 py-4 flex items-center justify-between gap-4 transition-opacity ${!s.repoEnabled ? "opacity-40" : ""}`}>
+              <div key={`${s.repoUrl}:${s.id}`} className={`px-5 py-4 flex items-center justify-between gap-4 transition-opacity ${!s.repoEnabled ? "opacity-40" : ""}`}>
                 <div className="flex items-center gap-3 min-w-0">
                   {/* Logo or custom icon */}
                   {s.logo ? (
@@ -458,7 +458,7 @@ export default function PluginsSection() {
                   )}
                   <button
                     disabled={!s.repoEnabled}
-                    onClick={() => handleScraperToggle(s.repoUrl, s.id, s.enabled !== true)}
+                    onClick={() => handleScraperToggle(s.repoUrl, s.id, s.enabled === false)}
                     className={`w-11 h-6 rounded-full relative transition-colors ${s.enabled !== false ? "bg-white" : "bg-white/10"} ${!s.repoEnabled ? "cursor-not-allowed" : ""}`}
                     title={s.repoEnabled ? (s.enabled !== false ? "Disable Provider" : "Enable Provider") : "Plugin repository is disabled"}
                   >

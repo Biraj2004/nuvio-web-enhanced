@@ -171,10 +171,12 @@ export async function syncWatchProgressFromCloud() {
 
 export function getResumeTime(id: string, type: string, season?: number, episode?: number, imdbId?: string): number {
   const local = getWatchProgress();
-  const localFound = local.find(p => 
-    (String(p.id) === String(id) || (imdbId && String(p.id) === String(imdbId))) && 
-    p.type === type && 
-    p.season === season && 
+  const matchesType = (a?: string, b?: string) =>
+    a === b || ((a === "series" || a === "tv") && (b === "series" || b === "tv"));
+  const localFound = local.find(p =>
+    (String(p.id) === String(id) || (imdbId && String(p.id) === String(imdbId))) &&
+    matchesType(p.type, type) &&
+    p.season === season &&
     p.episode === episode
   );
   
