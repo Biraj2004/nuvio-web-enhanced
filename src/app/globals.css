@@ -1,0 +1,279 @@
+@import "tailwindcss";
+
+:root {
+  --nuvio-bg: #111111;
+  --nuvio-bg-card: #1a1a1a;
+  --nuvio-bg-elevated: #222222;
+  --nuvio-text: #f5f5f5;
+  --nuvio-text-muted: #999999;
+  --nuvio-accent: #e50914;
+  --nuvio-sidebar-width: 220px;
+  --nuvio-radius-panel: 24px;
+  --nuvio-radius-control: 12px;
+  --nuvio-focus: #ffb878;
+  --nuvio-press-release: cubic-bezier(.22, 1, .36, 1);
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--nuvio-focus);
+  outline-offset: 3px;
+}
+
+.nuvio-nested {
+  border-radius: max(0px, calc(var(--nuvio-outer-radius) - var(--nuvio-inset)));
+}
+
+.nuvio-press > span {
+  display: inline-block;
+  transition: transform 200ms var(--nuvio-press-release);
+}
+.nuvio-press:not(:disabled):is(:active, [data-key-pressed="true"]) > span {
+  transform: scale(.98);
+  transition-duration: 90ms;
+}
+
+.nuvio-sidebar {
+  inset: 0 auto 0 0;
+  width: var(--nuvio-sidebar-width);
+  display: flex;
+  flex-direction: column;
+  border-right-width: 1px;
+}
+.nuvio-sidebar-profile { border-bottom-width: 1px; }
+.nuvio-sidebar-nav { display: flex; flex-direction: column; flex: 1; padding: 12px; gap: 4px; }
+.nuvio-nav-link { min-height: 44px; padding: 8px 12px; }
+.nuvio-profile-menu { inset: 68px 12px auto; }
+.nuvio-profile-initial { display: none; }
+.nuvio-shell-content { margin-inline-start: var(--nuvio-sidebar-width); }
+
+@media (min-width: 1280px) and (min-height: 34rem) {
+  .nuvio-settings-layout { flex-direction: row; }
+  .nuvio-settings-sections {
+    width: 13rem;
+    padding-top: 2.5rem;
+    border-bottom-width: 0;
+    border-inline-end-width: 1px;
+  }
+  .nuvio-settings-title { margin-bottom: 1.5rem; }
+  .nuvio-settings-nav { flex-direction: column; overflow: visible; }
+  .nuvio-settings-content { padding: 2.5rem 2rem 4rem; }
+}
+
+@media (640px <= width < 1024px) {
+  :root { --nuvio-sidebar-width: 72px; }
+  .nuvio-sidebar .nuvio-nav-label,
+  .nuvio-profile-name { display: none; }
+  .nuvio-profile-row { padding-inline: 12px; gap: 0; }
+  .nuvio-profile-trigger { min-height: 44px; }
+  .nuvio-sidebar-nav { padding-inline: 8px; }
+  .nuvio-nav-link { justify-content: center; }
+  .nuvio-profile-menu { inset-inline: 8px auto; width: 204px; }
+}
+
+@media (width < 640px) {
+  :root { --nuvio-sidebar-width: 0px; }
+  .nuvio-shell-content {
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+  .nuvio-sidebar {
+    inset: auto 0 0;
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    border-right-width: 0;
+    border-top-width: 1px;
+    padding: 4px max(4px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  }
+  .nuvio-sidebar-profile { border-bottom-width: 0; }
+  .nuvio-profile-row { padding: 4px; gap: 0; }
+  .nuvio-profile-row > :first-child { display: none; }
+  .nuvio-profile-trigger { min-width: 44px; min-height: 48px; gap: 2px; justify-content: center; }
+  .nuvio-profile-name { display: none; }
+  .nuvio-profile-initial {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: #4a2b20;
+    color: #ffcdad;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .nuvio-profile-menu { inset: auto auto calc(100% + 12px) 4px; width: min(220px, 85vw); }
+  .nuvio-sidebar-account { display: none; }
+  .nuvio-sidebar-nav { flex-direction: row; padding: 0; gap: 1px; }
+  .nuvio-nav-link {
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: 48px;
+    padding: 4px 0;
+  }
+  .nuvio-nav-label { font-size: 10px; line-height: 1.2; text-align: center; }
+}
+
+@media (hover: none) {
+  .nuvio-poster-actions {
+    opacity: 1;
+    background: linear-gradient(transparent 40%, rgb(0 0 0 / 78%));
+  }
+  .nuvio-poster-actions > div:first-child[aria-hidden="true"] { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nuvio-press > span, .nuvio-press:not(:disabled):is(:active, [data-key-pressed="true"]) > span {
+    transition: none;
+    transform: none;
+  }
+  .nuvio-press:not(:disabled):is(:active, [data-key-pressed="true"]) { filter: brightness(.88); }
+  .slide-up, .animate-fade-in, .row-card, .row-card:hover { animation: none; transition: none; transform: none; }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button,
+[role="button"],
+input[type="button"],
+input[type="submit"] {
+  cursor: pointer;
+}
+
+button:disabled,
+[role="button"]:disabled,
+input:disabled {
+  cursor: not-allowed;
+}
+
+
+html, body {
+  background: var(--nuvio-bg);
+  color: var(--nuvio-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  overflow-x: hidden;
+}
+
+html.modal-open,
+body.modal-open {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+/* scrollbar */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #666; }
+
+/* autofill */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 30px #2a2a2a inset !important;
+  -webkit-text-fill-color: #f5f5f5 !important;
+  transition: background-color 5000s;
+}
+
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Row scroll animations */
+.row-card {
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  flex-shrink: 0;
+}
+.row-card:hover {
+  transform: scale(1.06) translateY(-4px);
+  box-shadow: 0 20px 40px rgba(0,0,0,0.7);
+  z-index: 10;
+}
+
+/* Hero gradient */
+.hero-gradient {
+  background: linear-gradient(
+    to right,
+    rgba(17, 17, 17, 0.95) 0%,
+    rgba(17, 17, 17, 0.6) 50%,
+    rgba(17, 17, 17, 0) 100%
+  ), linear-gradient(
+    to top,
+    rgba(17, 17, 17, 1) 0%,
+    rgba(17, 17, 17, 0) 40%
+  );
+}
+
+/* Modal backdrop */
+.modal-backdrop {
+  animation: fadeIn 0.2s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(30px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes stream-results-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.slide-up {
+  animation: slideUp 0.3s ease;
+}
+
+/* Sidebar active */
+.sidebar-item-active {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+/* Player overlays */
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(40px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Page entry/exit transitions */
+@keyframes pageEnter {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0);    }
+}
+@keyframes pageExit {
+  from { opacity: 1; transform: translateY(0);    }
+  to   { opacity: 0; transform: translateY(-8px); }
+}
+
+/* Applied by Next.js View Transitions API when supported */
+::view-transition-old(root) {
+  animation: pageExit 0.25s ease forwards;
+}
+::view-transition-new(root) {
+  animation: pageEnter 0.3s ease forwards;
+}
+
+/* Card hover overlay helper */
+.card-hover-overlay {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.group:hover .card-hover-overlay {
+  opacity: 1;
+}
