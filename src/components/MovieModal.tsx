@@ -115,7 +115,11 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
         const saved = getLibraryItem(libraryMatchId, movieTitle, type) ?? getLibraryItem(movie.id, movieTitle, type);
         if (saved) await removeFromLibrary(saved.id, movieTitle, type);
       } else {
-        await addToLibrary(movie, targetCat);
+        const resolvedImdb =
+          typeof libraryMatchId === "string" && libraryMatchId.startsWith("tt")
+            ? libraryMatchId
+            : movie.imdb_id;
+        await addToLibrary({ ...movie, imdb_id: resolvedImdb }, targetCat);
       }
     } catch {
       setSaveError("The title could not be saved on this device.");
@@ -129,9 +133,11 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
   const genres = getGenreNames(movie.genre_ids || []);
 
   useEffect(() => {
+    let cancelled = false;
     if (isSeries) {
       fetchTvDetails(movie.id)
         .then(details => {
+          if (cancelled) return;
           setTvDetails(details);
           if (details.seasons && details.seasons.length > 0) {
             const lastSeasonId = sessionStorage.getItem("lastOpenedMovieId");
@@ -147,6 +153,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
           }
         })
         .catch(err => {
+          if (cancelled) return;
           console.error("Failed to fetch TV details", err);
           setEpisodesError(true);
         });
@@ -155,21 +162,21 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
     // Fetch external ID for IMDB specific APIs
     const type = isSeries ? "tv" : "movie";
     fetchExternalIds(movie.id, type).then(externalIds => {
+      if (cancelled) return;
       const imdbId = externalIds?.imdb_id;
       if (!imdbId) return;
-      movie.imdb_id = imdbId;
       setExternalIdentity({ movieId: movie.id, imdbId });
 
       // MDBList external ratings (IMDb, TMDB, Rotten Tomatoes, Metacritic).
       fetchExternalRatings(imdbId, type === "tv" ? "tv" : "movie")
-        .then((ratings) => { if (ratings.length > 0) setExternalRatings(ratings); })
+        .then((ratings) => { if (!cancelled && ratings.length > 0) setExternalRatings(ratings); })
         .catch(() => {});
 
       if (config.imdbRatingsApiBaseUrl) {
         fetch(`${config.imdbRatingsApiBaseUrl}rating?id=${imdbId}`)
           .then(res => res.json())
           .then(data => {
-            if (data?.rating) setImdbRating(data.rating);
+            if (!cancelled && data?.rating) setImdbRating(data.rating);
           })
           .catch(() => {});
       }
@@ -178,11 +185,12 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
         fetch(`${config.parentalGuideApiUrl}title/${imdbId}`)
           .then(res => res.json())
           .then(data => {
-            if (data?.contentRating) setParentalGuide(data.contentRating);
+            if (!cancelled && data?.contentRating) setParentalGuide(data.contentRating);
           })
           .catch(() => {});
       }
     }).catch(() => {});
+    return () => { cancelled = true; };
   }, [movie.id, isSeries]);
 
   const loadSeason = useCallback((seasonNum: number) => {

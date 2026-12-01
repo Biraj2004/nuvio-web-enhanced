@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { TMDBMovie, fetchExternalIds, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { canRequestAddonStreams, StreamItem, fetchUserAddons, fetchStreamsFromAddon } from "@/lib/addonService";
 import {
@@ -369,7 +370,6 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
   }, []);
 
   if (typeof window !== "undefined") {
-    const { createPortal } = require("react-dom");
     return createPortal(modalContent, fsNode || document.body);
   }
   return null;

@@ -531,8 +531,9 @@ export default function FolderPage() {
   );
 
   const depletedSourcesRef = useRef<Set<number>>(new Set());
+  const loadAllTabRef = useRef<((reset?: boolean) => Promise<void>) | null>(null);
 
-  // â”€â”€ Load "All" tab â€” fetches sources one by one in a circular manner â”€â”€â”€â”€â”€â”€
+  // ── Load "All" tab — fetches sources one by one in a circular manner ──────
   const loadAllTab = useCallback(
     async (reset = false) => {
       if (reset) depletedSourcesRef.current.clear();
@@ -580,7 +581,7 @@ export default function FolderPage() {
             ...prev,
             [ALL_TAB]: { ...(prev[ALL_TAB] || INITIAL_TAB), page: nextPage, loading: false, loadingMore: false }
           }));
-          setTimeout(() => loadAllTab(false), 50);
+          setTimeout(() => void loadAllTabRef.current?.(false), 50);
           return;
         }
 
@@ -611,6 +612,9 @@ export default function FolderPage() {
     },
     [sources, idToUrl, tabStates, setTabState],
   );
+  useEffect(() => {
+    loadAllTabRef.current = loadAllTab;
+  }, [loadAllTab]);
 
   // Invalidate cache if sources config changed or if cached hash is missing but cache exists
   useEffect(() => {
