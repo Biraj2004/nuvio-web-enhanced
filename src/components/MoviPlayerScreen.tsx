@@ -2712,21 +2712,23 @@ EventDump: ${JSON.stringify(collected)}`;
       {/* External subtitle overlay — rendered by our own parser, works with any player */}
       <div
         ref={externalSubRef}
-        className="absolute left-0 right-0 flex justify-center z-30 pointer-events-none px-8 hidden"
+        className="absolute left-0 right-0 z-30 pointer-events-none px-8 hidden"
         style={{ userSelect: 'none', bottom: `${subtitleBottomOffset}px` }}
       >
-        <div
-          ref={externalSubInnerRef}
-          style={{
-            borderRadius: 4,
-            fontFamily: 'Arial, sans-serif',
-            fontWeight: 600,
-            lineHeight: 1.4,
-            maxWidth: '80vw',
-            textAlign: 'center',
-            whiteSpace: 'pre-line',
-          }}
-        />
+        <div className="flex justify-center">
+          <div
+            ref={externalSubInnerRef}
+            style={{
+              borderRadius: 4,
+              fontFamily: 'Arial, sans-serif',
+              fontWeight: 600,
+              lineHeight: 1.4,
+              maxWidth: '80vw',
+              textAlign: 'center',
+              whiteSpace: 'pre-line',
+            }}
+          />
+        </div>
       </div>
 
       {/* OSD Toast Notification */}
@@ -2790,12 +2792,12 @@ EventDump: ${JSON.stringify(collected)}`;
 
       {/* Next Episode card (right) */}
       {nextEpisode && showNextEpisodeCard && (
-        <div className="absolute bottom-28 right-8 z-50 pointer-events-auto animate-[slide-in_260ms_ease-out] w-[292px] max-w-[80vw]">
+        <div className="absolute bottom-28 right-8 z-50 pointer-events-auto animate-[slide-in_260ms_ease-out] w-73 max-w-[80vw]">
           <div className="bg-[#191919]/90 backdrop-blur-md border border-white/10 rounded-2xl p-2.5 flex items-center gap-2 shadow-2xl">
             <button
               onClick={() => nextEpisode.hasAired && playNextEpisode()}
               disabled={!nextEpisode.hasAired || nextSearching}
-              className="w-[78px] h-[44px] rounded-lg overflow-hidden bg-black/60 flex-shrink-0 relative disabled:opacity-60"
+              className="w-19.5 h-11 rounded-lg overflow-hidden bg-black/60 shrink-0 relative disabled:opacity-60"
               title="Play next episode"
             >
               {nextEpisode.thumbnail ? (
@@ -2804,7 +2806,7 @@ EventDump: ${JSON.stringify(collected)}`;
               ) : (
                 <div className="w-full h-full bg-white/5" />
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
+              <div className="absolute inset-0 bg-linear-to-t from-black/40 to-transparent" />
             </button>
             <div className="flex-1 min-w-0">
               <p className="text-white/80 text-[10px] font-medium uppercase tracking-wide leading-tight">Next Episode</p>
@@ -2836,7 +2838,7 @@ EventDump: ${JSON.stringify(collected)}`;
       <div className={`absolute inset-0 transition-opacity duration-300 pointer-events-none z-20 flex flex-col justify-between ${controlsVisible ? "opacity-100" : "opacity-0"}`}>
 
         {/* Top Bar */}
-        <div className="bg-gradient-to-b from-black/80 to-transparent shrink-0 px-3 py-3 sm:p-6 flex items-center gap-3 pointer-events-auto">
+        <div className="bg-linear-to-b from-black/80 to-transparent shrink-0 px-3 py-3 sm:p-6 flex items-center gap-3 pointer-events-auto">
           <button aria-label="Back" onClick={() => { window.location.href = referrerUrl; }} className="size-11 shrink-0 rounded-full bg-black/50 hover:bg-black/80 border border-white/20 flex items-center justify-center text-white transition-all">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" /></svg>
           </button>
@@ -2876,7 +2878,7 @@ EventDump: ${JSON.stringify(collected)}`;
         )}
 
         {/* Bottom Bar */}
-        <div className="bg-gradient-to-t from-black/90 via-black/50 to-transparent shrink-0 p-3 sm:p-6 pointer-events-auto">
+        <div className="bg-linear-to-t from-black/90 via-black/50 to-transparent shrink-0 p-3 sm:p-6 pointer-events-auto">
           {/* Progress / Seek */}
           {(() => {
             const displayProgress = isDraggingProgress ? dragProgress : progress;
@@ -2993,7 +2995,7 @@ EventDump: ${JSON.stringify(collected)}`;
                   Subtitles
                 </button>
                 {openMenu === "sub" && (
-                  <div className="absolute bottom-full right-0 mb-2 bg-[#1e1e1e] border border-white/10 rounded-xl overflow-hidden shadow-2xl min-w-[280px] max-h-[420px] flex flex-col z-50">
+                  <div className="absolute bottom-full right-0 mb-2 bg-[#1e1e1e] border border-white/10 rounded-xl overflow-hidden shadow-2xl min-w-70 max-h-105 flex flex-col z-50">
                     {/* Tab Selector */}
                     <div className="flex border-b border-white/10 bg-black/20">
                       <button
@@ -3011,7 +3013,7 @@ EventDump: ${JSON.stringify(collected)}`;
                     </div>
 
                     {subActiveTab === "style" ? (
-                      <div className="p-4 flex flex-col gap-4 overflow-y-auto max-h-[380px] text-white text-xs select-none">
+                      <div className="p-4 flex flex-col gap-4 overflow-y-auto max-h-95 text-white text-xs select-none">
 
                         {/* Text Color */}
                         <div className="flex flex-col gap-2">
@@ -3226,7 +3228,7 @@ EventDump: ${JSON.stringify(collected)}`;
                             onClick={() => handleSubtitleChange(-1)}
                             className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm transition-colors border-b border-white/5 ${selectedSub === -1 && !activeExternalSub ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                           >
-                            <span className={`w-2 h-2 rounded-full flex-shrink-0 ${selectedSub === -1 && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${selectedSub === -1 && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
                             Off
                           </button>
 
@@ -3240,7 +3242,7 @@ EventDump: ${JSON.stringify(collected)}`;
                                   onClick={() => handleSubtitleChange(s.id)}
                                   className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm transition-colors border-b border-white/5 ${selectedSub === s.id && !activeExternalSub ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                                 >
-                                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${selectedSub === s.id && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${selectedSub === s.id && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
                                   {s.name}
                                 </button>
                               ))}
@@ -3257,7 +3259,7 @@ EventDump: ${JSON.stringify(collected)}`;
                                   onClick={() => loadExternalSubtitle(s.id, s.url, s.name)}
                                   className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm truncate transition-colors border-b border-white/5 ${activeExternalSub === s.id ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                                 >
-                                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${activeExternalSub === s.id ? "bg-[#a78bfa]" : "bg-white/20"}`} />
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${activeExternalSub === s.id ? "bg-[#a78bfa]" : "bg-white/20"}`} />
                                   <span className="truncate">{s.name}</span>
                                 </button>
                               ))}
@@ -3407,7 +3409,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
       {/* Episodes Panel */}
       {showEpisodesPanel && (
-        <div className="absolute inset-0 z-[60] flex items-center justify-end bg-black/50" onClick={() => setShowEpisodesPanel(false)}>
+        <div className="absolute inset-0 z-60 flex items-center justify-end bg-black/50" onClick={() => setShowEpisodesPanel(false)}>
           <div className="h-full w-full max-w-sm bg-[#141414]/95 backdrop-blur-md border-l border-white/10 flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
             {/* Header */}
             <div className="flex items-center justify-between p-4 border-b border-white/10">
@@ -3450,12 +3452,12 @@ EventDump: ${JSON.stringify(collected)}`;
                       className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors border-b border-white/5 ${isCurrent ? "bg-white/10" : "hover:bg-white/5"}`}
                     >
                       {ep.still_path ? (
-                        <div className="w-20 h-11 rounded-lg overflow-hidden bg-black/40 flex-shrink-0 relative border border-white/10 mt-0.5">
+                        <div className="w-20 h-11 rounded-lg overflow-hidden bg-black/40 shrink-0 relative border border-white/10 mt-0.5">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img src={`https://image.tmdb.org/t/p/w300${ep.still_path}`} alt="" className="w-full h-full object-cover" />
                         </div>
                       ) : (
-                        <span className={`text-xs font-bold mt-0.5 w-6 text-center flex-shrink-0 ${isCurrent ? "text-white" : "text-white/50"}`}>
+                        <span className={`text-xs font-bold mt-0.5 w-6 text-center shrink-0 ${isCurrent ? "text-white" : "text-white/50"}`}>
                           {ep.episode_number}
                         </span>
                       )}
@@ -3473,7 +3475,7 @@ EventDump: ${JSON.stringify(collected)}`;
                         )}
                       </div>
                       {isCurrent && (
-                        <span className="text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded font-bold uppercase flex-shrink-0 mt-0.5">Now</span>
+                        <span className="text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded font-bold uppercase shrink-0 mt-0.5">Now</span>
                       )}
                     </button>
                   );
@@ -3525,10 +3527,10 @@ EventDump: ${JSON.stringify(collected)}`;
       )}
       {/* Hardware Acceleration Warning Modal */}
       {showHwWarningModal && (
-        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm" onClick={() => setShowHwWarningModal(false)}>
+        <div className="absolute inset-0 z-70 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm" onClick={() => setShowHwWarningModal(false)}>
           <div className="bg-[#181818] border border-white/10 rounded-2xl shadow-2xl w-full max-w-md p-6 text-left" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-3 mb-4 text-amber-400">
-              <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 flex-shrink-0">
+              <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 shrink-0">
                 <path fillRule="evenodd" d="M9.401 3.003c1.155-2 4.043-2 5.197 0l7.355 12.748c1.154 2-.29 4.5-2.599 4.5H4.645c-2.309 0-3.752-2.5-2.598-4.5L9.4 3.003zM12 8.25a.75.75 0 01.75.75v3.75a.75.75 0 01-1.5 0V9a.75.75 0 01.75-.75zm0 8.25a.75.75 0 100-1.5.75.75 0 000 1.5z" clipRule="evenodd" />
               </svg>
               <h2 className="text-white font-bold text-lg">Software Decoding Active</h2>
@@ -3565,7 +3567,7 @@ EventDump: ${JSON.stringify(collected)}`;
       )}
       {/* Keyboard Shortcuts Modal */}
       {showShortcutsHelp && (
-        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm" onClick={() => setShowShortcutsHelp(false)}>
+        <div className="absolute inset-0 z-70 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm" onClick={() => setShowShortcutsHelp(false)}>
           <div className="bg-[#181818] border border-white/10 rounded-2xl shadow-2xl w-full max-w-md p-6 text-left" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-white font-bold text-lg">Keyboard Shortcuts</h2>
