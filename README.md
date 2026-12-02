@@ -1,52 +1,181 @@
-# Nuvio Web Enhanced
+<div align="center">
 
-Nuvio Web Enhanced is a Next.js media library and web player. It connects to a compatible Nuvio Supabase backend and plays streams from installed add-ons or URLs you provide.
+<img src="public/icon-192.png" alt="Nuvio Web Enhanced Logo" width="96" height="96" />
 
-## Run locally
+<h1>Nuvio Web Enhanced</h1>
 
-Use Node.js 24 LTS and npm. The minimum supported Node.js version is 22.18.
+<p>
+  <strong>Artwork-led media library, catalog discovery, add-on stream resolver, and multi-engine browser player built with Next.js.</strong>
+</p>
+
+<p>
+  <a href="https://nuvio-web-enhanced-rho.vercel.app/"><img src="https://img.shields.io/badge/Live_Demo-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo on Vercel" /></a>
+  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-16.2-111111?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js 16.2" /></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19.2-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React 19.2" /></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5" /></a>
+  <a href="https://tailwindcss.com/"><img src="https://img.shields.io/badge/Tailwind_CSS-4-0F172A?style=for-the-badge&logo=tailwindcss&logoColor=38BDF8" alt="Tailwind CSS 4" /></a>
+  <a href="https://supabase.com/"><img src="https://img.shields.io/badge/Supabase-Auth_%26_Sync-1C1C1C?style=for-the-badge&logo=supabase&logoColor=3ECF8E" alt="Supabase" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-E11D48?style=for-the-badge" alt="MIT License" /></a>
+</p>
+
+<p>
+  <a href="https://nuvio-web-enhanced-rho.vercel.app/">Live App</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#features">Features</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#quick-start">Quick Start</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#deployment">Deployment</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#architecture">Architecture</a>
+  &nbsp;&middot;&nbsp;
+  <a href="SECURITY.md">Security</a>
+  &nbsp;&middot;&nbsp;
+  <a href="PRIVACY.md">Privacy</a>
+  &nbsp;&middot;&nbsp;
+  <a href="TERMS.md">Terms</a>
+</p>
+
+<br />
+
+<img src="public/og-image.png" alt="Nuvio Web Enhanced Branding" width="760" />
+
+</div>
+
+---
+
+## Overview
+
+**Nuvio Web Enhanced** is a full-featured Next.js web client and media player designed to pair with a compatible Nuvio Supabase backend and user-configured streaming add-ons or direct URLs.
+
+- **Production Deployment:** [https://nuvio-web-enhanced-rho.vercel.app/](https://nuvio-web-enhanced-rho.vercel.app/)
+- **Source Repository:** [https://github.com/Biraj2004/nuvio-web-enhanced](https://github.com/Biraj2004/nuvio-web-enhanced)
+
+> **Notice:** Nuvio Web Enhanced is a software interface only. It does not host, index, or distribute any media content. Use only media sources, add-ons, and accounts you are authorized to access. See [TERMS.md](TERMS.md) and [PRIVACY.md](PRIVACY.md).
+
+---
+
+## Features
+
+- **Artwork-Led Discovery & Search:** Browse curated dashboards, collections, TMDB/Cinemeta/MDBList metadata, and optional parental guide or IMDb rating integrations.
+- **Progressive Add-on Stream Picker:** Queries enabled add-ons in your active profile's saved order, reserves source filter positions immediately, and streams results as providers respond.
+- **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
+- **External Player Handoff:** Pauses and mutes browser playback cleanly before handing off title, resume position, subtitles, and supported headers to `mpv`, `VLC`, `PotPlayer`, `IINA`, or system playlists (with optional loopback Windows native handoff).
+- **Offline-First Library Sync:** Writes library updates immediately to browser `IndexedDB` (`dexie`) per account/profile and queues signed-in edits for transactional Supabase sync; TorBox Cloud files are browsed separately.
+- **Hardened Media Relay & CORS Companion:** Same-origin `/api/streamProxy` validates approved HTTPS hostnames (`NUVIO_MEDIA_HOSTS`), blocks private/loopback SSRF targets, and strips credential headers; pairs with an optional Chromium companion extension (`NuvioCorsExtension/`).
+- **Optional Trakt OAuth Integration:** Server-side OAuth code exchange via `/api/trakt/oauth` keeping `TRAKT_CLIENT_SECRET` out of browser bundles.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| --- | --- |
+| Framework | Next.js `16.2.11` (App Router, Turbopack), React `19.2.4`, TypeScript `5` |
+| Styling | Tailwind CSS `4`, `lucide-react` |
+| Backend & Local State | `@supabase/ssr`, `@supabase/supabase-js`, `dexie` (IndexedDB) |
+| Media Playback | `movi-player`, `shaka-player`, `hls.js`, `playsvideo` |
+| Parsing & Requests | `axios`, `cheerio`, `crypto-js` |
+| Observability | `@vercel/analytics`, `@vercel/speed-insights` |
+| Companion | Manifest V3 Chromium Extension ([NuvioCorsExtension](NuvioCorsExtension/README.md)) |
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Node.js:** `>=22.18.0` (Node.js 24 LTS recommended) and `npm`
+- A compatible Nuvio **Supabase** project (with Nuvio schema and Row-Level Security policies) and a **TMDB API key**
+
+### Local Setup
 
 ```bash
-git clone https://github.com/anilabhadatta/NuvioWebEnhanced.git
-cd NuvioWebEnhanced
+git clone https://github.com/Biraj2004/nuvio-web-enhanced.git
+cd nuvio-web-enhanced
 npm ci
 cp .env.example .env.local
 npm run dev
 ```
 
-On Windows PowerShell, use `Copy-Item .env.example .env.local`. Set the Supabase URL, publishable or anon key, and TMDB API key in `.env.local` before starting the server. Sign-in and account sync require an existing, compatible Nuvio schema and row-level security policies. This repo contains the web client and route handlers. [Configuration and deployment](docs/DEPLOYMENT.md)
+On Windows PowerShell:
 
-Open [http://localhost:3000](http://localhost:3000). Use **Search** to find titles, **Play** to open the stream picker, and **Quick Play** to test a stream URL or a local file.
-
-## Using the app
-
-- **Streams** shows the active profile’s enabled streaming add-ons in saved order. Results arrive progressively, with a loading indicator on each pending source.
-- **Saved library** writes title changes to the browser immediately and queues signed-in edits for account sync. TorBox Cloud browses provider files separately. [Library sync](docs/LIBRARY_SYNC.md)
-- **Playback** includes live **Stats for nerds**, local player settings, and optional external-player handoff. The browser pauses and mutes before handoff. [Playback and device compatibility](docs/PLAYBACK_COMPATIBILITY.md)
-- **Settings** keeps navigation in view while the details pane scrolls. Playback profile preferences are cached locally and synced to the account. Player engine and core source are browser preferences. [Design conventions](DESIGN.md)
-- **CORS extension** is an optional Chromium companion for supported media hosts. [Install or package the extension](NuvioCorsExtension/README.md)
-
-## Develop and verify
-
-```bash
-npm test
-npm run typecheck
-npm run build
+```powershell
+Copy-Item .env.example .env.local
 ```
 
-GitHub Actions installs the lockfile dependencies, runs the unit tests, and builds with placeholder public configuration. Use a real compatible backend for integration checks.
+Configure `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `NEXT_PUBLIC_TMDB_API_KEY` in `.env.local`, then open [http://localhost:3000](http://localhost:3000).
+
+- Use **Search** to find titles, **Play** to resolve streams, and **Quick Play** to test a direct URL or local media file.
+- For optional Windows native handoff (`NUVIO_NATIVE_HANDOFF=true`) or legacy localhost compatibility routes (`NUVIO_LOCAL_COMPATIBILITY=true`), bind the dev server to loopback (`127.0.0.1`) only. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+---
+
+## Scripts & Verification
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start the local Next.js development server |
+| `npm run build` | Build the production Next.js bundle |
+| `npm run start` | Start the production server |
+| `npm test` | Run unit and readiness tests via Node's native test runner |
+| `npm run typecheck` | Run `next typegen` and `tsc --noEmit` |
+| `npm run lint` | Run ESLint checks across the codebase |
+
+```bash
+npm test && npm run typecheck && npm run build
+```
+
+---
+
+## Deployment
+
+Set environment variables in your hosting provider before building, since `NEXT_PUBLIC_*` values are compiled into the client bundle at build time:
+
+1. Required variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_TMDB_API_KEY`.
+2. Optional Trakt OAuth: `NEXT_PUBLIC_TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET` (server-only), `NEXT_PUBLIC_TRAKT_API_URL=https://api.trakt.tv`, and `NEXT_PUBLIC_TRAKT_REDIRECT_URI=https://<your-domain>/trakt/callback`.
+3. Public host security: keep `NUVIO_LOCAL_COMPATIBILITY=false` and `NUVIO_NATIVE_HANDOFF=false` (or unset).
+4. Optional media relay: `NEXT_PUBLIC_STREAM_PROXY=true` and comma-separated extra domains in `NUVIO_MEDIA_HOSTS`.
+
+Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+---
+
+## Architecture
 
 | Path | Purpose |
 | --- | --- |
-| `src/app/` | Pages, layouts, and route handlers |
-| `src/components/` | App UI, library, players, and settings |
-| `src/lib/` | Provider integrations, sync, and playback logic |
-| `public/` and `patches/` | Runtime assets and player compatibility files |
-| `NuvioCorsExtension/` | Chromium extension source |
-| `docs/` and `tests/` | Contributor guides and regression tests |
+| `src/app/` | App Router pages, metadata, and API route handlers |
+| `src/components/` | UI views, modals, stream picker, player engines, and settings |
+| `src/lib/` | Supabase, TMDB, Trakt, TorBox, sync queue, relay policy, and playback logic |
+| `public/` | Static icons, `coi-serviceworker.js`, and local `element.js` player bundle |
+| `patches/` | Compatibility patches applied by `patch-playsvideo.js` on install |
+| `NuvioCorsExtension/` | Optional Manifest V3 Chromium CORS extension source |
+| `docs/` | Deployment, library sync, and playback compatibility guides |
+| `tests/` | Automated Node test suite (`tests/*.test.mjs`) |
+| `licenses/` | Upstream third-party license texts |
 
-## Credits and distribution
+---
 
-Maintained by [Biraj2004](https://github.com/Biraj2004) and [anilabhadatta](https://github.com/anilabhadatta). Inspired by the [Nuvio team’s mobile app](https://github.com/NuvioMedia/NuvioMobile). Use media and add-ons you’re authorized to access.
+## Documentation & Legal
 
-This checkout has no project-level license file. The maintainers need to confirm the project license and the distribution terms of the bundled player before publishing a licensed release. [Third-party notices](THIRD_PARTY_NOTICES.md)
+| Document | Description |
+| --- | --- |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Environment variables, Vercel deployment, and localhost integrations |
+| [docs/LIBRARY_SYNC.md](docs/LIBRARY_SYNC.md) | IndexedDB snapshots, sync queue, and Supabase RLS requirements |
+| [docs/PLAYBACK_COMPATIBILITY.md](docs/PLAYBACK_COMPATIBILITY.md) | Media relay policy, external player handoff, and browser matrix |
+| [DESIGN.md](DESIGN.md) | Visual tokens, responsive navigation, accessibility, and diagnostics specs |
+| [NuvioCorsExtension/README.md](NuvioCorsExtension/README.md) | Installing and packaging the Chromium CORS companion extension |
+| [LICENSE](LICENSE) | Project MIT License |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Attribution and notices for bundled third-party components |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting and deployment security posture |
+| [PRIVACY.md](PRIVACY.md) | Local storage, optional backend sync, analytics, and proxy data handling |
+| [TERMS.md](TERMS.md) | Terms of use, acceptable use, DMCA clarification, and liability disclaimer |
+
+---
+
+## Credits & License
+
+- Maintained by [Biraj2004](https://github.com/Biraj2004) and [anilabhadatta](https://github.com/anilabhadatta).
+- Inspired by the [NuvioMobile](https://github.com/NuvioMedia/NuvioMobile) project.
+- Original repository source is licensed under the [MIT License](LICENSE). Bundled and patched third-party materials remain governed by their respective licenses as detailed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [licenses/](licenses/).
