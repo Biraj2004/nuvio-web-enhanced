@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { Collection, CollectionFolder, pullCollections, loadLocalCollections, normalizeGithubUrl } from "@/lib/collections";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Collection, CollectionFolder, CollectionSource, pullCollections, loadLocalCollections, normalizeGithubUrl } from "@/lib/collections";
 import { TMDBMovie } from "@/lib/tmdb";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
@@ -10,7 +10,7 @@ import { extractYear } from "@/lib/searchUtils";
 import MediaPosterCard from "./MediaPosterCard";
 import { useRouter } from "next/navigation";
 
-import { SYSTEM_COLLECTIONS, getDynamicSystemCollections } from "@/lib/defaultCollections";
+import { getDynamicSystemCollections } from "@/lib/defaultCollections";
 
 export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: TMDBMovie) => void }) {
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -32,9 +32,9 @@ export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: T
       const profileIdStr = typeof window !== "undefined" ? (localStorage.getItem("nuvio_active_profile_id") || "1") : "1";
       const cacheKey = `nuvio_collections_pulled_${profileIdStr}`;
       const cached = sessionStorage.getItem(cacheKey);
-      let remoteCollections: any[] | null = null;
+      let remoteCollections: Collection[] | null = null;
       if (cached) {
-        try { remoteCollections = JSON.parse(cached); } catch { /* ignore */ }
+        try { remoteCollections = JSON.parse(cached) as Collection[]; } catch { /* ignore */ }
       }
       if (!remoteCollections) {
         const data = await pullCollections();
@@ -113,7 +113,7 @@ function CollectionRow({
   onSelectFolder: (f: CollectionFolder) => void;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
-  const folders = collection.folders || [];
+  const folders = useMemo(() => collection.folders || [], [collection.folders]);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
 
@@ -157,7 +157,7 @@ function CollectionRow({
 
             // Layout size classes based on tileShape
             let sizeClass = "w-56 sm:w-64 aspect-video"; // Default landscape
-            if (shape === "wide") sizeClass = "w-56 sm:w-64 md:w-72 h-[118px] sm:h-[135px]";
+            if (shape === "wide") sizeClass = "w-56 sm:w-64 md:w-72 h-29.5 sm:h-33.75";
             else if (shape === "square") sizeClass = "w-36 sm:w-40 aspect-square";
             else if (shape === "poster") sizeClass = "w-36 sm:w-40 aspect-2/3";
 
@@ -177,8 +177,9 @@ function CollectionRow({
                   </div>
                 )}
 
-                <div className="w-full h-full relative bg-gradient-to-br from-[#202020] to-[#151515] flex flex-col items-center justify-center p-3 text-center">
+                <div className="w-full h-full relative bg-linear-to-br from-[#202020] to-[#151515] flex flex-col items-center justify-center p-3 text-center">
                   {folder.coverImageUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                       src={normalizeGithubUrl(folder.coverImageUrl)}
                       alt={folder.title}
@@ -191,7 +192,7 @@ function CollectionRow({
 
                   {/* Gradient overlay for cover image cards */}
                   {folder.coverImageUrl && !folder.hideTitle && (
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-transparent z-[1]" />
+                    <div className="absolute inset-0 bg-linear-to-t from-black/95 via-black/50 to-transparent z-1" />
                   )}
 
                   {/* Render content layout */}
@@ -208,7 +209,7 @@ function CollectionRow({
                     // Without Background Image: Centered large title
                     <div className="relative z-10 flex flex-col items-center gap-1.5 w-full justify-center h-full">
                       {folder.coverEmoji && (
-                        <span className="text-3xl mb-1 filter drop-shadow-sm">{folder.coverEmoji}</span>
+                        <span className="text-3xl mb-1 drop-shadow-sm">{folder.coverEmoji}</span>
                       )}
                       {!folder.hideTitle && (
                         <span className="text-white font-black text-base tracking-widest uppercase line-clamp-2 px-2">
@@ -278,12 +279,12 @@ function FolderAsMovieRow({
     const loadData = async () => {
       try {
         const idToUrl = new Map<string, string>();
-        const sources = (folder.sources && folder.sources.length > 0)
+        const sources: CollectionSource[] = (folder.sources && folder.sources.length > 0)
           ? folder.sources
           : (folder.catalogSources || []).map((c) => ({ provider: "addon", ...c }));
 
         const hasAddonSourcesNeedingLookup = sources.some(
-          (s: any) => (!s.provider || s.provider === "addon") && !s.url
+          (s) => (!s.provider || s.provider === "addon") && !s.url
         );
         if (hasAddonSourcesNeedingLookup) {
           const addons = await fetchAddons();
@@ -296,8 +297,8 @@ function FolderAsMovieRow({
         }
 
         const metaLists = await Promise.all(
-          sources.map(async (s: any) => {
-            let config = { ...s };
+          sources.map(async (s) => {
+            const config = { ...s };
             if (s.provider === "tmdb" || s.tmdbSourceType || (!s.provider && !s.addonId && !s.catalogId)) {
               return fetchTmdbCollectionSource(s);
             }
@@ -332,7 +333,7 @@ function FolderAsMovieRow({
     };
     loadData();
     return () => { active = false; };
-  }, [folder.id]);
+  }, [folder.id, folder.sources, folder.catalogSources]);
 
   const handleMovieClick = async (meta: CatalogMeta) => {
     setResolvingId(meta.id);

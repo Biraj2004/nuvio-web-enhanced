@@ -101,7 +101,7 @@ export default function Home() {
         <h1 className="text-5xl sm:text-7xl font-black tracking-tight text-white mb-4">
           Stream anything.
           <br />
-          <span className="bg-gradient-to-r from-orange-400 to-pink-500 bg-clip-text text-transparent">
+          <span className="bg-linear-to-r from-orange-400 to-pink-500 bg-clip-text text-transparent">
             Everywhere.
           </span>
         </h1>

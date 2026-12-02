@@ -124,23 +124,21 @@ export default function LibraryView() {
   // Search TMDB for "+ Add to Library"
   useEffect(() => {
     const query = addSearchQuery.trim();
-    setAddSearchError(false);
     if (!showAddModal || !query) {
-      setAddSearchResults([]);
-      setAddSearching(false);
       return;
     }
     const controller = new AbortController();
-    setAddSearching(true);
     const timer = setTimeout(async () => {
+      setAddSearchError(false);
+      setAddSearching(true);
       try {
         const res = await tmdb.get(
           `/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(
             query
           )}&language=en-US`, { signal: controller.signal }
         );
-        const filtered = (res.data.results || []).filter(
-          (r: any) => r.media_type !== "person"
+        const filtered = ((res.data.results || []) as TMDBMovie[]).filter(
+          (r) => r.media_type !== "person"
         );
         if (!controller.signal.aborted) setAddSearchResults(filtered);
       } catch {
@@ -163,12 +161,13 @@ export default function LibraryView() {
   const handleCardClick = (item: LibraryItem) => {
     const numericId = item.tmdbId
       ? Number(item.tmdbId)
-      : typeof item.id === "string" && !isNaN(Number(item.id))
+      : !isNaN(Number(item.id))
       ? Number(item.id)
-      : (item.id as any);
+      : 0;
 
     const movieObj: TMDBMovie = {
       id: numericId,
+      imdb_id: item.imdbId || (String(item.id).startsWith("tt") ? String(item.id) : undefined),
       title: item.title,
       name: item.title,
       overview: item.overview || "",
@@ -181,7 +180,6 @@ export default function LibraryView() {
       genre_ids: [],
       original_language: item.originalLanguage || "en",
     };
-    (movieObj as any).imdb_id = item.imdbId || (String(item.id).startsWith("tt") ? item.id : undefined);
     setSelectedMovie(movieObj);
   };
 
@@ -577,7 +575,7 @@ export default function LibraryView() {
             aria-modal="true"
             aria-labelledby="library-add-title"
             tabIndex={-1}
-            className="nuvio-dialog-height bg-[#1a1a1a] border border-white/15 rounded-[var(--nuvio-radius-panel)] w-full max-w-xl flex flex-col overflow-hidden shadow-2xl overscroll-contain"
+            className="nuvio-dialog-height bg-[#1a1a1a] border border-white/15 rounded-(--nuvio-radius-panel) w-full max-w-xl flex flex-col overflow-hidden shadow-2xl overscroll-contain"
             style={{ overscrollBehavior: "contain" }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -638,10 +636,11 @@ export default function LibraryView() {
                   return (
                     <div
                       key={m.id}
-                      className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 bg-white/5 hover:bg-white/[0.08] p-2.5 rounded-2xl border border-white/5 transition-colors min-[400px]:grid-cols-[auto_minmax(0,1fr)_auto] min-[400px]:items-center [--nuvio-outer-radius:16px] [--nuvio-inset:11px]"
+                      className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 bg-white/5 hover:bg-white/8 p-2.5 rounded-2xl border border-white/5 transition-colors min-[400px]:grid-cols-[auto_minmax(0,1fr)_auto] min-[400px]:items-center [--nuvio-outer-radius:16px] [--nuvio-inset:11px]"
                     >
                       <div className="row-span-2 min-[400px]:row-span-1 w-12 h-16 nuvio-nested bg-[#222] overflow-hidden">
                         {poster ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
                           <img src={poster} alt={title} className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-[10px] text-[#555]">
@@ -729,6 +728,7 @@ export default function LibraryView() {
             {/* Item Card Preview */}
             <div className="flex items-center gap-3 bg-white/5 border border-white/5 rounded-2xl p-3 mt-4 mb-4">
               {itemToDelete.posterPath ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
                 <img
                   src={itemToDelete.posterPath.startsWith("http") ? itemToDelete.posterPath : `${TMDB_IMAGE_W500}${itemToDelete.posterPath}`}
                   alt={itemToDelete.title}

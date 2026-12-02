@@ -212,13 +212,13 @@ function UnmarkDialog({ title, request, onClose }: { title: string; request: Unm
   }
 
   return createPortal(
-    <div className="nuvio-dialog-frame fixed inset-0 z-[120] grid place-items-center bg-black/75" onClick={() => { if (!busy) onClose(); }}>
+    <div className="nuvio-dialog-frame fixed inset-0 z-120 grid place-items-center bg-black/75" onClick={() => { if (!busy) onClose(); }}>
       <div ref={panel} role="alertdialog" aria-modal="true" aria-labelledby={heading} aria-describedby={description}
         tabIndex={-1} onClick={(event) => event.stopPropagation()}
         className="nuvio-dialog-height w-full max-w-sm overflow-y-auto overscroll-contain rounded-3xl border border-white/15 bg-[#191919] p-5 text-white"
       >
         <h2 id={heading} className="text-lg font-semibold">Remove watched status?</h2>
-        <p id={description} className="mt-2 break-words text-sm text-white/75">{message}</p>
+        <p id={description} className="mt-2 wrap-break-word text-sm text-white/75">{message}</p>
         {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
         <div className="mt-5 grid gap-2 min-[380px]:flex min-[380px]:flex-wrap min-[380px]:justify-end">
           <button type="button" data-initial-focus disabled={busy} onClick={onClose} className="min-h-11 rounded-xl bg-white/10 px-4 text-sm font-semibold">Cancel</button>

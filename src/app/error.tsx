@@ -32,7 +32,7 @@ export default function ErrorPage({ error, reset }: ErrorProps) {
       <main className="relative z-10 flex flex-col items-center max-w-md">
         {/* Large Gradient Error Code */}
         <h1 className="text-8xl sm:text-9xl font-black tracking-tighter mb-4 animate-pulse select-none">
-          <span className="bg-gradient-to-r from-red-400 to-pink-500 bg-clip-text text-transparent">
+          <span className="bg-linear-to-r from-red-400 to-pink-500 bg-clip-text text-transparent">
             500
           </span>
         </h1>
@@ -71,7 +71,7 @@ export default function ErrorPage({ error, reset }: ErrorProps) {
               <p className="font-bold break-all mb-1">{error.name}: {error.message}</p>
               {error.digest && <p className="text-gray-500 mt-1">Digest: {error.digest}</p>}
               {error.stack && (
-                <pre className="mt-2 text-gray-500 break-words whitespace-pre-wrap font-mono">
+                <pre className="mt-2 text-gray-500 wrap-break-word whitespace-pre-wrap font-mono">
                   {error.stack}
                 </pre>
               )}

@@ -2,10 +2,10 @@
 
 import { playerRoute } from "@/lib/playerRoute";
 
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useState, useCallback, useRef, useSyncExternalStore } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { pullCollections, loadLocalCollections, Collection, CollectionFolder, CollectionSource, normalizeGithubUrl } from "@/lib/collections";
-import { fetchTmdbCollectionSourcePage, fetchTmdbCollectionSource, resolveStremioIdToMovie, TMDBMovie } from "@/lib/tmdb";
+import { fetchTmdbCollectionSourcePage, resolveStremioIdToMovie, TMDBMovie } from "@/lib/tmdb";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import MovieModal from "@/components/MovieModal";
@@ -41,18 +41,18 @@ const ALL_TAB = -1;
 // ——————————————————————————————————————————————————————————————————————————————————————————————————
 
 /** Returns whether a source is TMDB-backed (supports pagination) or addon-backed (one-shot). */
-function isTmdbSource(source: any): boolean {
+function isTmdbSource(source: CollectionSource): boolean {
   const provider = (source.provider || "tmdb").toLowerCase();
   return provider === "tmdb" || !!source.tmdbSourceType;
 }
 
 async function resolveSourcePage(
-  source: CollectionSource & Record<string, any>,
+  source: CollectionSource,
   idToUrl: Map<string, string>,
   page: number,
   currentSkip: number,
 ): Promise<{ items: CatalogMeta[]; totalPages: number; nextSkip: number }> {
-  let config = { ...source };
+  const config = { ...source };
   const provider = (config.provider || "tmdb").toLowerCase();
   if (provider === "trakt") return { items: [], totalPages: 0, nextSkip: 0 };
 
@@ -77,14 +77,14 @@ async function resolveSourcePage(
   if (!url || !config.type || !config.catalogId) return { items: [], totalPages: 0, nextSkip: 0 };
 
   try {
-    const items = await fetchCollectionCatalog(url, config.type, config.catalogId, (config as any).genre, currentSkip);
+    const items = await fetchCollectionCatalog(url, config.type, config.catalogId, config.genre, currentSkip);
     const hasMore = items.length > 0;
     return {
       items,
       totalPages: hasMore ? page + 1 : page,
       nextSkip: currentSkip + items.length,
     };
-  } catch (e) {
+  } catch {
     return { items: [], totalPages: 0, nextSkip: 0 };
   }
 }
@@ -152,23 +152,25 @@ function FolderHeader({
         }}
       >
         {folder.heroBackdropUrl ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             src={normalizeGithubUrl(folder.heroBackdropUrl)}
             alt={folder.title}
             className="absolute inset-0 w-full h-full object-cover object-top"
           />
         ) : folder.coverImageUrl ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             src={normalizeGithubUrl(folder.coverImageUrl)}
             alt={folder.title}
             className="absolute inset-0 w-full h-full object-cover object-center"
           />
         ) : (
-          <div className="absolute inset-0 bg-gradient-to-br from-[#1a1a2e] via-[#16213e] to-[#111]" />
+          <div className="absolute inset-0 bg-linear-to-br from-[#1a1a2e] via-[#16213e] to-[#111]" />
         )}
         {/* Gradient overlays */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#111] via-black/40 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#111]/70 via-transparent to-transparent" />
+        <div className="absolute inset-0 bg-linear-to-t from-[#111] via-black/40 to-transparent" />
+        <div className="absolute inset-0 bg-linear-to-r from-[#111]/70 via-transparent to-transparent" />
       </div>
 
       {/* Glassmorphic Solid Color Overlay that fades in as we scroll */}
@@ -209,10 +211,11 @@ function FolderHeader({
             }}
           >
             {folder.titleLogoUrl ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
               <img
                 src={normalizeGithubUrl(folder.titleLogoUrl)}
                 alt={folder.title}
-                className="h-5 max-w-[120px] object-contain drop-shadow-md"
+                className="h-5 max-w-30 object-contain drop-shadow-md"
                 onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
               />
             ) : (
@@ -243,10 +246,11 @@ function FolderHeader({
         }}
       >
         {folder.titleLogoUrl ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             src={normalizeGithubUrl(folder.titleLogoUrl)}
             alt={folder.title}
-            className="h-12 max-w-[240px] object-contain drop-shadow-2xl"
+            className="h-12 max-w-60 object-contain drop-shadow-2xl"
             onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
           />
         ) : (
@@ -298,7 +302,7 @@ function FolderHeader({
                 : "bg-white/5 hover:bg-white/10 text-white/65 hover:text-white border-white/5"
             }`}
           >
-            {(source as any).title || `Source ${idx + 1}`}
+            {source.title || `Source ${idx + 1}`}
           </button>
         ))}
       </div>
@@ -306,9 +310,29 @@ function FolderHeader({
   );
 }
 
+const FOLDER_LAST_MOVIE_EVENT = "nuvio:folder-last-movie";
+let cachedFolderMovieRaw: string | null = null;
+let cachedFolderMovieParsed: TMDBMovie | null = null;
+
+function subscribeFolderLastMovie(onStoreChange: () => void) {
+  window.addEventListener(FOLDER_LAST_MOVIE_EVENT, onStoreChange);
+  return () => window.removeEventListener(FOLDER_LAST_MOVIE_EVENT, onStoreChange);
+}
+
+function getFolderLastMovieSnapshot(): TMDBMovie | null {
+  try {
+    const raw = sessionStorage.getItem("lastOpenedMovie");
+    if (raw === cachedFolderMovieRaw) return cachedFolderMovieParsed;
+    cachedFolderMovieRaw = raw;
+    cachedFolderMovieParsed = raw ? (JSON.parse(raw) as TMDBMovie) : null;
+    return cachedFolderMovieParsed;
+  } catch {
+    return null;
+  }
+}
+
 export default function FolderPage() {
   const params = useParams();
-  const router = useRouter();
   const rawFolderId = params?.folderId as string;
   const folderId = rawFolderId ? decodeURIComponent(rawFolderId) : "";
 
@@ -351,8 +375,9 @@ export default function FolderPage() {
     return {};
   });
   const [idToUrl, setIdToUrl] = useState<Map<string, string>>(new Map());
+  const idToUrlSizeRef = useRef(0);
   const [addonsResolved, setAddonsResolved] = useState(false);
-  const [selectedMovie, setSelectedMovie] = useState<TMDBMovie | null>(null);
+  const selectedMovie = useSyncExternalStore(subscribeFolderLastMovie, getFolderLastMovieSnapshot, () => null);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const [showContent, setShowContent] = useState(false);
@@ -361,50 +386,65 @@ export default function FolderPage() {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const fetchedTabsRef = useRef<Set<number>>(new Set());
 
-  // Restore scroll and movie on mount, and track scroll position
+  // Restore scroll and fade-in on mount
   useEffect(() => {
-    const lastMovie = sessionStorage.getItem("lastOpenedMovie");
-    if (lastMovie) {
-      try { setSelectedMovie(JSON.parse(lastMovie)); } catch (e) { }
-    }
-
-    requestAnimationFrame(() => {
+    const rafId = requestAnimationFrame(() => {
       setMounted(true);
       setTimeout(() => setShowContent(true), 50);
     });
 
     // Restore scroll position slightly after mount to ensure DOM is ready
-    setTimeout(() => {
+    const scrollTimer = setTimeout(() => {
       const savedScroll = sessionStorage.getItem(`nuvio_folder_scroll_${folderId}`);
       if (savedScroll) {
         window.scrollTo({ top: parseInt(savedScroll, 10), behavior: "instant" });
         sessionStorage.removeItem(`nuvio_folder_scroll_${folderId}`); // Clean up
       }
     }, 100);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(scrollTimer);
+    };
   }, [folderId]);
 
   const handleSelectMovie = useCallback((m: TMDBMovie | null) => {
-    setSelectedMovie(m);
-    if (m) {
-      sessionStorage.setItem("lastOpenedMovie", JSON.stringify(m));
-    } else {
-      sessionStorage.removeItem("lastOpenedMovie");
-    }
+    try {
+      if (m) {
+        sessionStorage.setItem("lastOpenedMovie", JSON.stringify(m));
+      } else {
+        sessionStorage.removeItem("lastOpenedMovie");
+      }
+      window.dispatchEvent(new Event(FOLDER_LAST_MOVIE_EVENT));
+    } catch {}
   }, []);
 
-  // â”€â”€ Find the folder â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Find the folder ────────────────────────────────────────────────────────
   useEffect(() => {
     let active = true;
 
     const findFolder = async () => {
       const processCollections = async (collections: Collection[]) => {
-        // Dynamic system collections are always included â€” no need to re-fetch addons for them
+        // Dynamic system collections are always included — no need to re-fetch addons for them
         const sys = await getDynamicSystemCollections();
         const allCollections = [...collections, ...sys];
         for (const col of allCollections) {
           for (const f of col.folders || []) {
             if (f.id === folderId) {
               if (!active) return true;
+              const nextSources = (f.sources || []).filter((s) => (s.provider as string) !== "trakt");
+              if (nextSources.length > 0 && typeof window !== "undefined") {
+                const currentHash = JSON.stringify(nextSources);
+                const cachedHash = sessionStorage.getItem(`nuvio_folder_sources_hash_${folderId}`);
+                const hasCachedTabs = !!sessionStorage.getItem(`nuvio_folder_tabs_${folderId}`);
+                if (hasCachedTabs && (!cachedHash || cachedHash !== currentHash)) {
+                  sessionStorage.removeItem(`nuvio_folder_tabs_${folderId}`);
+                  sessionStorage.removeItem(`nuvio_folder_activeTab_${folderId}`);
+                  setTabStates({});
+                  setActiveTabIdx(ALL_TAB);
+                  fetchedTabsRef.current.clear();
+                }
+                sessionStorage.setItem(`nuvio_folder_sources_hash_${folderId}`, currentHash);
+              }
               setFolder(f);
               setCollectionTitle(col.title);
               try {
@@ -416,7 +456,7 @@ export default function FolderPage() {
               const sourcesWithoutUrl = (f.sources || []).filter(
                 (s) => !s.url && (!s.provider || (s.provider as string) === "addon")
               );
-              if (sourcesWithoutUrl.length > 0 && idToUrl.size === 0) {
+              if (sourcesWithoutUrl.length > 0 && idToUrlSizeRef.current === 0) {
                 const addons = await fetchAddons();
                 const map = new Map<string, string>();
                 await Promise.all(
@@ -426,6 +466,7 @@ export default function FolderPage() {
                   }),
                 );
                 if (active) {
+                  idToUrlSizeRef.current = map.size;
                   setIdToUrl(map);
                   setAddonsResolved(true);
                 }
@@ -507,7 +548,7 @@ export default function FolderPage() {
 
       try {
         const { items, totalPages, nextSkip } = await resolveSourcePage(
-          sources[idx] as any,
+          sources[idx],
           idToUrl,
           nextPage,
           isFirstLoad ? 0 : current.nextSkip || 0
@@ -579,7 +620,7 @@ export default function FolderPage() {
         const calculatedSkip = (sourcePage - 1) * 20;
 
         // Fetch just this ONE source's page to keep it extremely fast
-        const res = await resolveSourcePage(source as any, idToUrl, sourcePage, calculatedSkip);
+        const res = await resolveSourcePage(source, idToUrl, sourcePage, calculatedSkip);
 
         if (res.items.length === 0) {
           depletedSourcesRef.current.add(sourceIndex);
@@ -623,37 +664,12 @@ export default function FolderPage() {
     loadAllTabRef.current = loadAllTab;
   }, [loadAllTab]);
 
-  // Invalidate cache if sources config changed or if cached hash is missing but cache exists
-  useEffect(() => {
-    if (sources.length > 0 && typeof window !== "undefined") {
-      const currentHash = JSON.stringify(sources);
-      const cachedHash = sessionStorage.getItem(`nuvio_folder_sources_hash_${folderId}`);
-      const hasCachedTabs = !!sessionStorage.getItem(`nuvio_folder_tabs_${folderId}`);
-      if (hasCachedTabs && (!cachedHash || cachedHash !== currentHash)) {
-        sessionStorage.removeItem(`nuvio_folder_tabs_${folderId}`);
-        sessionStorage.removeItem(`nuvio_folder_activeTab_${folderId}`);
-        setTabStates({});
-        setActiveTabIdx(ALL_TAB);
-        fetchedTabsRef.current.clear();
-      }
-      sessionStorage.setItem(`nuvio_folder_sources_hash_${folderId}`, currentHash);
-    }
-  }, [sources, folderId]);
-
-  // â”€â”€ Bootstrap: set initial active tab when folder is ready â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  useEffect(() => {
-    if (sources.length > 0 && folder && Object.keys(tabStates).length === 0) {
-      setActiveTabIdx(ALL_TAB);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder, sources.length]);
-
-  // â”€â”€ Load active tab content â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Load active tab content ────────────────────────────────────────────────
   useEffect(() => {
     if (!folder || sources.length === 0) return;
 
     const needsAddon = sources.some(
-      (s: any) => !s.provider || (s.provider as string) === "addon"
+      (s) => !s.provider || (s.provider as string) === "addon"
     );
     if (needsAddon && !addonsResolved) {
       return; // Wait for addon URLs to resolve before fetching
@@ -673,11 +689,14 @@ export default function FolderPage() {
 
     fetchedTabsRef.current.add(activeTabIdx);
 
-    if (activeTabIdx === ALL_TAB) {
-      loadAllTab(true);
-    } else {
-      loadSourceTab(activeTabIdx, true);
-    }
+    const rafId = requestAnimationFrame(() => {
+      if (activeTabIdx === ALL_TAB) {
+        void loadAllTab(true);
+      } else {
+        void loadSourceTab(activeTabIdx, true);
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabIdx, folder, idToUrl, loadAllTab, loadSourceTab, sources.length, addonsResolved]);
 
@@ -725,7 +744,7 @@ export default function FolderPage() {
         if (!tab.loaded) loadSourceTab(idx, true);
       }
     },
-    [tabStates, loadAllTab, loadSourceTab],
+    [folderId, tabStates, loadAllTab, loadSourceTab],
   );
 
   // â”€â”€ Card click â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -766,7 +785,7 @@ export default function FolderPage() {
       }}
     >
       {/* Spacer to hold the space of the expanded header so content flows naturally below it */}
-      <div style={{ height: `${H_EXPANDED}px` }} className="flex-shrink-0 w-full" />
+      <div style={{ height: `${H_EXPANDED}px` }} className="shrink-0 w-full" />
 
       {/* Sticky/Fixed minimizable header container */}
       <FolderHeader

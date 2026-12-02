@@ -27,16 +27,39 @@ interface MovieModalProps {
   onPlay: (movie: TMDBMovie, stream: StreamItem, season?: number, episode?: number) => void;
 }
 
+interface TMDBSeasonSummary {
+  id: number;
+  name: string;
+  season_number: number;
+}
+
+interface TMDBTvDetails {
+  id: number;
+  number_of_seasons?: number;
+  seasons?: TMDBSeasonSummary[];
+}
+
+interface TMDBEpisodeItem {
+  id: number;
+  name: string;
+  episode_number: number;
+  runtime?: number;
+  still_path?: string | null;
+  overview?: string;
+}
+
 export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) {
   // Prevent background scrolling when MovieModal is active
   useLockBodyScroll(true);
   const backdropRef = useRef<HTMLDivElement>(null);
 
-  const [tvDetails, setTvDetails] = useState<any>(null);
+  const [tvDetails, setTvDetails] = useState<TMDBTvDetails | null>(null);
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
-  const [episodes, setEpisodes] = useState<any[]>([]);
-  const [loadingEpisodes, setLoadingEpisodes] = useState(false);
-  const [episodesError, setEpisodesError] = useState(false);
+  const [episodeState, setEpisodeState] = useState<{
+    key: string;
+    episodes: TMDBEpisodeItem[];
+    error: boolean;
+  }>({ key: "", episodes: [], error: false });
   
   const [imdbRating, setImdbRating] = useState<string | null>(null);
   const [parentalGuide, setParentalGuide] = useState<string | null>(null);
@@ -160,7 +183,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
     let cancelled = false;
     if (isSeries) {
       fetchTvDetails(movie.id)
-        .then(details => {
+        .then((details: TMDBTvDetails) => {
           if (cancelled) return;
           setTvDetails(details);
           if (details.seasons && details.seasons.length > 0) {
@@ -171,7 +194,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
             if (lastSeason) {
               setSelectedSeason(lastSeason);
             } else {
-              const s1 = details.seasons.find((s: any) => s.season_number > 0);
+              const s1 = details.seasons.find((s) => s.season_number > 0);
               setSelectedSeason(s1 ? s1.season_number : details.seasons[0].season_number);
             }
           }
@@ -179,7 +202,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
         .catch(err => {
           if (cancelled) return;
           console.error("Failed to fetch TV details", err);
-          setEpisodesError(true);
+          setEpisodeState({ key: `${movie.id}:1`, episodes: [], error: true });
         });
     }
 
@@ -217,29 +240,39 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
     return () => { cancelled = true; };
   }, [movie.id, isSeries]);
 
+  const seasonKey = `${movie.id}:${selectedSeason}`;
+  const episodes = episodeState.key === seasonKey ? episodeState.episodes : [];
+  const episodesError = episodeState.key === seasonKey ? episodeState.error : false;
+  const loadingEpisodes = isSeries && selectedSeason !== undefined && episodeState.key !== seasonKey;
+
   const loadSeason = useCallback((seasonNum: number) => {
-    setLoadingEpisodes(true);
-    setEpisodesError(false);
+    const key = `${movie.id}:${seasonNum}`;
     fetchTvSeason(movie.id, seasonNum)
       .then(seasonData => {
-        setEpisodes(seasonData.episodes || []);
-        setLoadingEpisodes(false);
+        setEpisodeState({ key, episodes: (seasonData.episodes || []) as TMDBEpisodeItem[], error: false });
       })
       .catch(err => {
         console.error("Failed to fetch TV season", err);
-        setEpisodes([]);
-        setEpisodesError(true);
-        setLoadingEpisodes(false);
+        setEpisodeState({ key, episodes: [], error: true });
       });
   }, [movie.id]);
 
   useEffect(() => {
-    if (isSeries && selectedSeason !== undefined) {
-      sessionStorage.setItem("lastOpenedMovieId", String(movie.id));
-      sessionStorage.setItem("lastOpenedSeason", String(selectedSeason));
-      loadSeason(selectedSeason);
-    }
-  }, [isSeries, selectedSeason, loadSeason, movie.id]);
+    if (!isSeries || selectedSeason === undefined) return;
+    let active = true;
+    sessionStorage.setItem("lastOpenedMovieId", String(movie.id));
+    sessionStorage.setItem("lastOpenedSeason", String(selectedSeason));
+    const key = `${movie.id}:${selectedSeason}`;
+    fetchTvSeason(movie.id, selectedSeason)
+      .then((seasonData) => {
+        if (active) setEpisodeState({ key, episodes: (seasonData.episodes || []) as TMDBEpisodeItem[], error: false });
+      })
+      .catch((err) => {
+        console.error("Failed to fetch TV season", err);
+        if (active) setEpisodeState({ key, episodes: [], error: true });
+      });
+    return () => { active = false; };
+  }, [isSeries, selectedSeason, movie.id]);
 
   // Prevent wheel and touch scrolling on backdrop from propagating to underlying page
   useEffect(() => {
@@ -300,6 +333,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
         {/* Backdrop image */}
         <div className="relative h-[clamp(11rem,40dvh,14rem)] sm:h-[clamp(12rem,46dvh,20rem)] w-full">
           {movie.backdrop_path ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
             <img
               src={`${TMDB_IMAGE_BASE}${movie.backdrop_path}`}
               alt={title}
@@ -310,7 +344,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
             <div className="w-full h-full bg-[#222]" />
           )}
           {/* Gradient overlay */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#1a1a1a] via-[#1a1a1a]/40 to-transparent" />
+          <div className="absolute inset-0 bg-linear-to-t from-[#1a1a1a] via-[#1a1a1a]/40 to-transparent" />
 
           {/* Action buttons overlaid on image */}
           <div className="absolute inset-x-4 bottom-4 flex flex-wrap items-center gap-3 z-10 sm:inset-x-6">
@@ -330,7 +364,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
                 <div
                   className={`inline-flex items-stretch min-h-11 rounded-xl overflow-hidden backdrop-blur-md transition-colors ${
                     inLibrary
-                      ? "bg-gradient-to-r from-orange-500/25 to-pink-500/25 border border-orange-500/50 shadow-orange-500/10"
+                      ? "bg-linear-to-r from-orange-500/25 to-pink-500/25 border border-orange-500/50 shadow-orange-500/10"
                       : "bg-white/10 hover:bg-white/15 border border-white/15 hover:border-white/25"
                   }`}
                 >
@@ -381,7 +415,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
                   </button>
 
                   {/* Vertical Divider */}
-                  <div className={`w-[1px] my-1 ${inLibrary ? "bg-orange-500/30" : "bg-white/15"}`} />
+                  <div className={`w-px my-1 ${inLibrary ? "bg-orange-500/30" : "bg-white/15"}`} />
 
                   <button
                     ref={categoryTrigger}
@@ -526,7 +560,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
                   onChange={(e) => setSelectedSeason(Number(e.target.value))}
                   className="bg-[#222] text-white border border-white/20 rounded-lg px-3 py-1.5 text-sm outline-none"
                 >
-                  {tvDetails.seasons?.map((s: any) => (
+                  {tvDetails.seasons?.map((s) => (
                     <option key={s.id} value={s.season_number}>
                       {s.name}
                     </option>
@@ -551,7 +585,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
-                  {episodes.map((ep: any) => (
+                  {episodes.map((ep) => (
                     <div 
                       key={ep.id} 
                       onClick={() => handlePlayClick(selectedSeason, ep.episode_number)}
@@ -559,6 +593,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
                     >
                       <div className="w-32 h-20 shrink-0 bg-[#222] rounded-lg overflow-hidden relative">
                         {ep.still_path ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
                           <img
                             src={`${TMDB_IMAGE_W500}${ep.still_path}`}
                             alt={ep.name}
@@ -596,7 +631,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
 
       {showRemoveConfirm && createPortal(
         <div
-          className="nuvio-dialog-frame fixed inset-0 z-[120] grid place-items-center bg-black/75"
+          className="nuvio-dialog-frame fixed inset-0 z-120 grid place-items-center bg-black/75"
           onClick={(event) => { if (event.target === event.currentTarget) setShowRemoveConfirm(false); }}
         >
           <div

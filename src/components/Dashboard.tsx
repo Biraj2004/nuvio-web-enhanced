@@ -2,9 +2,8 @@
 
 import { playerRoute } from "@/lib/playerRoute";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
 import Sidebar from "./Sidebar";
 import HeroBanner from "./HeroBanner";
 import ContinueWatchingRow from "./ContinueWatchingRow";
@@ -16,29 +15,43 @@ import { syncWatchProgressFromCloud } from "@/lib/watchProgress";
 import { useAuth } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
 
+const LAST_MOVIE_EVENT = "nuvio:last-opened-movie";
+let cachedLastMovieRaw: string | null = null;
+let cachedLastMovieParsed: TMDBMovie | null = null;
+
+function subscribeLastMovie(onStoreChange: () => void) {
+  window.addEventListener(LAST_MOVIE_EVENT, onStoreChange);
+  return () => window.removeEventListener(LAST_MOVIE_EVENT, onStoreChange);
+}
+
+function getLastMovieSnapshot(): TMDBMovie | null {
+  try {
+    const raw = sessionStorage.getItem("lastOpenedMovie");
+    if (raw === cachedLastMovieRaw) return cachedLastMovieParsed;
+    cachedLastMovieRaw = raw;
+    cachedLastMovieParsed = raw ? (JSON.parse(raw) as TMDBMovie) : null;
+    return cachedLastMovieParsed;
+  } catch {
+    return null;
+  }
+}
+
 export default function Dashboard() {
   const router = useRouter();
   const { isAuthenticated, isAnonymous, loading: authLoading } = useAuth();
   const { loading: profilesLoading } = useProfiles();
-  const [selectedMovie, setSelectedMovie] = React.useState<TMDBMovie | null>(null);
+  const selectedMovie = useSyncExternalStore(subscribeLastMovie, getLastMovieSnapshot, () => null);
   const [mounted, setMounted] = React.useState(false);
 
-  useEffect(() => {
-    const last = sessionStorage.getItem("lastOpenedMovie");
-    if (last) {
-      try {
-        setSelectedMovie(JSON.parse(last));
-      } catch(e) {}
-    }
-  }, []);
-
   const handleSelectMovie = (m: TMDBMovie | null) => {
-    setSelectedMovie(m);
-    if (m) {
-      sessionStorage.setItem("lastOpenedMovie", JSON.stringify(m));
-    } else {
-      sessionStorage.removeItem("lastOpenedMovie");
-    }
+    try {
+      if (m) {
+        sessionStorage.setItem("lastOpenedMovie", JSON.stringify(m));
+      } else {
+        sessionStorage.removeItem("lastOpenedMovie");
+      }
+      window.dispatchEvent(new Event(LAST_MOVIE_EVENT));
+    } catch {}
   };
 
   useEffect(() => {

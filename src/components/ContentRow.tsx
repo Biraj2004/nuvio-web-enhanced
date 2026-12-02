@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useMemo, useState, useRef, useSyncExternalStore } from "react";
 import { tmdb, TMDB_IMAGE_W500, TMDBMovie } from "@/lib/tmdb";
 import { extractYear } from "@/lib/searchUtils";
 import MediaPosterCard from "./MediaPosterCard";
@@ -13,70 +13,64 @@ interface RowProps {
   onSelectMovie?: (m: TMDBMovie) => void;
 }
 
-let isHydrated = false;
+const ROW_CACHE_EVENT = "nuvio:row-cache-updated";
+const rowSnapshotCache = new Map<string, { raw: string | null; parsed: TMDBMovie[] | null }>();
+
+function subscribeRowCache(onStoreChange: () => void) {
+  window.addEventListener(ROW_CACHE_EVENT, onStoreChange);
+  return () => window.removeEventListener(ROW_CACHE_EVENT, onStoreChange);
+}
+
+function getRowCacheSnapshot(url: string): TMDBMovie[] | null {
+  try {
+    const raw = sessionStorage.getItem(`nuvio_row_${url}`);
+    const existing = rowSnapshotCache.get(url);
+    if (existing && existing.raw === raw) return existing.parsed;
+    const parsed = raw ? (JSON.parse(raw) as TMDBMovie[]) : null;
+    const valid = Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+    rowSnapshotCache.set(url, { raw, parsed: valid });
+    return valid;
+  } catch {
+    return null;
+  }
+}
 
 export default function ContentRow({ title, url, large, first, onSelectMovie }: RowProps) {
-  const [movies, setMovies] = useState<TMDBMovie[]>(() => {
-    if (typeof window !== "undefined" && isHydrated) {
-      const cached = sessionStorage.getItem(`nuvio_row_${url}`);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (parsed && parsed.length > 0) return parsed;
-        } catch(e) {}
-      }
-    }
-    return [];
-  });
-
-  const [loading, setLoading] = useState(() => {
-    if (typeof window !== "undefined" && isHydrated) {
-      const cached = sessionStorage.getItem(`nuvio_row_${url}`);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (parsed && parsed.length > 0) return false;
-        } catch(e) {}
-      }
-    }
-    return true;
-  });
+  const cachedMovies = useSyncExternalStore(
+    subscribeRowCache,
+    () => getRowCacheSnapshot(url),
+    () => null,
+  );
+  const [liveState, setLiveState] = useState<{ url: string; items: TMDBMovie[] } | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   const rowRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    isHydrated = true;
     let cancelled = false;
-    let hasCache = false;
 
-    // 1. Instantly load from session storage cache
-    const cached = sessionStorage.getItem(`nuvio_row_${url}`);
-    if (cached) {
-      try {
-        const parsed = JSON.parse(cached);
-        if (parsed && parsed.length > 0) {
-          setMovies(parsed);
-          setLoading(false);
-          hasCache = true;
-        }
-      } catch (e) {}
-    }
-
-    // 2. Fetch fresh in background
     tmdb.get(url).then((res) => {
       if (cancelled) return;
-      const results = res.data.results || [];
+      const results = (res.data.results || []) as TMDBMovie[];
       if (results.length > 0) {
-        try { sessionStorage.setItem(`nuvio_row_${url}`, JSON.stringify(results)); } catch(e) {}
+        try {
+          sessionStorage.setItem(`nuvio_row_${url}`, JSON.stringify(results));
+          window.dispatchEvent(new Event(ROW_CACHE_EVENT));
+        } catch {}
       }
-      setMovies(results);
-      setLoading(false);
+      setLiveState({ url, items: results });
     }).catch(() => {
-      if (!cancelled && !hasCache) setLoading(false);
+      if (!cancelled) setFailedUrl(url);
     });
 
     return () => { cancelled = true; };
   }, [url]);
+
+  const movies = useMemo(
+    () => (liveState?.url === url ? liveState.items : (cachedMovies ?? [])),
+    [liveState, url, cachedMovies],
+  );
+  const loading = liveState?.url !== url && cachedMovies === null && failedUrl !== url;
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);

@@ -25,7 +25,7 @@ export default function NotFound() {
       <main className="relative z-10 flex flex-col items-center max-w-md">
         {/* Large Gradient Error Code */}
         <h1 className="text-8xl sm:text-9xl font-black tracking-tighter mb-4 animate-pulse select-none">
-          <span className="bg-gradient-to-r from-orange-400 to-pink-500 bg-clip-text text-transparent">
+          <span className="bg-linear-to-r from-orange-400 to-pink-500 bg-clip-text text-transparent">
             404
           </span>
         </h1>

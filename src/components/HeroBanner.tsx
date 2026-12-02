@@ -2,65 +2,43 @@
 
 import { playerRoute } from "@/lib/playerRoute";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useSyncExternalStore } from "react";
 import { TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
-import { useRouter } from "next/navigation";
 import MovieModal from "./MovieModal";
-import { Info } from "lucide-react";
 
-let isHydrated = false;
+const HERO_CACHE_EVENT = "nuvio:hero-cache-updated";
+let cachedHeroRaw: string | null = null;
+let cachedHeroParsed: CatalogMeta[] | null = null;
+
+function subscribeHeroCache(onStoreChange: () => void) {
+  window.addEventListener(HERO_CACHE_EVENT, onStoreChange);
+  return () => window.removeEventListener(HERO_CACHE_EVENT, onStoreChange);
+}
+
+function getHeroCacheSnapshot(): CatalogMeta[] | null {
+  try {
+    const raw = sessionStorage.getItem("nuvio_hero_banner");
+    if (raw === cachedHeroRaw) return cachedHeroParsed;
+    cachedHeroRaw = raw;
+    const parsed = raw ? (JSON.parse(raw) as CatalogMeta[]) : null;
+    cachedHeroParsed = Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+    return cachedHeroParsed;
+  } catch {
+    return null;
+  }
+}
 
 export default function HeroBanner() {
-  const router = useRouter();
-
-  const [movies, setMovies] = useState<CatalogMeta[]>(() => {
-    if (typeof window !== "undefined" && isHydrated) {
-      const cached = sessionStorage.getItem("nuvio_hero_banner");
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (parsed && parsed.length > 0) return parsed;
-        } catch (e) { }
-      }
-    }
-    return [];
-  });
-
+  const cachedMovies = useSyncExternalStore(subscribeHeroCache, getHeroCacheSnapshot, () => null);
+  const [liveMovies, setLiveMovies] = useState<CatalogMeta[] | null>(null);
+  const [fetchFailed, setFetchFailed] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
-
-  const [loading, setLoading] = useState(() => {
-    if (typeof window !== "undefined" && isHydrated) {
-      const cached = sessionStorage.getItem("nuvio_hero_banner");
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (parsed && parsed.length > 0) return false;
-        } catch (e) { }
-      }
-    }
-    return true;
-  });
-
   const [selectedMovie, setSelectedMovie] = useState<TMDBMovie | null>(null);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   useEffect(() => {
-    isHydrated = true;
     let cancelled = false;
-    let hasCache = false;
-
-    const cached = sessionStorage.getItem("nuvio_hero_banner");
-    if (cached) {
-      try {
-        const parsed = JSON.parse(cached);
-        if (parsed && parsed.length > 0) {
-          setMovies(parsed);
-          setLoading(false);
-          hasCache = true;
-        }
-      } catch (e) { }
-    }
 
     // Use cinemeta-catalogs for Stremio fetching instead of TMDB directly
     fetchCollectionCatalog("https://cinemeta-catalogs.strem.io/top/manifest.json", "movie", "top")
@@ -68,17 +46,22 @@ export default function HeroBanner() {
         if (cancelled) return;
         const sliced = items.filter(m => m.background).slice(0, 8); // Only use items with a backdrop
         if (sliced.length > 0) {
-          try { sessionStorage.setItem("nuvio_hero_banner", JSON.stringify(sliced)); } catch (e) { }
+          try {
+            sessionStorage.setItem("nuvio_hero_banner", JSON.stringify(sliced));
+            window.dispatchEvent(new Event(HERO_CACHE_EVENT));
+          } catch {}
         }
-        setMovies(sliced);
-        setLoading(false);
+        setLiveMovies(sliced);
       })
       .catch(() => {
-        if (!cancelled && !hasCache) setLoading(false);
+        if (!cancelled) setFetchFailed(true);
       });
 
     return () => { cancelled = true; };
   }, []);
+
+  const movies = liveMovies ?? cachedMovies ?? [];
+  const loading = liveMovies === null && cachedMovies === null && !fetchFailed;
 
   // Auto-rotate hero every 8s
   useEffect(() => {
@@ -91,7 +74,7 @@ export default function HeroBanner() {
 
   if (loading) {
     return (
-      <div className="relative h-[68dvh] min-h-[26rem] max-h-[46rem] bg-[#1a1a1a] animate-pulse rounded-none">
+      <div className="relative h-[68dvh] min-h-104 max-h-184 bg-[#1a1a1a] animate-pulse rounded-none">
         <div className="absolute bottom-24 left-6 space-y-3">
           <div className="h-12 w-80 bg-[#2a2a2a] rounded-xl" />
           <div className="h-4 w-96 bg-[#2a2a2a] rounded" />
@@ -109,7 +92,7 @@ export default function HeroBanner() {
   if (!movie) return null;
 
   const title = movie.name || "";
-  const genres = (movie as any).genres || [];
+  const genres = movie.genres || [];
 
   const handlePlay = async () => {
     setResolvingId(movie.id);
@@ -122,8 +105,9 @@ export default function HeroBanner() {
 
   return (
     <>
-      <div className="relative h-[68dvh] min-h-[26rem] max-h-[46rem] overflow-hidden">
+      <div className="relative h-[68dvh] min-h-104 max-h-184 overflow-hidden">
         {movie.background && (
+          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             key={movie.id}
             src={movie.background}
@@ -139,7 +123,7 @@ export default function HeroBanner() {
         <div className="hero-gradient absolute inset-0" />
 
         {/* Sidebar gradient on left */}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#111111] via-transparent to-transparent opacity-60" />
+        <div className="absolute inset-0 bg-linear-to-r from-[#111111] via-transparent to-transparent opacity-60" />
 
         {/* Content */}
         <div className="relative z-10 h-full flex flex-col justify-end pb-14 px-6">

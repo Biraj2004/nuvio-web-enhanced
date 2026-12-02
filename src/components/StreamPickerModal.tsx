@@ -36,38 +36,69 @@ interface StreamPickerModalProps {
 export default function StreamPickerModal({ tmdbId, type: mediaType, season, episode, onClose, onPlayStream }: StreamPickerModalProps) {
   useLockBodyScroll(true);
   const panel = useDialogFocus(true, onClose);
-  const resultsPanel = useRef<HTMLDivElement>(null);
   const { activeProfileId, loading: profilesLoading } = useProfiles();
   const { user, loading: authLoading } = useAuth();
   const owner = user?.id;
+  const isSeries = mediaType === "tv" || mediaType === "series" || !!season;
+
+  if (profilesLoading || authLoading) {
+    return null;
+  }
+
+  return (
+    <StreamPickerModalContent
+      key={`${tmdbId}:${mediaType}:${season ?? ""}:${episode ?? ""}:${activeProfileId}:${owner ?? "guest"}`}
+      tmdbId={tmdbId}
+      isSeries={isSeries}
+      season={season}
+      episode={episode}
+      activeProfileId={activeProfileId}
+      owner={owner}
+      panel={panel}
+      onClose={onClose}
+      onPlayStream={onPlayStream}
+    />
+  );
+}
+
+function StreamPickerModalContent({
+  tmdbId,
+  isSeries,
+  season,
+  episode,
+  activeProfileId,
+  owner,
+  panel,
+  onClose,
+  onPlayStream,
+}: {
+  tmdbId: number | string;
+  isSeries: boolean;
+  season?: number;
+  episode?: number;
+  activeProfileId: number;
+  owner?: string;
+  panel: React.RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  onPlayStream: (stream: StreamItem) => void;
+}) {
+  const resultsPanel = useRef<HTMLDivElement>(null);
+  const invalidId = !tmdbId || tmdbId === "NaN";
+  const pluginsEnabledInitial = typeof window !== "undefined" ? getPluginsEnabledGlobal() : false;
   const [sources, setSources] = useState<StreamSource[]>([]);
-  const [loadingAddons, setLoadingAddons] = useState(true);
-  const [loadingPlugins, setLoadingPlugins] = useState(false);
-  const [errors, setErrors] = useState<string[]>([]);
+  const [loadingAddons, setLoadingAddons] = useState(!invalidId);
+  const [loadingPlugins, setLoadingPlugins] = useState(!invalidId && pluginsEnabledInitial);
+  const [errors, setErrors] = useState<string[]>(() => (invalidId ? ["Invalid metadata ID."] : []));
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [movieData, setMovieData] = useState<TMDBMovie | null>(null);
   const [linkStatus, setLinkStatus] = useState("");
   const streamProxyEnabled = config.streamProxyEnabled;
-  const isSeries = mediaType === "tv" || mediaType === "series" || !!season;
 
   useEffect(() => {
-    if (profilesLoading || authLoading) return;
+    if (invalidId) return;
     const controller = new AbortController();
     const { signal } = controller;
     const pluginsEnabled = getPluginsEnabledGlobal();
-    setSources([]);
-    setLoadingAddons(true);
-    setLoadingPlugins(pluginsEnabled);
-    setErrors([]);
-    setSelectedSourceId(null);
-    setMovieData(null);
-
-    if (!tmdbId || tmdbId === "NaN") {
-      setErrors(["Invalid metadata ID."]);
-      setLoadingAddons(false);
-      setLoadingPlugins(false);
-      return;
-    }
 
     const type = isSeries ? "tv" : "movie";
     const addonMediaType = isSeries ? "series" : "movie";
@@ -188,7 +219,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
     void loadAddons();
     if (pluginsEnabled) void loadPlugins();
     return () => controller.abort();
-  }, [activeProfileId, tmdbId, isSeries, season, episode, streamProxyEnabled, profilesLoading, authLoading, owner]);
+  }, [activeProfileId, tmdbId, isSeries, season, episode, streamProxyEnabled, owner, invalidId]);
 
   const listedSources = loadingAddons ? [] : sources;
   const tabSources = getVisibleStreamSources(listedSources);
@@ -245,7 +276,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
         </div>
 
         <div className="shrink-0 border-b border-white/10 px-4 sm:px-5">
-          <div role="group" aria-label="Stream add-ons" className="-mx-1 flex gap-2 overflow-x-auto px-1 py-2.5 [scrollbar-color:#595959_transparent] [scrollbar-width:thin]">
+          <div role="group" aria-label="Stream add-ons" className="-mx-1 flex gap-2 overflow-x-auto px-1 py-2.5 [scrollbar-color:#595959_transparent] scrollbar-thin">
             <button
               type="button"
               aria-pressed={!selectedSource}
@@ -313,7 +344,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
             <div className="space-y-5">
               {visibleSources.filter((source) => source.streams.length > 0).map((source) => (
                 <section key={source.id} aria-label={source.name} className="space-y-2 motion-safe:animate-[stream-results-in_180ms_ease-out_both]">
-                  {!selectedSource && <h3 className="break-words text-sm font-semibold text-white/85">{source.name}</h3>}
+                  {!selectedSource && <h3 className="wrap-break-word text-sm font-semibold text-white/85">{source.name}</h3>}
                   {source.streams.map((stream, idx) => (
                     <div
                       key={idx}
@@ -323,11 +354,11 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
                         onClick={() => onPlayStream(stream)}
                         className="flex-1 min-w-0 px-4 py-3 flex flex-col justify-center text-left overflow-hidden"
                       >
-                        <span className="text-white font-semibold text-sm leading-5 line-clamp-2 break-words">
+                        <span className="text-white font-semibold text-sm leading-5 line-clamp-2 wrap-break-word">
                           {stream.title || stream.name || "Unknown Stream"}
                         </span>
                         {stream.description && (
-                          <p className="mt-1 text-white/65 text-xs leading-4 line-clamp-2 break-words">{stream.description}</p>
+                          <p className="mt-1 text-white/65 text-xs leading-4 line-clamp-2 wrap-break-word">{stream.description}</p>
                         )}
                       </button>
                       <StreamLinkActions stream={stream} title={movieData?.title || movieData?.name} onStatus={setLinkStatus} />
@@ -347,11 +378,10 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
   );
 
   // State to track fullscreen element so we can portal into it
-  const [fsNode, setFsNode] = useState<Element | null>(null);
+  const [fsNode, setFsNode] = useState<Element | null>(() => (typeof document !== "undefined" ? document.fullscreenElement : null));
   useEffect(() => {
     if (typeof document === "undefined") return;
     const updateFs = () => setFsNode(document.fullscreenElement || null);
-    updateFs();
     document.addEventListener("fullscreenchange", updateFs);
     document.addEventListener("webkitfullscreenchange", updateFs);
     return () => {

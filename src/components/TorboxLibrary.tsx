@@ -2,7 +2,7 @@
 
 import { playerRoute } from "@/lib/playerRoute";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   TorboxItem,
@@ -12,6 +12,15 @@ import {
   requestTorboxLink,
   isPlayableFile,
 } from "@/lib/torbox";
+
+function subscribeTorboxStorage(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener("nuvio:profile-changed", onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener("nuvio:profile-changed", onStoreChange);
+  };
+}
 
 function formatSize(bytes?: number): string {
   if (!bytes) return "";
@@ -24,7 +33,7 @@ function formatSize(bytes?: number): string {
 
 export default function TorboxLibrary() {
   const router = useRouter();
-  const [apiKey, setApiKey] = useState("");
+  const apiKey = useSyncExternalStore(subscribeTorboxStorage, getTorboxApiKey, () => "");
   const [items, setItems] = useState<TorboxItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +41,7 @@ export default function TorboxLibrary() {
   const [expandedItem, setExpandedItem] = useState<TorboxItem | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
 
-  const load = async (key: string) => {
+  const load = useCallback(async (key: string) => {
     setLoading(true);
     setError(null);
     try {
@@ -43,13 +52,22 @@ export default function TorboxLibrary() {
       setError("Could not reach TorBox. The browser may be blocking the request (CORS).");
     }
     setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
-    const key = getTorboxApiKey();
-    setApiKey(key);
-    if (key) load(key);
-  }, []);
+    if (!apiKey) return;
+    let active = true;
+    listTorboxTorrents(apiKey)
+      .then((torrents) => {
+        if (!active) return;
+        setItems(torrents);
+        setError(torrents.length === 0 ? "No items found in your TorBox library." : null);
+      })
+      .catch(() => {
+        if (active) setError("Could not reach TorBox. The browser may be blocking the request (CORS).");
+      });
+    return () => { active = false; };
+  }, [apiKey]);
 
   const openItem = async (item: TorboxItem) => {
     if (expanded === item.id) {
@@ -71,7 +89,7 @@ export default function TorboxLibrary() {
     const link = await requestTorboxLink(apiKey, item.id, fileId);
     setResolving(null);
     if (link) {
-      window.location.href = playerRoute(`/player?id=torbox_${item.id}_${fileId}&type=movie&url=${encodeURIComponent(link)}`);
+      router.push(playerRoute(`/player?id=torbox_${item.id}_${fileId}&type=movie&url=${encodeURIComponent(link)}`));
     } else {
       setError("Could not resolve a download link for this file.");
     }

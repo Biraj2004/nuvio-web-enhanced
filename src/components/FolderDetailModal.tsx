@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CollectionFolder } from "@/lib/collections";
+import { CollectionFolder, CollectionSource } from "@/lib/collections";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import { fetchTmdbCollectionSource, TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
@@ -18,18 +18,18 @@ interface FolderDetailModalProps {
 
 export default function FolderDetailModal({ folder, onClose, onSelectMovie }: FolderDetailModalProps) {
   useLockBodyScroll(true);
-  const [metas, setMetas] = useState<CatalogMeta[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [state, setState] = useState<{ folderId: string; metas: CatalogMeta[] }>({ folderId: "", metas: [] });
   const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const metas = state.folderId === folder.id ? state.metas : [];
+  const loading = state.folderId !== folder.id;
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
 
     const loadMetas = async () => {
       try {
         const idToUrl = new Map<string, string>();
-        const sources = (folder.sources && folder.sources.length > 0)
+        const sources: CollectionSource[] = (folder.sources && folder.sources.length > 0)
           ? folder.sources
           : (folder.catalogSources || []).map((c) => ({ provider: "addon", ...c }));
 
@@ -46,7 +46,7 @@ export default function FolderDetailModal({ folder, onClose, onSelectMovie }: Fo
         }
 
         const metaLists = await Promise.all(
-          sources.map(async (s: any) => {
+          sources.map(async (s) => {
             if (s.provider === "tmdb" || s.tmdbSourceType || (!s.provider && !s.addonId && !s.catalogId)) {
               return fetchTmdbCollectionSource(s);
             }
@@ -65,11 +65,10 @@ export default function FolderDetailModal({ folder, onClose, onSelectMovie }: Fo
           return true;
         });
 
-        setMetas(uniqueMetas);
+        setState({ folderId: folder.id, metas: uniqueMetas });
       } catch (err) {
         console.error("Failed to load folder metas", err);
-      } finally {
-        if (active) setLoading(false);
+        if (active) setState({ folderId: folder.id, metas: [] });
       }
     };
 

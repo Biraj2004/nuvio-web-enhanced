@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -8,10 +8,20 @@ import NuvioIcon from "@/components/NuvioIcon";
 
 type AuthMode = "signin" | "signup" | "forgot" | "reset";
 
+function subscribeHash(onStoreChange: () => void) {
+  window.addEventListener("hashchange", onStoreChange);
+  return () => window.removeEventListener("hashchange", onStoreChange);
+}
+
+function getRecoveryHashSnapshot(): boolean {
+  return window.location.hash.includes("type=recovery");
+}
+
 export default function AuthScreen() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next") || "/dashboard";
+  const hasRecoveryHash = useSyncExternalStore(subscribeHash, getRecoveryHashSnapshot, () => false);
 
   const getInitialMode = (): AuthMode => {
     const modeParam = searchParams.get("mode");
@@ -21,7 +31,8 @@ export default function AuthScreen() {
     return "signin";
   };
 
-  const [mode, setMode] = useState<AuthMode>(getInitialMode());
+  const [modeOverride, setMode] = useState<AuthMode | null>(null);
+  const mode = modeOverride ?? (hasRecoveryHash ? "reset" : getInitialMode());
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -31,12 +42,8 @@ export default function AuthScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // Detect Supabase recovery tokens or hash links automatically
+  // Listen for Supabase password recovery events
   useEffect(() => {
-    if (typeof window !== "undefined" && window.location.hash.includes("type=recovery")) {
-      setMode("reset");
-    }
-
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") {
         setMode("reset");
@@ -72,8 +79,9 @@ export default function AuthScreen() {
         const { error: err } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
         if (err) throw err;
         setSuccess("Password reset instructions have been sent to your email.");
-      } catch (err: any) {
-        setError(err.message || "Failed to send password reset email.");
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : undefined;
+        setError(message || "Failed to send password reset email.");
       } finally {
         setLoading(false);
       }
@@ -97,8 +105,9 @@ export default function AuthScreen() {
         setTimeout(() => {
           router.push(nextPath);
         }, 1500);
-      } catch (err: any) {
-        setError(err.message || "Failed to reset password.");
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : undefined;
+        setError(message || "Failed to reset password.");
       } finally {
         setLoading(false);
       }
@@ -126,8 +135,9 @@ export default function AuthScreen() {
         /* ignore */
       }
       router.push(nextPath);
-    } catch (err: any) {
-      setError(err.message || "Authentication failed.");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : undefined;
+      setError(message || "Authentication failed.");
     } finally {
       setLoading(false);
     }
@@ -370,7 +380,7 @@ export default function AuthScreen() {
           <div className="text-center text-[#888] text-sm mt-3">
             {mode === "signin" && (
               <p>
-                Don't have an account?{" "}
+                Don&apos;t have an account?{" "}
                 <button
                   type="button"
                   onClick={() => handleModeSwitch("signup")}

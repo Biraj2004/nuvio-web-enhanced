@@ -3,21 +3,40 @@
 import { playerRoute } from "@/lib/playerRoute";
 
 import React, { useEffect, useState, useRef } from "react";
-import { useRouter } from "next/navigation";
 import { getWatchProgress, WatchProgress, syncWatchProgressFromCloud } from "@/lib/watchProgress";
 import { getLocalPlaybackSettings } from "@/lib/playbackSettings";
 import { getLibraryScope } from "@/lib/library";
 import { getWatchedRows, isResumeHidden, subscribeWatched } from "@/lib/watchedHistory";
-import { TMDB_IMAGE_W500, resolveStremioIdToMovie } from "@/lib/tmdb";
+import { TMDB_IMAGE_W500, TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { extractYear } from "@/lib/searchUtils";
 import MediaPosterCard from "./MediaPosterCard";
 import StreamPickerModal from "./StreamPickerModal";
 import { StreamItem } from "@/lib/addonService";
 
-let cachedEnrichedItems: { scope: string; items: any[] } | undefined;
-const tmdbResolutionCache = new Map<string, any>();
+interface CloudProgressEntry {
+  content_id: string;
+  content_type: string;
+  season?: number | null;
+  episode?: number | null;
+  position: number;
+  duration: number;
+  last_watched: number;
+}
 
-function readCloudProgress(): any[] {
+interface TmdbResolutionEntry {
+  tmdbData: TMDBMovie | null;
+  tmdbId?: number;
+  title?: string;
+}
+
+export interface EnrichedWatchProgress extends WatchProgress {
+  tmdbData?: TMDBMovie | null;
+}
+
+let cachedEnrichedItems: { scope: string; items: EnrichedWatchProgress[] } | undefined;
+const tmdbResolutionCache = new Map<string, TmdbResolutionEntry>();
+
+function readCloudProgress(): CloudProgressEntry[] {
   try {
     return JSON.parse(localStorage.getItem(`nuvio_cloud_progress_${getLibraryScope()}`) || "[]");
   } catch {
@@ -25,12 +44,12 @@ function readCloudProgress(): any[] {
   }
 }
 
-export default function ContinueWatchingRow({ first }: { first?: boolean }) {
-  const router = useRouter();
-  const [enrichedItems, setEnrichedItems] = useState<any[]>(() =>
+export default function ContinueWatchingRow({ first: _unused }: { first?: boolean }) {
+  void _unused;
+  const [enrichedItems, setEnrichedItems] = useState<EnrichedWatchProgress[]>(() =>
     cachedEnrichedItems && cachedEnrichedItems.scope === getLibraryScope() ? cachedEnrichedItems.items : [],
   );
-  const [picker, setPicker] = useState<WatchProgress | null>(null);
+  const [picker, setPicker] = useState<EnrichedWatchProgress | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -46,11 +65,11 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
         local = local.filter(p => !String(p.id).startsWith("local_"));
       }
 
-      const cloudData = (pull ? await syncWatchProgressFromCloud() : undefined) ?? readCloudProgress();
+      const cloudData = ((pull ? await syncWatchProgressFromCloud() : undefined) ?? readCloudProgress()) as CloudProgressEntry[];
       if (sequence !== request || scope !== getLibraryScope()) return;
       const watched = getWatchedRows();
 
-      const cloudProgress: WatchProgress[] = cloudData.map((c: any) => ({
+      const cloudProgress: WatchProgress[] = cloudData.map((c) => ({
         id: c.content_id,
         type: c.content_type === "series" ? "tv" : c.content_type,
         title: "Stream",
@@ -68,7 +87,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
 
 
       // Helper to get sort weight for an item (prefers higher season/episode)
-      const getWeight = (p: any) => {
+      const getWeight = (p: WatchProgress) => {
         let weight = p.updatedAt;
         if ((p.type === "tv" || p.type === "series") && (p.season === undefined || p.episode === undefined)) {
           weight -= 1000000000000; // Heavy penalty
@@ -139,7 +158,8 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
                   tmdbData = await searchTmdb(cleanTitle, year || undefined, isTv ? "tv" : "movie");
                 }
 
-                const resVal = { tmdbData, title: tmdbData ? (tmdbData.title || tmdbData.name) : tboxItem.name };
+                const resolvedTitle = (tmdbData ? (tmdbData.title || tmdbData.name) : tboxItem.name) || p.title || "Stream";
+                const resVal = { tmdbData, title: resolvedTitle };
                 tmdbResolutionCache.set(cacheKey, resVal);
                 return { ...p, ...resVal };
               }
@@ -155,14 +175,14 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
           const resVal = { tmdbData: movie, tmdbId: movie?.id };
           tmdbResolutionCache.set(cacheKey, resVal);
           return { ...p, ...resVal };
-        } catch (e) {
+        } catch {
           return { ...p, tmdbData: null };
         }
       }));
 
       // Second pass deduplication: cloud uses IMDb IDs, local uses TMDB IDs.
       // Group by resolved TMDB ID and again pick max weight.
-      const finalMap = new Map<string, any>();
+      const finalMap = new Map<string, EnrichedWatchProgress>();
 
       if (sequence !== request || scope !== getLibraryScope()) return;
       for (const item of enriched) {
@@ -359,7 +379,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
 
       {picker && (
         <StreamPickerModal
-          tmdbId={(picker as any).tmdbId || parseInt(String(picker.id))}
+          tmdbId={picker.tmdbId || parseInt(String(picker.id))}
           type={picker.type}
           season={picker.season}
           episode={picker.episode}
