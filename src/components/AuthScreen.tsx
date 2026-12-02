@@ -140,7 +140,7 @@ export default function AuthScreen() {
 
   return (
     <div
-      className="min-h-dvh w-full flex items-center justify-center relative overflow-x-hidden px-4 py-16"
+      className="min-h-dvh w-full flex items-center justify-center relative overflow-x-hidden px-4 pt-14 pb-4 sm:py-5"
       style={{
         background: `linear-gradient(135deg, #0d0d0d 0%, #1a0a1a 50%, #0a0d1a 100%)`,
       }}
@@ -155,7 +155,7 @@ export default function AuthScreen() {
       />
 
       {/* Top bar */}
-      <header className="absolute top-0 left-0 right-0 flex items-center justify-end px-6 sm:px-10 py-5 z-20">
+      <header className="absolute top-0 left-0 right-0 flex items-center justify-end px-6 sm:px-10 py-4 z-20">
         <Link
           href="/"
           className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-semibold transition-colors cursor-pointer"
@@ -166,40 +166,40 @@ export default function AuthScreen() {
 
       <div className="relative z-10 w-full max-w-md">
         {/* Logo */}
-        <div className="flex flex-col items-center text-center mb-6">
-          <div className="flex items-center justify-center gap-3.5">
+        <div className="flex flex-col items-center text-center mb-4">
+          <div className="flex items-center justify-center gap-3">
             <NuvioIcon
-              size={42}
+              size={40}
               withBackground
-              className="shrink-0 rounded-[10px] drop-shadow-[0_10px_24px_rgba(0,0,0,0.65)]"
+              className="shrink-0 rounded-[9px] drop-shadow-[0_10px_24px_rgba(0,0,0,0.65)]"
             />
-            <h1 className="nuvio-wordmark text-5xl font-black tracking-tight text-white">
+            <h1 className="nuvio-wordmark text-[2.75rem] font-black tracking-tight text-white">
               Nuvio
             </h1>
           </div>
-          <p className="text-[#888] text-sm mt-3">Stream anything. Everywhere.</p>
+          <p className="text-[#888] text-sm mt-2">Stream anything. Everywhere.</p>
         </div>
 
         {/* Card */}
-        <div className="bg-[#1a1a1a]/90 border border-white/10 backdrop-blur-xl rounded-2xl p-6 sm:p-8 shadow-2xl">
-          <h2 className="text-xl font-bold text-white mb-2">
+        <div className="bg-[#1a1a1a]/90 border border-white/10 backdrop-blur-xl rounded-2xl p-5 sm:p-6 shadow-2xl">
+          <h2 className="text-xl font-bold text-white mb-1">
             {mode === "signup" && "Create Account"}
             {mode === "signin" && "Sign In"}
             {mode === "forgot" && "Reset Password"}
             {mode === "reset" && "Set New Password"}
           </h2>
-          <p className="text-[#888] text-xs mb-5">
+          <p className="text-[#888] text-xs mb-4">
             {mode === "signup" && "Sign up to sync your library, settings, and progress."}
             {mode === "signin" && "Welcome back! Enter your details to continue."}
             {mode === "forgot" && "Enter your email address and we'll send you a password reset link."}
             {mode === "reset" && "Enter a new password for your account below."}
           </p>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3">
             {/* Email Field (for signin, signup, forgot) */}
             {mode !== "reset" && (
               <div>
-                <label className="block text-xs font-semibold text-[#888] mb-1.5 uppercase tracking-wider">
+                <label className="block text-xs font-semibold text-[#888] mb-1 uppercase tracking-wider">
                   Email
                 </label>
                 <input
@@ -207,7 +207,7 @@ export default function AuthScreen() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="your@email.com"
-                  className="w-full bg-[#111] border border-white/10 focus:border-white/30 rounded-xl px-4 py-3 text-white placeholder-[#555] outline-none transition-colors text-sm"
+                  className="w-full bg-[#111] border border-white/10 focus:border-white/30 rounded-xl px-3.5 py-2.5 text-white placeholder-[#555] outline-none transition-colors text-sm"
                   required
                 />
               </div>
@@ -216,7 +216,7 @@ export default function AuthScreen() {
             {/* Password Field (for signin, signup) */}
             {(mode === "signin" || mode === "signup") && (
               <div>
-                <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold text-[#888] uppercase tracking-wider">
                     Password
                   </label>
@@ -236,7 +236,7 @@ export default function AuthScreen() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full bg-[#111] border border-white/10 focus:border-white/30 rounded-xl px-4 py-3 text-white placeholder-[#555] outline-none transition-colors text-sm pr-12"
+                    className="w-full bg-[#111] border border-white/10 focus:border-white/30 rounded-xl px-3.5 py-2.5 text-white placeholder-[#555] outline-none transition-colors text-sm pr-12"
                     required
                     minLength={6}
                   />
@@ -264,7 +264,7 @@ export default function AuthScreen() {
             {mode === "reset" && (
               <>
                 <div>
-                  <label className="block text-xs font-semibold text-[#888] mb-1.5 uppercase tracking-wider">
+                  <label className="block text-xs font-semibold text-[#888] mb-1 uppercase tracking-wider">
                     New Password
                   </label>
                   <div className="relative">
@@ -273,7 +273,7 @@ export default function AuthScreen() {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full bg-[#111] border border-white/10 focus:border-white/30 rounded-xl px-4 py-3 text-white placeholder-[#555] outline-none transition-colors text-sm pr-12"
+                      className="w-full bg-[#111] border border-white/10 focus:border-white/30 rounded-xl px-3.5 py-2.5 text-white placeholder-[#555] outline-none transition-colors text-sm pr-12"
                       required
                       minLength={6}
                     />
@@ -297,7 +297,7 @@ export default function AuthScreen() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#888] mb-1.5 uppercase tracking-wider">
+                  <label className="block text-xs font-semibold text-[#888] mb-1 uppercase tracking-wider">
                     Confirm New Password
                   </label>
                   <div className="relative">
@@ -306,7 +306,7 @@ export default function AuthScreen() {
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full bg-[#111] border border-white/10 focus:border-white/30 rounded-xl px-4 py-3 text-white placeholder-[#555] outline-none transition-colors text-sm pr-12"
+                      className="w-full bg-[#111] border border-white/10 focus:border-white/30 rounded-xl px-3.5 py-2.5 text-white placeholder-[#555] outline-none transition-colors text-sm pr-12"
                       required
                       minLength={6}
                     />
@@ -349,7 +349,7 @@ export default function AuthScreen() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-white hover:bg-gray-100 text-black font-bold py-3 rounded-xl transition-all text-sm mt-1 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full bg-white hover:bg-gray-100 text-black font-bold py-2.5 rounded-xl transition-all text-sm mt-1 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
             >
               {loading ? (
                 <span className="w-5 h-5 border-2 border-black/20 border-t-black rounded-full animate-spin" />
@@ -367,7 +367,7 @@ export default function AuthScreen() {
           </form>
 
           {/* Toggle mode links */}
-          <div className="text-center text-[#888] text-sm mt-4">
+          <div className="text-center text-[#888] text-sm mt-3">
             {mode === "signin" && (
               <p>
                 Don't have an account?{" "}
@@ -408,7 +408,7 @@ export default function AuthScreen() {
           {/* Divider & Anonymous (only on signin / signup) */}
           {(mode === "signin" || mode === "signup") && (
             <>
-              <div className="flex items-center gap-3 my-4">
+              <div className="flex items-center gap-3 my-3">
                 <div className="flex-1 h-px bg-white/10" />
                 <span className="text-[#555] text-xs uppercase tracking-widest">or</span>
                 <div className="flex-1 h-px bg-white/10" />
@@ -417,7 +417,7 @@ export default function AuthScreen() {
               <button
                 type="button"
                 onClick={handleAnonymous}
-                className="w-full bg-transparent hover:bg-white/5 border border-white/10 hover:border-white/20 text-[#aaa] hover:text-white font-medium py-3 rounded-xl transition-all text-sm cursor-pointer"
+                className="w-full bg-transparent hover:bg-white/5 border border-white/10 hover:border-white/20 text-[#aaa] hover:text-white font-medium py-2.5 rounded-xl transition-all text-sm cursor-pointer"
               >
                 Continue without account
               </button>
@@ -425,7 +425,7 @@ export default function AuthScreen() {
           )}
         </div>
 
-        <p className="text-center text-[#555] text-xs mt-4">
+        <p className="text-center text-[#555] text-xs mt-3">
           Powered by Nuvio · Tapframe & friends
         </p>
       </div>
