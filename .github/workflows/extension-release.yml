@@ -1,0 +1,130 @@
+name: Release Nuvio Extension
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "NuvioCorsExtension/**"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version increment strategy (auto derives major/minor/patch from commits)"
+        required: true
+        type: choice
+        default: auto
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+      dry_run:
+        description: "Preview version bump, ZIP artifact, and release notes without pushing tag or creating a GitHub Release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extension-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(extension): release ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository with full git history and tags
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run repository & release tests
+        run: npm test
+
+      - name: Plan release, bump version if needed, and build ZIP package
+        id: prepare
+        env:
+          BUMP_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.bump || 'auto' }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          BASE_SHA: ${{ github.event.before || '' }}
+        run: |
+          args=(--bump "$BUMP_MODE" --out-dir .extension-release-dist --repo "${{ github.repository }}")
+          if [ -n "$BASE_SHA" ]; then
+            args+=(--base-sha "$BASE_SHA")
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          node .github/scripts/release-extension.mjs "${args[@]}"
+
+      - name: Verify extension manifest and rules after version update
+        if: steps.prepare.outputs.should_release == 'true' && inputs.dry_run != true
+        run: node --test --test-isolation=none tests/repository-readiness.test.mjs tests/extension-release.test.mjs
+
+      - name: Append release summary to workflow run
+        if: steps.prepare.outputs.should_release == 'true'
+        run: cat "${{ steps.prepare.outputs.notes_path }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release package artifact
+        if: steps.prepare.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-cors-extension-v${{ steps.prepare.outputs.version }}
+          path: .extension-release-dist/*
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Commit bumped extension version and push git tag
+        if: steps.prepare.outputs.should_release == 'true' && inputs.dry_run != true
+        env:
+          EXTENSION_NAME: ${{ steps.prepare.outputs.extension_name }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          TAG_NAME: ${{ steps.prepare.outputs.tag_name }}
+          VERSION_CHANGED: ${{ steps.prepare.outputs.version_changed }}
+        run: |
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG_NAME}")" ]; then
+            echo "Tag ${TAG_NAME} already exists on origin. Aborting to prevent overwriting an existing release." >&2
+            exit 1
+          fi
+
+          if [ "$VERSION_CHANGED" = "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add NuvioCorsExtension/manifest.json NuvioCorsExtension/README.md
+            git commit -m "chore(extension): release ${EXTENSION_NAME} v${VERSION} [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+          git tag -a "${TAG_NAME}" -m "Release ${EXTENSION_NAME} v${VERSION}"
+          git push origin "refs/tags/${TAG_NAME}"
+
+      - name: Create GitHub Release with ZIP and summary
+        if: steps.prepare.outputs.should_release == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXTENSION_NAME: ${{ steps.prepare.outputs.extension_name }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          TAG_NAME: ${{ steps.prepare.outputs.tag_name }}
+          ZIP_PATH: ${{ steps.prepare.outputs.zip_path }}
+          SHA256_PATH: ${{ steps.prepare.outputs.sha256_path }}
+          NOTES_PATH: ${{ steps.prepare.outputs.notes_path }}
+        run: |
+          gh release create "${TAG_NAME}" \
+            "${ZIP_PATH}" \
+            "${SHA256_PATH}" \
+            --title "${EXTENSION_NAME} v${VERSION}" \
+            --notes-file "${NOTES_PATH}"
