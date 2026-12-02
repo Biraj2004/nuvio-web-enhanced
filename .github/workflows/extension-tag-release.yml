@@ -41,7 +41,7 @@ jobs:
           node .github/scripts/release-extension.mjs \
             --tag "${{ github.ref_name }}" \
             --event "${{ github.event_name }}" \
-            --out-dir .extension-release-dist \
+            --out-dir extension-release-dist \
             --repo "${{ github.repository }}"
 
       - name: Append release summary to workflow run
@@ -53,7 +53,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nuvio-cors-extension-v${{ steps.prepare.outputs.version }}
-          path: .extension-release-dist/*
+          path: extension-release-dist/*
           retention-days: 90
           if-no-files-found: error
 

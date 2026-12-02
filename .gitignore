@@ -44,7 +44,7 @@ next-env.d.ts
 # Generated archives, browser metadata, local scripts, and experiments
 *.zip
 /releases/
-/.extension-release-dist/
+/extension-release-dist/
 /brain_test/
 /scripts/
 **/_metadata/

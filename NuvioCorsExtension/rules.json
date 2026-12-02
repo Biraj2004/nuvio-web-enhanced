@@ -24,6 +24,7 @@
     },
     "condition": {
       "initiatorDomains": [
+        "nuvio-web-enhanced-rho.vercel.app",
         "nuvio-web.vercel.app",
         "localhost",
         "127.0.0.1"
@@ -76,6 +77,7 @@
     },
     "condition": {
       "initiatorDomains": [
+        "nuvio-web-enhanced-rho.vercel.app",
         "nuvio-web.vercel.app",
         "localhost",
         "127.0.0.1"
@@ -119,6 +121,7 @@
     },
     "condition": {
       "initiatorDomains": [
+        "nuvio-web-enhanced-rho.vercel.app",
         "nuvio-web.vercel.app",
         "localhost",
         "127.0.0.1"

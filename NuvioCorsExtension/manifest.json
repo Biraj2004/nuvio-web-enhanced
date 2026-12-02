@@ -22,6 +22,7 @@
     "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
+    "https://nuvio-web-enhanced-rho.vercel.app/*",
     "https://nuvio-web.vercel.app/*",
     "http://localhost/*",
     "http://127.0.0.1/*",

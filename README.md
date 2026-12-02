@@ -29,6 +29,8 @@
   &nbsp;&middot;&nbsp;
   <a href="#architecture">Architecture</a>
   &nbsp;&middot;&nbsp;
+  <a href="NuvioCorsExtension/README.md">CORS Extension</a>
+  &nbsp;&middot;&nbsp;
   <a href="SECURITY.md">Security</a>
   &nbsp;&middot;&nbsp;
   <a href="PRIVACY.md">Privacy</a>
@@ -62,7 +64,7 @@
 - **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
 - **External Player Handoff:** Pauses and mutes browser playback cleanly before handing off title, resume position, subtitles, and supported headers to `mpv`, `VLC`, `PotPlayer`, `IINA`, or system playlists (with optional loopback Windows native handoff).
 - **Offline-First Library Sync:** Writes library updates immediately to browser `IndexedDB` (`dexie`) per account/profile and queues signed-in edits for transactional Supabase sync; TorBox Cloud files are browsed separately.
-- **Hardened Media Relay & CORS Companion:** Same-origin `/api/streamProxy` validates approved HTTPS hostnames (`NUVIO_MEDIA_HOSTS`), blocks private/loopback SSRF targets, and strips credential headers; pairs with an optional Chromium companion extension (`NuvioCorsExtension/`).
+- **Hardened Media Relay & CORS Companion:** Same-origin `/api/streamProxy` validates approved HTTPS hostnames (`NUVIO_MEDIA_HOSTS`), blocks private/loopback SSRF targets, and strips credential headers; pairs with [Nuvio CORS Unlocker](NuvioCorsExtension/README.md) (downloadable `.zip` packages on [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)) to prevent browser CORS, range-seek, and `COEP`/`CORP` stream failures on direct CDN playback.
 - **Optional Trakt OAuth Integration:** Server-side OAuth code exchange via `/api/trakt/oauth` keeping `TRAKT_CLIENT_SECRET` out of browser bundles.
 
 ---
@@ -165,7 +167,7 @@ Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.m
 | [docs/LIBRARY_SYNC.md](docs/LIBRARY_SYNC.md) | IndexedDB snapshots, sync queue, and Supabase RLS requirements |
 | [docs/PLAYBACK_COMPATIBILITY.md](docs/PLAYBACK_COMPATIBILITY.md) | Media relay policy, external player handoff, and browser matrix |
 | [DESIGN.md](DESIGN.md) | Visual tokens, responsive navigation, accessibility, and diagnostics specs |
-| [NuvioCorsExtension/README.md](NuvioCorsExtension/README.md) | Installing and packaging the Chromium CORS companion extension |
+| [NuvioCorsExtension/README.md](NuvioCorsExtension/README.md) | Why direct streams fail without CORS headers, plus extension install & ZIP release guide |
 | [LICENSE](LICENSE) | Project MIT License |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Attribution and notices for bundled third-party components |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting and deployment security posture |

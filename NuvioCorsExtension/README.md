@@ -1,33 +1,75 @@
 # Nuvio CORS Unlocker
 
-Version 1.1.2 is an optional direct-playback companion for Chromium browsers. Nuvio Web also offers direct playback and a configured same-origin relay without this extension.
+Version 1.1.2 is an optional Manifest V3 Chromium companion extension for [Nuvio Web Enhanced](../README.md) that enables direct, zero-relay media playback in supported desktop browsers.
 
-## Install or update on Chromium
+- **Pre-built ZIP Releases:** [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)
+- **Main Project Documentation:** [README.md](../README.md)
+- **Playback & Relay Architecture:** [docs/PLAYBACK_COMPATIBILITY.md](../docs/PLAYBACK_COMPATIBILITY.md)
+- **Deployment & Custom Domains:** [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md)
 
-1. Open the browser’s Extensions page, then enable Developer mode.
-2. Select **Load unpacked** and choose this directory, or extract the versioned ZIP and load the extracted directory that contains `manifest.json`. Reload an existing unpacked copy after updating its files.
-3. Open Nuvio and test the same authorized media URL with the extension enabled and disabled. A browser can request site access for the Nuvio and media hosts.
+---
 
-The bundled rules recognize Nuvio's default deployment and `localhost` or `127.0.0.1`. For a self-hosted deployment, add its hostname to the initiator list and its URL pattern to `host_permissions`. Review the modified permissions before loading the new build.
+## What It Does
 
-## What the permissions cover
+`Nuvio CORS Unlocker` uses Chromium's declarative `declarativeNetRequestWithHostAccess` rule engine (defined in [rules.json](rules.json)) with zero background scripts, zero content scripts, and zero credential inspection.
 
-Rules apply to GET and HEAD media or fetch requests initiated by Nuvio. They cover media and subtitle extensions on supported TorBox and Real-Debrid hosts, extensionless paths on known TorBox CDN domains, and exact TorBox playback-ticket routes. They expose byte-range headers used for seeking. For other provider paths, see the [configured media relay](../docs/PLAYBACK_COMPATIBILITY.md#configure-the-relay).
+When a configured Nuvio Web origin initiates a `GET` or `HEAD` media/fetch request to an approved provider host, the extension adjusts only three response headers in transit:
 
-Windows and macOS Chromium use this unpacked build. Firefox desktop and Android need separate qualification and signing. Safari on macOS, iPhone, and iPad needs a separately packaged extension. Mobile users can use Nuvio Web without installing a browser extension. See [playback compatibility](../docs/PLAYBACK_COMPATIBILITY.md) for verification status.
+| Response Header | Applied Value | Purpose |
+| --- | --- | --- |
+| `Access-Control-Allow-Origin` | `*` | Allows browser video engines on Nuvio Web to read the cross-origin response |
+| `Access-Control-Expose-Headers` | `Content-Range, Accept-Ranges` (plus `Content-Disposition` on TorBox ticket/CDN routes) | Exposes file size, byte-range bounds, and filename metadata to JavaScript players |
+| `Cross-Origin-Resource-Policy` | `cross-origin` | Permits loading cross-origin media inside cross-origin-isolated (`COEP`) tabs |
 
-## When a cached source is still downloading
+All rules strictly exclude account, dashboard, authentication, and non-media endpoints (`api.real-debrid.com`, `app.torbox.app`, `auth.torbox.app`) and do not read cookies, tokens, or page DOM.
 
-A 4K stream can be labeled cached and still return a short status video while the provider prepares the file. Nuvio checks for this response on Torrentio resolver links and offers **Switch stream** or **Retry source**. Switch to another source for immediate playback, or retry after the provider finishes preparing the file. The extension adjusts transport headers. File availability is determined by the provider.
+---
 
-## Build the ZIP
+## Why It Is Needed (Why Streams Fail Without It)
 
-From the repository root in PowerShell, including PowerShell on macOS or Linux:
+In-browser players in Nuvio Web (`movi-player` WASM, `shaka-player`, `hls.js`, and byte-range HTML5 pipelines) execute under strict browser security policies that native desktop apps (`mpv`, `VLC`) do not enforce:
 
-```powershell
-$version = (Get-Content NuvioCorsExtension/manifest.json -Raw | ConvertFrom-Json).version
-New-Item -ItemType Directory -Force releases | Out-Null
-Compress-Archive -Path NuvioCorsExtension/manifest.json,NuvioCorsExtension/rules.json,NuvioCorsExtension/icons -DestinationPath "releases/nuvio-cors-extension-v$version.zip"
+1. **Cross-Origin Resource Sharing (CORS) Blocks:** Most debrid and direct CDN servers either omit `Access-Control-Allow-Origin` headers or restrict them. Without matching CORS headers, Chromium blocks `fetch`, `XHR`, and Media Source Extensions (MSE) from reading media segments or subtitles, causing streams to fail immediately with network/CORS errors.
+2. **Broken Seeking, Duration, and Container Probing:** Even when raw bytes start downloading, players require HTTP `206 Partial Content` headers (`Content-Range`, `Accept-Ranges`) and `Content-Disposition` exposed via `Access-Control-Expose-Headers`. Without them, scrubbing/seeking fails, total duration cannot be resolved, and MKV/MP4/HLS/DASH initialization stalls.
+3. **Cross-Origin Isolation (`COEP` / `CORP`) Rejections:** Nuvio Web enables cross-origin isolation (`coi-serviceworker.js`) so multi-threaded WASM decoding works cleanly. Inside an isolated tab, browsers block cross-origin responses that do not explicitly opt in with `Cross-Origin-Resource-Policy: cross-origin`.
+4. **Server Media Relay Limitations:** Without this extension, Nuvio Web can fall back to the built-in same-origin relay (`/api/streamProxy`, when enabled). However, routing large 4K streams through a serverless host adds bandwidth/latency overhead, cannot access CDN hosts missing from `NUVIO_MEDIA_HOSTS`, and fails if a provider ties signed CDN URLs strictly to your home/client IP rather than the server IP. With `Nuvio CORS Unlocker` enabled, your browser streams directly from the CDN at full connection speed from your own IP.
+
+---
+
+## Download & Install (Chromium)
+
+Download the latest release ZIP instead of checking out raw source metadata (`_metadata/` is excluded from release packages):
+
+1. Download the latest `nuvio-cors-extension-vX.Y.Z.zip` from [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases) (optionally verify with its `.sha256` file) and extract the archive into a permanent folder containing `manifest.json`, `rules.json`, and `icons/`.
+2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) and enable **Developer mode**.
+3. Click **Load unpacked** and select the extracted folder (or reload the existing extension entry after replacing files on an update).
+4. Open Nuvio Web and test playback on a supported source. You can return to developer or production Nuvio docs anytime via [README.md](../README.md).
+
+---
+
+## Supported Domains & Self-Hosting
+
+By default, [manifest.json](manifest.json) and [rules.json](rules.json) authorize:
+
+- **Initiator Nuvio Origins:** `nuvio-web-enhanced-rho.vercel.app`, `nuvio-web.vercel.app`, `localhost`, and `127.0.0.1`
+- **Target Provider Domains:** Supported TorBox (`*.torbox.app`, `tb-cdn.*`) and Real-Debrid (`*.real-debrid.com`, `*.real-debrid.net`) media/ticket routes
+
+If you deploy Nuvio Web on a custom domain, add its origin pattern to `host_permissions` in [manifest.json](manifest.json) and its hostname to every `initiatorDomains` array in [rules.json](rules.json), then reload the unpacked extension. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) for deployment details.
+
+---
+
+## Automated Releases & Packaging
+
+Changes merged to `main` inside `NuvioCorsExtension/` are packaged and published automatically by [the extension release workflow](../.github/workflows/extension-release.yml):
+
+- **Tag format:** `extension-v<MAJOR>.<MINOR>.<PATCH>` (for example, `extension-v1.1.3`)
+- **Auto-increment rules:** Derived automatically from commits touching `NuvioCorsExtension/` since the previous extension release (`BREAKING CHANGE` / `!:` bumps major, `feat:` bumps minor, other changes bump patch), unless `manifest.json` was already bumped manually.
+- **Release assets:** Produces `nuvio-cors-extension-v<version>.zip` containing only `manifest.json`, `rules.json`, and `icons/`, plus a `.sha256` checksum and commit-based changelog summary on [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases).
+
+To package a clean ZIP locally for testing:
+
+```bash
+python3 .github/scripts/package_extension.py --out-dir releases --sha256
 ```
 
-The ZIP root contains `manifest.json`, `rules.json`, and `icons/`. Run `npm test` from the repository root to check the manifest's rule and icon files. Keep generated ZIPs in `releases/`.
+Run `npm test` from the repository root to validate manifest structure, PNG icons, rule ID uniqueness, and release automation logic.

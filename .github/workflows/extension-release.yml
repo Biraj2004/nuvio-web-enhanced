@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(extension): release ')
+    if: "${{ github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(extension): release ') }}"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -62,7 +62,7 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           BASE_SHA: ${{ github.event.before || '' }}
         run: |
-          args=(--bump "$BUMP_MODE" --event "${{ github.event_name }}" --out-dir .extension-release-dist --repo "${{ github.repository }}")
+          args=(--bump "$BUMP_MODE" --event "${{ github.event_name }}" --out-dir extension-release-dist --repo "${{ github.repository }}")
           if [ -n "$BASE_SHA" ]; then
             args+=(--base-sha "$BASE_SHA")
           fi
@@ -72,7 +72,7 @@ jobs:
           node .github/scripts/release-extension.mjs "${args[@]}"
 
       - name: Verify extension manifest and rules after version update
-        if: steps.prepare.outputs.should_release == 'true' && inputs.dry_run != true
+        if: steps.prepare.outputs.should_release == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         run: node --test --test-isolation=none tests/repository-readiness.test.mjs tests/extension-release.test.mjs
 
       - name: Append release summary to workflow run
@@ -84,12 +84,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nuvio-cors-extension-v${{ steps.prepare.outputs.version }}
-          path: .extension-release-dist/*
+          path: extension-release-dist/*
           retention-days: 90
           if-no-files-found: error
 
       - name: Commit bumped extension version and push git tag
-        if: steps.prepare.outputs.should_release == 'true' && inputs.dry_run != true
+        if: steps.prepare.outputs.should_release == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           EXTENSION_NAME: ${{ steps.prepare.outputs.extension_name }}
           VERSION: ${{ steps.prepare.outputs.version }}
@@ -113,7 +113,7 @@ jobs:
           git push origin "refs/tags/${TAG_NAME}"
 
       - name: Create GitHub Release with ZIP and summary
-        if: steps.prepare.outputs.should_release == 'true' && inputs.dry_run != true
+        if: steps.prepare.outputs.should_release == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GH_TOKEN: ${{ github.token }}
           EXTENSION_NAME: ${{ steps.prepare.outputs.extension_name }}
