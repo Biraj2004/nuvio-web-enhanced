@@ -140,7 +140,7 @@ export default function AuthScreen() {
 
   return (
     <div
-      className="h-screen w-screen flex items-center justify-center relative overflow-hidden px-4"
+      className="min-h-dvh w-full flex items-center justify-center relative overflow-x-hidden px-4 py-16"
       style={{
         background: `linear-gradient(135deg, #0d0d0d 0%, #1a0a1a 50%, #0a0d1a 100%)`,
       }}

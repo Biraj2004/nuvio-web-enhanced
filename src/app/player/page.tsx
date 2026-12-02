@@ -4,7 +4,7 @@ import RequireAuth from "@/components/RequireAuth";
 
 export default function PlayerPage() {
   return (
-    <Suspense fallback={<div className="w-full h-screen bg-black" />}>
+    <Suspense fallback={<div className="w-full h-dvh bg-black" />}>
       <RequireAuth>
         <PlayerScreen />
       </RequireAuth>

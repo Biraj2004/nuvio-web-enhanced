@@ -54,7 +54,7 @@ export default function Dashboard() {
   // While checking auth status or active profile database info, show a clean background with spinner
   if (authLoading || (isAuthenticated && profilesLoading)) {
     return (
-      <div className="w-full h-screen bg-[#111111] flex items-center justify-center">
+      <div className="w-full min-h-dvh bg-[#111111] flex items-center justify-center">
         <div className="w-10 h-10 border-4 border-white/20 border-t-white rounded-full animate-spin" />
       </div>
     );
@@ -65,7 +65,7 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="flex min-h-screen bg-[#111111]">
+    <div className="flex min-h-dvh bg-[#111111]">
       <Sidebar />
 
       {/* Main content offset by sidebar width */}

@@ -9,7 +9,7 @@ export default function NotFound() {
 
   return (
     <div
-      className="min-h-screen flex flex-col items-center justify-center text-center px-6 relative overflow-hidden"
+      className="min-h-dvh flex flex-col items-center justify-center text-center px-6 py-16 relative overflow-hidden"
       style={{ background: "linear-gradient(135deg, #0d0d0d 0%, #1a0a1a 50%, #0a0d1a 100%)" }}
     >
       {/* Decorative backdrop glows */}

@@ -20,7 +20,7 @@ export default function PlayerScreen() {
   }
 
   if (!engine) {
-    return <div className="w-full h-screen bg-black" />;
+    return <div className="w-full h-dvh bg-black" />;
   }
 
   /*

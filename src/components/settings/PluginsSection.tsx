@@ -81,7 +81,7 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
       style={{ overscrollBehavior: "contain" }}
     >
       <div
-        className="bg-[#1a1a1a] border border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[85vh] overscroll-contain"
+        className="bg-[#1a1a1a] border border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[85dvh] overscroll-contain"
         style={{ overscrollBehavior: "contain" }}
       >
         {/* Header */}

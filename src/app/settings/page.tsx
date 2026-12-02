@@ -4,7 +4,7 @@ import RequireAuth from "@/components/RequireAuth";
 
 export default function SettingsPage() {
   return (
-    <Suspense fallback={<div className="w-full h-screen bg-[#111111]" />}>
+    <Suspense fallback={<div className="w-full h-dvh bg-[#111111]" />}>
       <RequireAuth>
         <SettingsScreen />
       </RequireAuth>

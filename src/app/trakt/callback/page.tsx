@@ -27,7 +27,7 @@ function TraktCallbackInner() {
   }, [params, router]);
 
   return (
-    <div className="min-h-screen bg-[#0d0d0d] flex flex-col items-center justify-center gap-4 text-center px-6">
+    <div className="min-h-dvh bg-[#0d0d0d] flex flex-col items-center justify-center gap-4 text-center px-6">
       {status === "working" && (
         <>
           <div className="w-10 h-10 border-4 border-white/20 border-t-white rounded-full animate-spin" />
@@ -58,7 +58,7 @@ function TraktCallbackInner() {
 
 export default function TraktCallbackPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#0d0d0d]" />}>
+    <Suspense fallback={<div className="min-h-dvh bg-[#0d0d0d]" />}>
       <TraktCallbackInner />
     </Suspense>
   );

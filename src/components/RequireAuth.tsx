@@ -32,7 +32,7 @@ export default function RequireAuth({ children }: { children: React.ReactNode })
 
   if (loading) {
     return (
-      <div className="w-full h-screen bg-[#111111] flex items-center justify-center">
+      <div className="w-full min-h-dvh bg-[#111111] flex items-center justify-center">
         <div className="w-10 h-10 border-4 border-white/20 border-t-white rounded-full animate-spin" />
       </div>
     );
@@ -40,7 +40,7 @@ export default function RequireAuth({ children }: { children: React.ReactNode })
 
   if (!isAllowed) {
     return (
-      <div className="w-full h-screen bg-[#111111] flex flex-col items-center justify-center gap-4 text-center px-6">
+      <div className="w-full min-h-dvh bg-[#111111] flex flex-col items-center justify-center gap-4 text-center px-6">
         <p className="text-white font-semibold text-lg">Sign in required</p>
         <p className="text-[#888] text-sm max-w-sm">You need to be signed in to access this page. Redirecting to sign in…</p>
       </div>

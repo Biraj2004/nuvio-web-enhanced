@@ -102,7 +102,7 @@ export default function FolderDetailModal({ folder, onClose, onSelectMovie }: Fo
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div
-        className="relative bg-[#181818] rounded-2xl w-full max-w-5xl h-[85vh] flex flex-col shadow-2xl border border-white/10 overflow-hidden overscroll-contain"
+        className="relative bg-[#181818] rounded-2xl w-full max-w-5xl h-[85dvh] flex flex-col shadow-2xl border border-white/10 overflow-hidden overscroll-contain"
         style={{ overscrollBehavior: "contain" }}
       >
         {/* Header */}
