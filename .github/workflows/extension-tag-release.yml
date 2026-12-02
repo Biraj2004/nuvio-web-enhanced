@@ -1,0 +1,79 @@
+name: Publish Nuvio Extension Tag Release
+
+on:
+  push:
+    tags:
+      - "extension-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extension-tag-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout tagged commit with full history and tags
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run repository & release tests
+        run: npm test
+
+      - name: Package extension ZIP and generate release summary
+        id: prepare
+        run: |
+          node .github/scripts/release-extension.mjs \
+            --tag "${{ github.ref_name }}" \
+            --event "${{ github.event_name }}" \
+            --out-dir .extension-release-dist \
+            --repo "${{ github.repository }}"
+
+      - name: Append release summary to workflow run
+        if: steps.prepare.outputs.should_release == 'true'
+        run: cat "${{ steps.prepare.outputs.notes_path }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release package artifact
+        if: steps.prepare.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-cors-extension-v${{ steps.prepare.outputs.version }}
+          path: .extension-release-dist/*
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with ZIP and summary
+        if: steps.prepare.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXTENSION_NAME: ${{ steps.prepare.outputs.extension_name }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          TAG_NAME: ${{ steps.prepare.outputs.tag_name }}
+          ZIP_PATH: ${{ steps.prepare.outputs.zip_path }}
+          SHA256_PATH: ${{ steps.prepare.outputs.sha256_path }}
+          NOTES_PATH: ${{ steps.prepare.outputs.notes_path }}
+        run: |
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            echo "Release ${TAG_NAME} already exists; skipping duplicate creation."
+            exit 0
+          fi
+          gh release create "${TAG_NAME}" \
+            "${ZIP_PATH}" \
+            "${SHA256_PATH}" \
+            --title "${EXTENSION_NAME} v${VERSION}" \
+            --notes-file "${NOTES_PATH}"

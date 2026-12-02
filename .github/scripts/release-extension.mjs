@@ -17,6 +17,8 @@ function parseArgs(argv) {
     outDir: "releases",
     repoSlug: process.env.GITHUB_REPOSITORY ?? "",
     baseSha: process.env.GITHUB_BEFORE_SHA ?? "",
+    tag: "",
+    event: process.env.GITHUB_EVENT_NAME ?? "",
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -30,6 +32,10 @@ function parseArgs(argv) {
       args.repoSlug = argv[++i];
     } else if (token === "--base-sha" && argv[i + 1]) {
       args.baseSha = argv[++i];
+    } else if (token === "--tag" && argv[i + 1]) {
+      args.tag = argv[++i];
+    } else if (token === "--event" && argv[i + 1]) {
+      args.event = argv[++i];
     }
   }
   return args;
@@ -44,13 +50,13 @@ function runGit(gitArgs, allowFailure = false) {
   }
 }
 
-function getLatestExtensionTag() {
+function getLatestExtensionTag(excludeTag = "") {
   const output = runGit(["tag", "-l", `${TAG_PREFIX}*`, "--sort=-v:refname"], true);
   if (!output) return null;
   const tags = output
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter(Boolean);
+    .filter((tag) => Boolean(tag) && tag !== excludeTag);
   return tags[0] ?? null;
 }
 
@@ -97,7 +103,7 @@ function getPriorBaselineVersions(releasesDir, fallbackBase) {
 
 function getCommitsForExtension(rangeSpec) {
   const format = "%H%x1f%s%x1f%b%x1e";
-  const gitArgs = ["log", ...(rangeSpec ? [rangeSpec] : ["-n", "10"]), `--format=${format}`, "--", EXTENSION_DIR];
+  const gitArgs = ["log", ...(rangeSpec ? [rangeSpec] : []), `--format=${format}`, "--", EXTENSION_DIR];
   const raw = runGit(gitArgs, true);
   if (!raw) return [];
 
@@ -114,7 +120,14 @@ function getCommitsForExtension(rangeSpec) {
 
 function getChangedFiles(previousTag, fallbackBase) {
   const baseRef = previousTag ?? fallbackBase;
-  if (!baseRef) return [];
+  if (!baseRef) {
+    const treeFiles = runGit(["ls-tree", "-r", "--name-only", "HEAD", EXTENSION_DIR], true);
+    if (!treeFiles) return [];
+    return treeFiles
+      .split(/\r?\n/)
+      .map((line) => `A ${line.trim()}`)
+      .filter((line) => !line.includes("_metadata/"));
+  }
   const raw = runGit(["diff", "--name-status", baseRef, "HEAD", "--", EXTENSION_DIR], true);
   if (!raw) return [];
   return raw
@@ -175,10 +188,13 @@ function main() {
   const manifestVersion = formatSemver(manifest.version);
   const extensionName = manifest.name || "Nuvio CORS Unlocker";
 
-  const previousTag = getLatestExtensionTag();
+  const isTagRelease = Boolean(args.tag);
+  const allowInitialRelease = isTagRelease || args.event === "workflow_dispatch";
+  const previousTag = getLatestExtensionTag(args.tag);
   const lastTagVersion = previousTag ? formatSemver(previousTag) : null;
-  const fallbackBase = previousTag ? null : resolveFallbackBase(args.baseSha);
-  const existingReleaseVersions = previousTag ? [] : getPriorBaselineVersions("releases", fallbackBase);
+  const fallbackBase = previousTag || allowInitialRelease ? null : resolveFallbackBase(args.baseSha);
+  const existingReleaseVersions =
+    previousTag || allowInitialRelease ? [] : getPriorBaselineVersions("releases", fallbackBase);
 
   const rangeSpec = previousTag
     ? `${previousTag}..HEAD`
@@ -195,6 +211,8 @@ function main() {
     existingReleaseVersions,
     commits,
     bumpOverride: args.bump,
+    allowInitialRelease,
+    tagVersion: args.tag || null,
   });
 
   if (!plan.shouldRelease) {
@@ -217,7 +235,7 @@ function main() {
   const shaPath = `${zipPath}.sha256`;
 
   if (!args.dryRun) {
-    if (plan.versionChanged) {
+    if (!isTagRelease && plan.versionChanged) {
       updateExtensionVersionFiles(plan.nextVersion);
     }
     const packaged = runPackager(outDir);
@@ -251,7 +269,7 @@ function main() {
     version: plan.nextVersion,
     tag_name: plan.tagName,
     bump_type: plan.bumpType,
-    version_changed: plan.versionChanged ? "true" : "false",
+    version_changed: !isTagRelease && plan.versionChanged ? "true" : "false",
     zip_name: zipName,
     zip_path: zipPath,
     sha256_path: shaPath,

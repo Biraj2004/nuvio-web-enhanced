@@ -112,8 +112,24 @@ export function determineNextVersion({
   existingReleaseVersions = [],
   commits = [],
   bumpOverride = "auto",
+  allowInitialRelease = false,
+  tagVersion = null,
 }) {
   const current = formatSemver(manifestVersion);
+
+  if (tagVersion) {
+    const target = formatSemver(tagVersion);
+    return {
+      shouldRelease: true,
+      nextVersion: target,
+      tagName: `${TAG_PREFIX}${target}`,
+      bumpType: lastTagVersion ? inferBumpType(lastTagVersion, target) : "initial",
+      reason: "tag_push",
+      versionChanged: target !== current,
+      baselineVersion: lastTagVersion ? formatSemver(lastTagVersion) : target,
+    };
+  }
+
   const normalizedTags = [
     ...(lastTagVersion ? [formatSemver(lastTagVersion)] : []),
     ...existingReleaseVersions.map(formatSemver),
@@ -140,6 +156,18 @@ export function determineNextVersion({
       reason: "manual_override",
       versionChanged: nextVersion !== current,
       baselineVersion: baseline,
+    };
+  }
+
+  if (!lastTagVersion && allowInitialRelease) {
+    return {
+      shouldRelease: true,
+      nextVersion: current,
+      tagName: `${TAG_PREFIX}${current}`,
+      bumpType: "initial",
+      reason: "initial_release",
+      versionChanged: false,
+      baselineVersion: current,
     };
   }
 
@@ -248,6 +276,7 @@ const REASON_LABELS = {
   manifest_bump: "version bumped manually in `NuvioCorsExtension/manifest.json`",
   manual_override: "triggered manually via workflow dispatch",
   initial_release: "initial tagged release",
+  tag_push: "published from extension version tag",
 };
 
 /**

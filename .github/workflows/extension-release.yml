@@ -62,7 +62,7 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           BASE_SHA: ${{ github.event.before || '' }}
         run: |
-          args=(--bump "$BUMP_MODE" --out-dir .extension-release-dist --repo "${{ github.repository }}")
+          args=(--bump "$BUMP_MODE" --event "${{ github.event_name }}" --out-dir .extension-release-dist --repo "${{ github.repository }}")
           if [ -n "$BASE_SHA" ]; then
             args+=(--base-sha "$BASE_SHA")
           fi

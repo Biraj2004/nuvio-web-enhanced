@@ -79,6 +79,26 @@ test("determineNextVersion respects manual manifest bumps and skips release bot 
   });
   assert.equal(botOnlyPlan.shouldRelease, false);
   assert.equal(botOnlyPlan.reason, "no_extension_changes");
+
+  const initialDispatchPlan = determineNextVersion({
+    manifestVersion: "1.1.2",
+    lastTagVersion: null,
+    allowInitialRelease: true,
+  });
+  assert.equal(initialDispatchPlan.shouldRelease, true);
+  assert.equal(initialDispatchPlan.nextVersion, "1.1.2");
+  assert.equal(initialDispatchPlan.tagName, "extension-v1.1.2");
+  assert.equal(initialDispatchPlan.reason, "initial_release");
+
+  const tagPushPlan = determineNextVersion({
+    manifestVersion: "1.1.2",
+    lastTagVersion: null,
+    tagVersion: "extension-v1.1.2",
+  });
+  assert.equal(tagPushPlan.shouldRelease, true);
+  assert.equal(tagPushPlan.nextVersion, "1.1.2");
+  assert.equal(tagPushPlan.tagName, "extension-v1.1.2");
+  assert.equal(tagPushPlan.reason, "tag_push");
 });
 
 test("categorizeCommits and buildReleaseSummary format grouped Markdown release notes", () => {
