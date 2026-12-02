@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
+import { signOutLocal } from "@/lib/useAuth";
 import Sidebar from "./Sidebar";
 import { config } from "@/lib/config";
-import { signOutLocal, useAuth } from "@/lib/useAuth";
+import { useAuth } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
 import ProfileAvatar from "./ProfileAvatar";
 import AddonsSection from "./settings/AddonsSection";
@@ -29,25 +30,37 @@ const CATEGORIES = [
 
 type SettingsCategory = (typeof CATEGORIES)[number]["id"];
 
+const SETTINGS_SECTION_EVENT = "nuvio:settings-section";
+
+function subscribeSettingsCategory(onStoreChange: () => void) {
+  window.addEventListener(SETTINGS_SECTION_EVENT, onStoreChange);
+  return () => window.removeEventListener(SETTINGS_SECTION_EVENT, onStoreChange);
+}
+
+function getSettingsCategorySnapshot(): SettingsCategory {
+  try {
+    const saved = sessionStorage.getItem("nuvio.settings_section");
+    const category = CATEGORIES.find(({ id }) => id === saved);
+    if (category) return category.id;
+  } catch { /* Settings can still be used without tab storage. */ }
+  return "profiles";
+}
+
 export default function SettingsScreen() {
   const router = useRouter();
   const { displayName, user } = useAuth();
   const { activeProfile, activeProfileId } = useProfiles();
   const scope = `${user?.id ?? "guest"}:${activeProfileId}`;
-  const [active, setActive] = useState<SettingsCategory>("profiles");
+  const active = useSyncExternalStore<SettingsCategory>(
+    subscribeSettingsCategory,
+    getSettingsCategorySnapshot,
+    () => "profiles"
+  );
   const details = useRef<HTMLElement>(null);
   const categoryNav = useRef<HTMLElement>(null);
   const activeLabel = CATEGORIES.find((category) => category.id === active)?.label;
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem("nuvio.settings_section");
-      const category = CATEGORIES.find(({ id }) => id === saved);
-      if (category) setActive(category.id);
-    } catch { /* Settings can still be used without tab storage. */ }
-  }, []);
 
   useEffect(() => {
     if (details.current) details.current.scrollTop = 0;
@@ -68,8 +81,10 @@ export default function SettingsScreen() {
   }, [active]);
 
   const selectCategory = (category: SettingsCategory) => {
-    setActive(category);
-    try { sessionStorage.setItem("nuvio.settings_section", category); } catch {}
+    try {
+      sessionStorage.setItem("nuvio.settings_section", category);
+      window.dispatchEvent(new Event(SETTINGS_SECTION_EVENT));
+    } catch {}
   };
 
   const handleSignOutConfirm = async () => {
@@ -91,7 +106,7 @@ export default function SettingsScreen() {
         {/* Category sidebar */}
         <div className="nuvio-settings-sections shrink-0 border-b border-white/5 px-4 pt-4">
           <h1 className="nuvio-settings-title mb-2 px-2 text-2xl font-bold text-white">Settings</h1>
-          <nav ref={categoryNav} aria-label="Settings sections" className="nuvio-settings-nav -mx-1 flex gap-1 overflow-x-auto px-1 pb-2 [scrollbar-width:thin] [scrollbar-color:#595959_transparent]">
+          <nav ref={categoryNav} aria-label="Settings sections" className="nuvio-settings-nav -mx-1 flex gap-1 overflow-x-auto px-1 pb-2 scrollbar-thin [scrollbar-color:#595959_transparent]">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
@@ -116,7 +131,7 @@ export default function SettingsScreen() {
           id="settings-details"
           aria-label={`${activeLabel} settings`}
           tabIndex={0}
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain [scrollbar-gutter:stable] [scrollbar-color:#595959_transparent] focus-visible:outline-2 focus-visible:-outline-offset-2"
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain scrollbar-gutter-stable [scrollbar-color:#595959_transparent] focus-visible:outline-2 focus-visible:-outline-offset-2"
         >
           <div className="nuvio-settings-content max-w-4xl px-4 pb-12 pt-6 sm:px-6">
             {active === "account" && (

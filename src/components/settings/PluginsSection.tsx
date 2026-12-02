@@ -11,6 +11,10 @@ import {
 } from "lucide-react";
 import {
   PluginRepository,
+  PluginManifestScraper,
+  ScraperSettingField,
+  ScraperSettingsMap,
+  ScraperSettingValue,
   fetchPlugins,
   addPluginRepo,
   removePluginRepo,
@@ -30,22 +34,22 @@ import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 
 interface SettingsModalProps {
   repoUrl: string;
-  scraper: any;
+  scraper: PluginManifestScraper;
   onClose: () => void;
 }
 
 function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps) {
   useLockBodyScroll(true);
   const [loading, setLoading] = useState(true);
-  const [layout, setLayout] = useState<any[] | null>(null);
-  const [settings, setSettings] = useState<any>({});
+  const [layout, setLayout] = useState<ScraperSettingField[] | null>(null);
+  const [settings, setSettings] = useState<ScraperSettingsMap>(() => loadScraperSettings(repoUrl, scraper.id) || {});
 
   useEffect(() => {
     let isMounted = true;
     executeGetSettingsLayout(repoUrl, scraper.filename, scraper.id)
       .then((res) => {
         if (isMounted) {
-          setLayout(res);
+          setLayout((res as ScraperSettingField[] | null) ?? null);
           setLoading(false);
         }
       })
@@ -54,9 +58,6 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
           setLoading(false);
         }
       });
-
-    const current = loadScraperSettings(repoUrl, scraper.id);
-    setSettings(current || {});
 
     return () => {
       isMounted = false;
@@ -68,8 +69,8 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
     onClose();
   };
 
-  const updateSetting = (key: string, value: any) => {
-    setSettings((prev: any) => ({
+  const updateSetting = (key: string, value: ScraperSettingValue) => {
+    setSettings((prev) => ({
       ...prev,
       [key]: value,
     }));
@@ -106,7 +107,7 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
               <p className="text-[#888] text-sm">This scraper does not have any configurable settings.</p>
             </div>
           ) : (
-            layout.map((field: any, idx: number) => {
+            layout.map((field, idx) => {
               const type = field.type || "info";
               const key = field.key || "";
               const label = field.label || "";
@@ -132,7 +133,7 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
                     <label className="text-white text-xs font-semibold">{label}</label>
                     <input
                       type={field.isPassword ? "password" : "text"}
-                      value={settings[key] ?? ""}
+                      value={String(settings[key] ?? "")}
                       onChange={(e) => updateSetting(key, e.target.value)}
                       placeholder={field.placeholder || ""}
                       className="w-full bg-[#222] border border-white/5 rounded-xl px-4 py-2.5 text-white placeholder-[#666] outline-none text-sm focus:border-white/20 transition-colors"
@@ -146,11 +147,11 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
                   <div key={idx} className="flex flex-col gap-1.5">
                     <label className="text-white text-xs font-semibold">{label}</label>
                     <select
-                      value={settings[key] ?? field.defaultValue ?? ""}
+                      value={String(settings[key] ?? field.defaultValue ?? "")}
                       onChange={(e) => updateSetting(key, e.target.value)}
                       className="w-full bg-[#222] border border-white/5 rounded-xl px-4 py-2.5 text-white outline-none text-sm focus:border-white/20 transition-colors"
                     >
-                      {(field.options || []).map((opt: any) => (
+                      {(field.options || []).map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
                         </option>
@@ -161,7 +162,7 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
                 );
               }
               if (type === "toggle") {
-                const checked = settings[key] ?? field.defaultValue ?? false;
+                const checked = Boolean(settings[key] ?? field.defaultValue ?? false);
                 return (
                   <div key={idx} className="flex items-center justify-between py-2 border-b border-white/5">
                     <div className="flex flex-col pr-4">
@@ -209,14 +210,18 @@ export default function PluginsSection() {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [globalEnabled, setGlobalEnabled] = useState(true);
-  const [groupByRepo, setGroupByRepo] = useState(false);
-  const [activeSettingsScraper, setActiveSettingsScraper] = useState<{ repoUrl: string; scraper: any } | null>(null);
+  const [globalEnabled, setGlobalEnabled] = useState(() => getPluginsEnabledGlobal());
+  const [groupByRepo, setGroupByRepo] = useState(() => getGroupPluginsByRepo());
+  const [activeSettingsScraper, setActiveSettingsScraper] = useState<{ repoUrl: string; scraper: PluginManifestScraper } | null>(null);
 
   useEffect(() => {
-    fetchPlugins().then(setRepos);
-    setGlobalEnabled(getPluginsEnabledGlobal());
-    setGroupByRepo(getGroupPluginsByRepo());
+    let active = true;
+    fetchPlugins().then((loaded) => {
+      if (active) setRepos(loaded);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleAdd = async () => {
@@ -304,7 +309,7 @@ export default function PluginsSection() {
         </div>
 
         {/* Divider */}
-        <div className="h-[1px] bg-white/5 w-full" />
+        <div className="h-px bg-white/5 w-full" />
 
         {/* Enable globally toggle */}
         <div className="flex items-center justify-between py-1">
@@ -406,13 +411,14 @@ export default function PluginsSection() {
                 <div className="flex items-center gap-3 min-w-0">
                   {/* Logo or custom icon */}
                   {s.logo ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                       src={s.logo}
                       alt={s.name}
-                      className="w-10 h-10 rounded-lg object-cover bg-emerald-500/10 p-1 flex-shrink-0"
+                      className="w-10 h-10 rounded-lg object-cover bg-emerald-500/10 p-1 shrink-0"
                     />
                   ) : (
-                    <div className="w-10 h-10 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 flex-shrink-0">
+                    <div className="w-10 h-10 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 shrink-0">
                       <Puzzle className="w-5 h-5" />
                     </div>
                   )}
@@ -474,6 +480,7 @@ export default function PluginsSection() {
       {/* Scraper Settings Modal */}
       {activeSettingsScraper && (
         <ScraperSettingsModal
+          key={`${activeSettingsScraper.repoUrl}:${activeSettingsScraper.scraper.id}`}
           repoUrl={activeSettingsScraper.repoUrl}
           scraper={activeSettingsScraper.scraper}
           onClose={() => setActiveSettingsScraper(null)}

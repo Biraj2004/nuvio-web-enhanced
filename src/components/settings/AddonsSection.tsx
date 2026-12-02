@@ -75,7 +75,14 @@ export default function AddonsSection() {
   };
 
   const handleOpenAddon = (addonUrl: string) => {
-    window.open(addonUrl, "_blank", "noopener,noreferrer");
+    try {
+      const parsed = new URL(addonUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        window.open(parsed.href, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      /* ignore invalid addon URLs */
+    }
   };
 
   return (

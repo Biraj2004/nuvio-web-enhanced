@@ -15,19 +15,52 @@ export default function PlaybackSection() {
   const { user } = useAuth();
   const ownerId = user?.id ?? null;
   const { activeProfileId, loading: profilesLoading } = useProfiles();
-  const [settings, setSettings] = useState<PlaybackSettings | null>(null);
+  const [nativeLauncher, setNativeLauncher] = useState<{ enabled: boolean; mpv?: boolean; vlc?: boolean }>();
+
+  useEffect(() => {
+    let mounted = true;
+    const controller = new AbortController();
+    void fetch("/api/externalPlayer", { signal: controller.signal }).then((response) => response.json())
+      .then((status) => { if (mounted) setNativeLauncher(status); })
+      .catch(() => { if (mounted) setNativeLauncher({ enabled: false }); });
+    return () => {
+      mounted = false;
+      controller.abort();
+    };
+  }, []);
+
+  if (profilesLoading) {
+    return <div className="mt-8 text-[#888]">Loading playback settings...</div>;
+  }
+
+  return (
+    <PlaybackSectionContent
+      key={`${activeProfileId}:${ownerId ?? "anon"}`}
+      activeProfileId={activeProfileId}
+      ownerId={ownerId}
+      nativeLauncher={nativeLauncher}
+    />
+  );
+}
+
+function PlaybackSectionContent({
+  activeProfileId,
+  ownerId,
+  nativeLauncher,
+}: {
+  activeProfileId: number;
+  ownerId: string | null;
+  nativeLauncher?: { enabled: boolean; mpv?: boolean; vlc?: boolean };
+}) {
+  const [settings, setSettings] = useState<PlaybackSettings>(() => getLocalPlaybackSettings(activeProfileId));
   const editVersion = useRef(0);
   const [status, setStatus] = useState("");
-  const [nativeLauncher, setNativeLauncher] = useState<{ enabled: boolean; mpv?: boolean; vlc?: boolean }>();
   const [playerEngine, setPlayerEngine] = useState(() => readBrowserPreference("nuvio.player_engine") || "movi-player");
   const [elementJsSource, setElementJsSource] = useState(() => readBrowserPreference("nuvio.element_js_source_v3.5") || "cdn");
 
   useEffect(() => {
-    if (profilesLoading) return;
     let mounted = true;
     const version = ++editVersion.current;
-    setStatus("");
-    setSettings(getLocalPlaybackSettings(activeProfileId));
     void pullPlaybackSettings(activeProfileId).then((value) => {
       if (mounted && version === editVersion.current) setSettings(value);
     });
@@ -49,28 +82,14 @@ export default function PlaybackSection() {
     window.addEventListener("online", retryPending);
     return () => {
       mounted = false;
-      editVersion.current++;
       window.removeEventListener("storage", readPlayback);
       window.removeEventListener("online", retryPending);
     };
-  }, [activeProfileId, ownerId, profilesLoading]);
-
-  useEffect(() => {
-    let mounted = true;
-    const controller = new AbortController();
-    void fetch("/api/externalPlayer", { signal: controller.signal }).then((response) => response.json())
-      .then((status) => { if (mounted) setNativeLauncher(status); })
-      .catch(() => { if (mounted) setNativeLauncher({ enabled: false }); });
-    return () => {
-      mounted = false;
-      controller.abort();
-    };
-  }, []);
+  }, [activeProfileId, ownerId]);
 
   const updateSetting = <K extends keyof PlaybackSettings>(key: K, value: PlaybackSettings[K]) => {
-    if (!settings) return;
     const version = ++editVersion.current;
-    setSettings((previous) => previous && { ...previous, [key]: value });
+    setSettings((previous) => ({ ...previous, [key]: value }));
     setStatus(ownerId ? "Saving to account…" : "");
     void pushPlaybackSettings({ [key]: value }, ownerId, activeProfileId).then((result) => {
       if (version !== editVersion.current) return;
@@ -83,10 +102,6 @@ export default function PlaybackSection() {
     select(value);
     setStatus(writeBrowserPreference(key, value) ? "Saved in this browser" : "Saved for this session");
   };
-
-  if (!settings || profilesLoading) {
-    return <div className="mt-8 text-[#888]">Loading playback settings...</div>;
-  }
 
   return (
     <div className="nuvio-playback-settings mt-2">
@@ -218,7 +233,7 @@ export default function PlaybackSection() {
           </div>
           <label className="relative inline-flex shrink-0 items-center cursor-pointer">
             <input type="checkbox" className="sr-only peer" checked={settings.showOnlyPreferredLanguages} onChange={e => updateSetting("showOnlyPreferredLanguages", e.target.checked)} />
-            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
+            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
           </label>
         </div>
 
@@ -230,7 +245,7 @@ export default function PlaybackSection() {
           </div>
           <label className="relative inline-flex shrink-0 items-center cursor-pointer">
             <input type="checkbox" className="sr-only peer" aria-label="Use Forced Subtitles" checked={settings.useForcedSubtitles} onChange={e => updateSetting("useForcedSubtitles", e.target.checked)} />
-            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
+            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
           </label>
         </div>
 
@@ -292,7 +307,7 @@ export default function PlaybackSection() {
           </div>
           <label className="relative inline-flex shrink-0 items-center cursor-pointer">
             <input type="checkbox" className="sr-only peer" aria-label="Bold subtitles" checked={settings.subtitleBold} onChange={e => updateSetting("subtitleBold", e.target.checked)} />
-            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
+            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
           </label>
         </div>
 
@@ -352,7 +367,7 @@ export default function PlaybackSection() {
           </div>
           <label className="relative inline-flex shrink-0 items-center cursor-pointer">
             <input type="checkbox" className="sr-only peer" aria-label="Subtitle Outline" checked={settings.subtitleOutline} onChange={e => updateSetting("subtitleOutline", e.target.checked)} />
-            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
+            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
           </label>
         </div>
       </div>
@@ -369,7 +384,7 @@ export default function PlaybackSection() {
           </div>
           <label className="relative inline-flex shrink-0 items-center cursor-pointer">
             <input type="checkbox" className="sr-only peer" aria-label="Skip Intro" checked={settings.skipIntroEnabled} onChange={e => updateSetting("skipIntroEnabled", e.target.checked)} />
-            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
+            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
           </label>
         </div>
 
@@ -381,7 +396,7 @@ export default function PlaybackSection() {
           </div>
           <label className="relative inline-flex shrink-0 items-center cursor-pointer">
             <input type="checkbox" className="sr-only peer" aria-label="Anime Skip" checked={settings.animeSkipEnabled} onChange={e => updateSetting("animeSkipEnabled", e.target.checked)} />
-            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
+            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
           </label>
         </div>
       </div>
@@ -396,7 +411,7 @@ export default function PlaybackSection() {
           </div>
           <label className="relative inline-flex shrink-0 items-center cursor-pointer">
             <input type="checkbox" className="sr-only peer" aria-label="Local Watch History" checked={settings.localWatchHistoryEnabled ?? false} onChange={e => updateSetting("localWatchHistoryEnabled", e.target.checked)} />
-            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
+            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-white/30"></div>
           </label>
         </div>
       </div>
@@ -421,14 +436,14 @@ export default function PlaybackSection() {
             <p role="status" className="text-xs leading-relaxed text-[#aaa]">
               {nativeLauncher.enabled
                 ? `Windows launcher ready. Detected: ${[nativeLauncher.mpv && "mpv", nativeLauncher.vlc && "VLC"].filter(Boolean).join(", ") || "system player only"}.`
-                : "Uses registered app handlers. Direct VLC opening on Windows requires the local launcher."}
+                : "Uses registered app handlers. Direct VLC opening on Windows requires the local launcher or select mpv for mpv:// protocol, Play in MPV extension link, or mpv CLI command copy without auto-downloading .m3u playlists."}
             </p>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 mt-4">
             {[
-              { id: "system", name: "System Default", badge: "Recommended", desc: "Universal handoff to your OS default media player" },
-              { id: "mpv", name: "mpv", badge: "Fastest", desc: "Open the installed mpv player" },
+              { id: "mpv", name: "mpv", badge: "Best for mpv", desc: "Uses mpv:// handler, Play in MPV extension link, or local Windows launcher (no auto .m3u)" },
+              { id: "system", name: "System Default", badge: ".m3u / OS", desc: "Downloads a .m3u playlist remotely or opens OS default player on local Windows" },
               { id: "vlc", name: "VLC media player", badge: "All OS", desc: "Open the installed VLC player" },
               { id: "potplayer", name: "PotPlayer", badge: "Windows", desc: "potplayer:// protocol with full seek" },
               { id: "iina", name: "IINA", badge: "macOS", desc: "iina:// protocol for native macOS playback" },
@@ -442,7 +457,7 @@ export default function PlaybackSection() {
                   className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer relative ${
                     isSelected
                       ? "bg-white/10 border-orange-500/60 shadow-lg shadow-orange-500/5 text-white"
-                      : "bg-white/5 border-white/5 hover:bg-white/[0.08] text-[#aaa] hover:text-white"
+                      : "bg-white/5 border-white/5 hover:bg-white/8 text-[#aaa] hover:text-white"
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1">
@@ -480,7 +495,7 @@ export default function PlaybackSection() {
               aria-label="Always Open in External Player" checked={settings.alwaysUseExternalPlayer ?? false}
               onChange={(e) => updateSetting("alwaysUseExternalPlayer", e.target.checked)}
             />
-            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-orange-500 peer-checked:to-pink-500"></div>
+            <div className="w-11 h-6 bg-white/10 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-white peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-linear-to-r peer-checked:from-orange-500 peer-checked:to-pink-500"></div>
           </label>
         </div>
       </div>

@@ -68,8 +68,8 @@ function KeyRow({
 
 export default function IntegrationsSection() {
   const [traktConfigured, setTraktConfigured] = useState<boolean>();
-  const [traktConnected, setTraktConnected] = useState(false);
-  const [traktUser, setTraktUser] = useState<string | null>(null);
+  const [traktConnected, setTraktConnected] = useState(() => (typeof window !== "undefined" ? isTraktConnected() : false));
+  const [traktUser, setTraktUser] = useState<string | null>(() => (typeof window !== "undefined" ? (loadTraktAuth()?.username ?? null) : null));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -80,8 +80,6 @@ export default function IntegrationsSection() {
         void refreshTraktUserSettings().then((name) => { if (name && !controller.signal.aborted) setTraktUser(name); });
       }
     });
-    setTraktConnected(isTraktConnected());
-    setTraktUser(loadTraktAuth()?.username ?? null);
     return () => controller.abort();
   }, []);
 

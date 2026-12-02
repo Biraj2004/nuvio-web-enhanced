@@ -63,8 +63,9 @@ export default function AdvancedSection() {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       setStatusMessage({ type: "success", text: "Local backup exported successfully." });
-    } catch (err: any) {
-      setStatusMessage({ type: "error", text: err?.message || "Failed to export backup." });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : undefined;
+      setStatusMessage({ type: "error", text: message || "Failed to export backup." });
     } finally {
       setExporting(false);
     }
@@ -84,7 +85,7 @@ export default function AdvancedSection() {
       } else {
         setStatusMessage({ type: "error", text: res.message });
       }
-    } catch (err: any) {
+    } catch {
       setStatusMessage({ type: "error", text: "Failed to read backup file." });
     } finally {
       setImporting(false);
@@ -103,7 +104,7 @@ export default function AdvancedSection() {
         text: "Web preferences and local database reset to defaults. Cloud-synced data will re-sync from your account.",
       });
       await loadStats();
-    } catch (err: any) {
+    } catch {
       setStatusMessage({ type: "error", text: "Failed to reset local database." });
     } finally {
       setResetting(false);
@@ -148,7 +149,7 @@ export default function AdvancedSection() {
       {/* Main Data Management & Backup Container (Theme-matched to Nuvio glassmorphism) */}
       <div className="bg-[#18181b] border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
         {/* Subtle Ambient Radial Glow */}
-        <div className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-bl from-indigo-500/10 via-purple-500/5 to-transparent pointer-events-none rounded-full blur-3xl" />
+        <div className="absolute top-0 right-0 w-96 h-96 bg-linear-to-bl from-indigo-500/10 via-purple-500/5 to-transparent pointer-events-none rounded-full blur-3xl" />
 
         {/* Header with Database Icon */}
         <div className="flex items-start sm:items-center justify-between gap-4 pb-6 border-b border-white/5">
@@ -206,7 +207,7 @@ export default function AdvancedSection() {
             <button
               onClick={handleExport}
               disabled={exporting}
-              className="flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-indigo-600/20 cursor-pointer shrink-0 disabled:opacity-60"
+              className="flex items-center justify-center gap-2 bg-linear-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-indigo-600/20 cursor-pointer shrink-0 disabled:opacity-60"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
@@ -354,7 +355,7 @@ export default function AdvancedSection() {
                   <button
                     onClick={handleResetExecute}
                     disabled={resetting}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 transition-all shadow-lg shadow-red-600/30 cursor-pointer disabled:opacity-60"
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-linear-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 transition-all shadow-lg shadow-red-600/30 cursor-pointer disabled:opacity-60"
                   >
                     {resetting ? (
                       <>
