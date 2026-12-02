@@ -1,0 +1,50 @@
+# Privacy Policy
+
+**Effective Date:** December 2, 2026  
+**Project:** Nuvio Web Enhanced (`https://nuvio-web-enhanced-rho.vercel.app/`)
+
+Nuvio Web Enhanced is a web-based media library and player interface. This policy explains what data is processed in the browser, by a connected deployment backend, and by third-party services when you use the application.
+
+## 1. Data Stored Locally in Your Browser
+
+The application uses browser storage (`IndexedDB`, `localStorage`, and `sessionStorage`) to provide fast, offline-resilient functionality on your device:
+
+- **Saved Library & Sync Queue:** Guest library items, local category overrides, last acknowledged cloud snapshots, and pending account-sync operations are stored per profile in browser `IndexedDB`.
+- **Player & App Preferences:** Selected player engine, `movi-player` core source, subtitle appearance and timing delay, playback settings, active profile state, and temporary current add-on playback context.
+- **Session Control:** You can remove all locally stored data at any time by clearing site storage in your browser settings.
+
+## 2. Account & Sync Data (Optional Supabase Backend)
+
+If you sign in using an operator-configured Supabase backend:
+
+- Account credentials, authentication sessions, profiles, saved library items, collections, installed add-on URLs, playback settings, and watch progress are stored in that Supabase project under its Row-Level Security (RLS) policies.
+- The deployment operator (not the upstream source repository maintainers) controls and administers the configured Supabase instance. Self-hosters operate against their own Supabase project.
+
+## 3. Telemetry & Performance Metrics
+
+When served from Vercel (including `https://nuvio-web-enhanced-rho.vercel.app/`), the application loads `@vercel/analytics` and `@vercel/speed-insights`, which collect aggregated, cookie-less page performance and Core Web Vitals metrics in accordance with Vercel's privacy practices. No personal media watchlists or add-on streams are intentionally included in analytics events.
+
+## 4. Media Relay & Server Route Handling
+
+- **Media Relay (`/api/streamProxy`, `/api/streamProbe`):** When enabled, media requests to approved HTTPS hosts are relayed without persistent storage or caching (`Cache-Control: no-store`). Sensitive credential headers are stripped rather than forwarded by the relay.
+- **Trakt OAuth (`/api/trakt/oauth`):** If configured and initiated by you, authorization codes are exchanged server-side with Trakt (`api.trakt.tv`) using `Cache-Control: no-store`. Tokens are returned to your session and not persisted in application logs.
+- **TorBox Proxy (`/api/torbox`):** Proxies requests solely to `api.torbox.app/v1/api/` on your behalf when you supply your TorBox credentials in-app; tokens are not stored in browser-exposed server environment files.
+
+## 5. Third-Party Services & User-Configured Add-ons
+
+Depending on the features you use and the environment configuration, your browser or server may send requests (including IP address and query parameters) directly to independent third-party services:
+
+- **Metadata & Ratings:** TMDB, Cinemeta, MDBList, IntroDB, AniSkip, parental guide / IMDb ratings services, and configured avatar or YouTube proxy endpoints.
+- **User-Configured Integrations:** Trakt, TorBox, and any third-party add-on manifests or direct media URLs you choose to add.
+
+Each external provider operates under its own privacy policy. Review those policies before supplying personal tokens or connecting accounts.
+
+## 6. Chromium Companion Extension (`NuvioCorsExtension`)
+
+The optional `NuvioCorsExtension` modifies CORS response headers locally in your Chromium browser for supported media domains. It does not handle account sign-in, collect browsing history, or transmit telemetry to external servers.
+
+## 7. Your Choices
+
+- Use **Guest** mode to keep library state strictly on your device without cloud sync.
+- Avoid connecting optional Trakt or TorBox accounts if you do not wish to interact with those services.
+- Revoke Trakt access from your Trakt account settings or delete site data / account records via your Supabase deployment administrator.
