@@ -38,7 +38,7 @@ export default function MediaPosterCard({
   const sizeClass = fullWidth
     ? "w-full"
     : variant === "landscape"
-      ? "w-60 sm:w-64 shrink-0"
+      ? "w-56 sm:w-64 shrink-0"
       : "w-36 sm:w-40 shrink-0";
 
   const aspectClass = variant === "landscape" ? "aspect-video" : "aspect-2/3";

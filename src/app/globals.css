@@ -32,6 +32,24 @@
     transform: scale(.98);
     transition-duration: 90ms;
   }
+  .nuvio-poster-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  .nuvio-landscape-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  @media (min-width: 640px) {
+    .nuvio-poster-grid {
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    }
+    .nuvio-landscape-grid {
+      grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+    }
+  }
 }
 
 .nuvio-sidebar {

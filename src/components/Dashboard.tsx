@@ -81,7 +81,7 @@ export default function Dashboard() {
         <HeroBanner />
 
         {/* Content rows */}
-        <div className="px-6 pb-12 -mt-2">
+        <div className="px-4 sm:px-6 lg:px-8 pb-12 -mt-2">
           <ContinueWatchingRow first />
           <CollectionRows onSelectMovie={handleSelectMovie} />
         </div>

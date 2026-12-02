@@ -381,23 +381,18 @@ export default function LibraryView() {
 
           {/* Loading Skeleton State */}
           {loading && items.length === 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+            <div className="nuvio-poster-grid">
               {Array.from({ length: 12 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="bg-[#181818] border border-white/5 rounded-2xl overflow-hidden flex flex-col animate-pulse"
-                >
-                  <div className="aspect-[2/3] w-full bg-white/5" />
-                  <div className="p-3 space-y-2">
-                    <div className="h-3.5 bg-white/10 rounded w-3/4" />
-                    <div className="h-2.5 bg-white/5 rounded w-1/2" />
-                  </div>
+                <div key={idx} className="w-full">
+                  <div className="aspect-2/3 w-full rounded-xl bg-white/5 animate-pulse" />
+                  <div className="mt-2 h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
+                  <div className="mt-1 h-3 w-1/3 rounded bg-white/5 animate-pulse" />
                 </div>
               ))}
             </div>
           ) : displayedItems.length > 0 ? (
             /* Populated Cards Grid */
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+            <div className="nuvio-poster-grid">
               {displayedItems.map((item) => {
                 const rawPoster = item.posterPath || item.backdropPath;
                 const imgSrc = rawPoster?.startsWith("http")

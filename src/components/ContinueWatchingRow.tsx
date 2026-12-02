@@ -339,7 +339,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
         <div className="relative">
           <div
             ref={rowRef}
-            className="flex items-start gap-4 overflow-x-auto hide-scrollbar pb-4 pt-2 px-1"
+            className="flex items-start gap-4 overflow-x-auto hide-scrollbar pb-4 pt-2 px-1.5"
           >
             {enrichedItems.map((item) => {
               const data = item.tmdbData;

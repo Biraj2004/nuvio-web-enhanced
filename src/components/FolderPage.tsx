@@ -180,7 +180,7 @@ function FolderHeader({
       />
 
       {/* Row 1: Top Nav (Back Button, Mini Title/Logo, Collection Title) */}
-      <div className="absolute top-0 left-0 right-0 h-14 flex items-center justify-between px-5 sm:px-8 z-10">
+      <div className="absolute top-0 left-0 right-0 h-14 flex items-center justify-between px-4 sm:px-6 lg:px-8 z-10">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -232,7 +232,7 @@ function FolderHeader({
 
       {/* Large Folder Identity (fades out as we scroll) */}
       <div 
-        className="absolute left-5 right-5 sm:left-8 sm:right-8 z-10 flex items-end gap-4 pointer-events-none"
+        className="absolute left-4 right-4 sm:left-6 sm:right-6 lg:left-8 lg:right-8 z-10 flex items-end gap-4 pointer-events-none"
         style={{
           bottom: "64px", // sits right above the tabs
           opacity: Math.max(0, 1 - progress * 1.8),
@@ -263,7 +263,7 @@ function FolderHeader({
       {/* Row 2: Tab buttons container (positioned at bottom of the header) */}
       <div 
         ref={tabContainerRef} 
-        className="absolute bottom-0 left-0 right-0 flex items-center gap-2 overflow-x-auto hide-scrollbar px-5 sm:px-8 py-2 z-10"
+        className="absolute bottom-0 left-0 right-0 flex items-center gap-2 overflow-x-auto hide-scrollbar px-4 sm:px-6 lg:px-8 py-2 z-10"
         style={{
           height: "48px",
         }}
@@ -744,9 +744,7 @@ export default function FolderPage() {
     currentTabState.page < currentTabState.totalPages;
   const shape = folder?.tileShape || "poster";
   const landscape = shape === "landscape" || shape === "wide";
-  const gridClass = landscape
-    ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
-    : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4";
+  const gridClass = landscape ? "nuvio-landscape-grid" : "nuvio-poster-grid";
 
   if (!mounted || !folder) {
     return (
@@ -779,7 +777,7 @@ export default function FolderPage() {
       />
 
       {/* ── Content grid ─────────────────────────────────────────────────── */}
-      <div className="flex-1 px-5 sm:px-8 py-6">
+      <div className="flex-1 px-4 sm:px-6 lg:px-8 py-6">
         {(currentLoading || (currentLoadingMore && currentMetas.length === 0)) ? (
           /* Skeleton grid matching Home & Library */
           <div className={gridClass}>

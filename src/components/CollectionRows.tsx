@@ -151,15 +151,15 @@ function CollectionRow({
       </div>
 
       <div className="relative">
-        <div ref={rowRef} className="flex gap-4 overflow-x-auto hide-scrollbar pb-6 pt-2 px-1">
+        <div ref={rowRef} className="flex gap-4 overflow-x-auto hide-scrollbar pb-6 pt-2 px-1.5">
           {folders.map((folder) => {
             const shape = folder.tileShape || "landscape";
 
             // Layout size classes based on tileShape
-            let sizeClass = "w-60 h-[135px]"; // Default landscape
-            if (shape === "wide") sizeClass = "w-80 h-[135px]";
-            else if (shape === "square") sizeClass = "w-40 h-[160px]";
-            else if (shape === "poster") sizeClass = "w-40 h-[240px]";
+            let sizeClass = "w-56 sm:w-64 aspect-video"; // Default landscape
+            if (shape === "wide") sizeClass = "w-56 sm:w-64 md:w-72 h-[118px] sm:h-[135px]";
+            else if (shape === "square") sizeClass = "w-36 sm:w-40 aspect-square";
+            else if (shape === "poster") sizeClass = "w-36 sm:w-40 aspect-2/3";
 
             // Count of sources in this folder
             const sourceCount = (folder.sources?.length || folder.catalogSources?.length || 0);
@@ -395,11 +395,11 @@ function FolderAsMovieRow({
         </div>
       </div>
       <div className="relative">
-        <div ref={rowRef} className="flex items-start gap-4 overflow-x-auto hide-scrollbar pb-4 pt-2 px-1">
+        <div ref={rowRef} className="flex items-start gap-4 overflow-x-auto hide-scrollbar pb-4 pt-2 px-1.5">
           {loading ? (
-            <div className="flex gap-4">
+            <div className="flex gap-4 overflow-hidden">
               {[1, 2, 3, 4, 5, 6].map((i) => (
-                <div key={i} className={`shrink-0 ${landscape ? "w-60 sm:w-64" : "w-36 sm:w-40"}`}>
+                <div key={i} className={`shrink-0 ${landscape ? "w-56 sm:w-64" : "w-36 sm:w-40"}`}>
                   <div className={`animate-pulse rounded-xl bg-white/5 ${landscape ? "aspect-video" : "aspect-2/3"}`} />
                   <div className="mt-2 h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
                   <div className="mt-1 h-3 w-1/3 rounded bg-white/5 animate-pulse" />

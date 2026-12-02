@@ -6,6 +6,9 @@ import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import { fetchTmdbCollectionSource, TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
+import { normalizeGithubUrl } from "@/lib/collections";
+import { extractYear } from "@/lib/searchUtils";
+import MediaPosterCard from "./MediaPosterCard";
 
 interface FolderDetailModalProps {
   folder: CollectionFolder;
@@ -134,40 +137,17 @@ export default function FolderDetailModal({ folder, onClose, onSelectMovie }: Fo
               <p className="text-gray-600 text-xs max-w-md">Verify that your TMDB API keys and configured addons are active and configured correctly.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-              {metas.map((meta) => (
-                <div
-                  key={meta.id}
+            <div className="nuvio-poster-grid">
+              {metas.map((meta, idx) => (
+                <MediaPosterCard
+                  key={`${meta.id}-${idx}`}
+                  title={meta.name}
+                  subtitle={extractYear(meta.releaseInfo)}
+                  posterUrl={meta.poster ? normalizeGithubUrl(meta.poster) : null}
+                  fullWidth
+                  resolving={resolvingId === meta.id}
                   onClick={() => handleCardClick(meta)}
-                  className="cursor-pointer relative group flex flex-col rounded-xl overflow-hidden bg-[#222] transition-transform duration-300 hover:scale-105 hover:z-10 shadow-lg"
-                >
-                  {/* Poster image wrapper */}
-                  <div className="aspect-[2/3] w-full relative bg-[#333]">
-                    {meta.poster ? (
-                      <img
-                        src={meta.poster}
-                        alt={meta.name}
-                        className="w-full h-full object-cover"
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-center p-3 text-xs text-gray-500 font-semibold">
-                        {meta.name}
-                      </div>
-                    )}
-                    {/* Hover Overlay */}
-                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-end p-3 transition-opacity">
-                      <p className="text-white text-xs font-semibold line-clamp-2">{meta.name}</p>
-                    </div>
-
-                    {resolvingId === meta.id && (
-                      <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                        <div className="w-6 h-6 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                      </div>
-                    )}
-                  </div>
-                </div>
+                />
               ))}
             </div>
           )}

@@ -659,8 +659,8 @@ function SearchSectionRow({
           ref={rowRef}
           className={
             expanded
-              ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-              : "flex items-start gap-4 overflow-x-auto hide-scrollbar pb-3 pt-2 px-1"
+              ? "nuvio-poster-grid"
+              : "flex items-start gap-4 overflow-x-auto hide-scrollbar pb-3 pt-2 px-1.5"
           }
         >
           {section.items.map((item) => (
