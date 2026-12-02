@@ -1,6 +1,7 @@
 import { supabase } from "./supabase";
 import { getActiveProfileId } from "./profiles";
 import { handleInvalidTokenError } from "./useAuth";
+import type { TMDBCollectionSource } from "./tmdb";
 
 /**
  * UI Collections — custom home layouts, mirrored from NuvioMobile
@@ -28,6 +29,7 @@ export interface CollectionSource {
   sortBy?: string;
   sortHow?: string;
   url?: string;
+  filters?: TMDBCollectionSource["filters"];
 }
 
 export interface CollectionFolder {
@@ -89,8 +91,9 @@ export function validateCollectionsJson(jsonString: string): ValidationResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonString);
-  } catch (e: any) {
-    return { valid: false, error: `Invalid JSON: ${e?.message || "parse error"}` };
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : undefined;
+    return { valid: false, error: `Invalid JSON: ${message || "parse error"}` };
   }
   if (!Array.isArray(parsed)) {
     return { valid: false, error: "Top-level JSON must be an array of collections." };

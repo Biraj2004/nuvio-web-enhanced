@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { allowsLocalCompatibilityRequest } from "@/lib/localCompatibility";
-import axios from "axios";
+import axios, { type Method } from "axios";
 import { compatibilityUpstream, readBoundedJson } from "@/lib/compatibilityUpstream";
 import { resolvableSourceUrl } from "@/lib/mediaPolicy";
 
@@ -66,7 +66,7 @@ async function executeOne(req: BulkRequest): Promise<BulkResponse> {
     const response = await axios({
       ...compatibilityUpstream,
       url: target.href,
-      method: reqMethod as any,
+      method: reqMethod as Method,
       headers: headersToSend,
       data: body || undefined,
       validateStatus: () => true,
@@ -97,7 +97,7 @@ async function executeOne(req: BulkRequest): Promise<BulkResponse> {
       body: response.data || "",
       setCookies,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       id,
       ok: false,
@@ -135,7 +135,7 @@ export async function POST(req: NextRequest) {
         },
       }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
       { error: "Bulk proxy failed", detail: String(err) },
       { status: 500 }

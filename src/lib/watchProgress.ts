@@ -156,7 +156,7 @@ export function getWatchProgress(): WatchProgress[] {
     const key = deviceStorageKey("nuvio_watch_progress", getLibraryScope(), getActiveProfileId());
     const existingStr = key ? localStorage.getItem(key) : null;
     return existingStr ? JSON.parse(existingStr) : [];
-  } catch (e) {
+  } catch {
     return [];
   }
 }
@@ -210,9 +210,18 @@ export function getResumeTime(id: string, type: string, season?: number, episode
     const cloudStr = localStorage.getItem(`nuvio_cloud_progress_${getLibraryScope()}`);
     console.log("[getResumeTime] Cloud string from localStorage exists:", !!cloudStr);
     if (cloudStr) {
-      const cloudData = JSON.parse(cloudStr);
+      interface CloudProgressRow {
+        content_id?: string | number;
+        content_type?: string;
+        season?: number | null;
+        episode?: number | null;
+        position?: number;
+        duration?: number;
+        last_watched?: number;
+      }
+      const cloudData = JSON.parse(cloudStr) as CloudProgressRow[];
       console.log("[getResumeTime] Cloud data length:", cloudData?.length);
-      const cloudFound = cloudData.find((p: any) => {
+      const cloudFound = cloudData.find((p) => {
         const idMatch = (String(p.content_id) === String(id) || (imdbId && String(p.content_id) === String(imdbId)));
         const typeMatch = (p.content_type === type || (p.content_type === "series" && type === "tv") || (p.content_type === "tv" && type === "series"));
         const seasonMatch = p.season === (season || null);
@@ -235,13 +244,14 @@ export function getResumeTime(id: string, type: string, season?: number, episode
       
       console.log("[getResumeTime] Cloud found:", cloudFound);
 
-      if (cloudFound) {
+      if (cloudFound && typeof cloudFound.position === "number") {
         const cloudTimeSecs = cloudFound.position / 1000;
+        const lastWatched = cloudFound.last_watched ?? 0;
         console.log("[getResumeTime] Cloud time (s):", cloudTimeSecs);
         // Use cloud time if it's more recent than local time
-        if (!localFound || cloudFound.last_watched > localFound.updatedAt) {
+        if (!localFound || lastWatched > localFound.updatedAt) {
           console.log("[getResumeTime] Returning cloud time");
-          return isResumeHidden(id, type, cloudFound.last_watched, season, episode, imdbId) ? 0 : cloudTimeSecs;
+          return isResumeHidden(id, type, lastWatched, season, episode, imdbId) ? 0 : cloudTimeSecs;
         }
       }
     }

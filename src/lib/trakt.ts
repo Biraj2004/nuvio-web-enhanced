@@ -213,7 +213,12 @@ export async function traktScrobble(
 ): Promise<boolean> {
   const headers = await authorizedTraktHeaders();
   if (!headers) return false;
-  const body: any = { progress: payload.progress };
+  const body: {
+    progress: number;
+    movie?: { ids: { imdb?: string; tmdb?: number } };
+    show?: { ids: { imdb?: string; tmdb?: number } };
+    episode?: { season?: number; number?: number };
+  } = { progress: payload.progress };
   if (payload.type === "movie") {
     body.movie = { ids: payload.ids };
   } else {

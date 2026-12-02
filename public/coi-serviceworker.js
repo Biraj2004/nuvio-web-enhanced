@@ -81,7 +81,7 @@ if (typeof window === "undefined") {
         for (const reg of registrations) {
           await reg.unregister();
         }
-      } catch (e) {}
+      } catch {}
       return;
     }
 

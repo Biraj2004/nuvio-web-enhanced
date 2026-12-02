@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   NuvioProfile,
   getActiveProfileId,
@@ -22,9 +22,45 @@ export interface ProfilesState {
 
 const ProfilesContext = createContext<ProfilesState | null>(null);
 
+const PROFILES_CACHE_EVENT = "nuvio:profiles-cache-updated";
+let cachedProfilesRaw: string | null = null;
+let cachedProfilesParsed: NuvioProfile[] | null = null;
+
+function subscribeProfilesStorage(onStoreChange: () => void) {
+  window.addEventListener("nuvio:profile-changed", onStoreChange);
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(PROFILES_CACHE_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("nuvio:profile-changed", onStoreChange);
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(PROFILES_CACHE_EVENT, onStoreChange);
+  };
+}
+
+function getCachedProfilesSnapshot(): NuvioProfile[] | null {
+  try {
+    const raw = localStorage.getItem("nuvio_profiles_cache");
+    if (raw === cachedProfilesRaw) return cachedProfilesParsed;
+    cachedProfilesRaw = raw;
+    if (!raw) {
+      cachedProfilesParsed = null;
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    cachedProfilesParsed = Array.isArray(parsed) && parsed.length > 0 ? (parsed as NuvioProfile[]) : null;
+    return cachedProfilesParsed;
+  } catch {
+    return null;
+  }
+}
+
 export function ProfilesProvider({ children }: { children: React.ReactNode }) {
-  const [profiles, setProfiles] = useState<NuvioProfile[]>(DEFAULT_FALLBACK_PROFILES);
-  const [activeProfileId, setActiveProfileId] = useState(1);
+  const [liveProfiles, setLiveProfiles] = useState<NuvioProfile[] | null>(null);
+  const cachedProfiles = useSyncExternalStore(subscribeProfilesStorage, getCachedProfilesSnapshot, () => null);
+  const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null);
+  const storedProfileId = useSyncExternalStore(subscribeProfilesStorage, getActiveProfileId, () => 1);
+  const activeProfileId = selectedProfileId ?? storedProfileId;
+  const profiles = liveProfiles ?? cachedProfiles ?? DEFAULT_FALLBACK_PROFILES;
   const [loading, setLoading] = useState(true);
   const requestVersion = useRef(0);
 
@@ -33,50 +69,35 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
     const list = await pullProfiles();
     if (version !== requestVersion.current) return;
     if (list && list.length > 0) {
-      setProfiles(list);
+      setLiveProfiles(list);
       if (!list.some((profile) => profile.profile_index === getActiveProfileId())) {
         persistActiveProfileId(list[0].profile_index);
-        setActiveProfileId(list[0].profile_index);
+        setSelectedProfileId(list[0].profile_index);
       }
       try {
         localStorage.setItem("nuvio_profiles_cache", JSON.stringify(list));
+        window.dispatchEvent(new Event(PROFILES_CACHE_EVENT));
       } catch {}
     } else {
       // Retain existing cached profiles if network/auth hasn't finished hydrating
-      try {
-        const cached = localStorage.getItem("nuvio_profiles_cache");
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) setProfiles(parsed);
-        }
-      } catch {}
+      const cached = getCachedProfilesSnapshot();
+      if (cached) setLiveProfiles(cached);
     }
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    try {
-      const cached = localStorage.getItem("nuvio_profiles_cache");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) setProfiles(parsed);
-      }
-    } catch {}
-
-    setActiveProfileId(getActiveProfileId());
-    refresh();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void refresh();
+    });
 
     const onChange = (event: Event) => {
       if (event instanceof StorageEvent && event.key !== null &&
         event.key !== ACTIVE_PROFILE_KEY && event.key !== "nuvio_profiles_cache") return;
-      setActiveProfileId(getActiveProfileId());
-      try {
-        const cached = localStorage.getItem("nuvio_profiles_cache");
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) setProfiles(parsed);
-        }
-      } catch {}
+      setSelectedProfileId(getActiveProfileId());
+      const cached = getCachedProfilesSnapshot();
+      if (cached) setLiveProfiles(cached);
     };
     window.addEventListener("nuvio:profile-changed", onChange);
     window.addEventListener("storage", onChange);
@@ -96,15 +117,18 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
         requestVersion.current++;
         window.clearTimeout(accountRefresh);
         setLoading(false);
-        setProfiles([]);
+        setLiveProfiles([]);
         try {
           localStorage.removeItem("nuvio_profiles_cache");
+          window.dispatchEvent(new Event(PROFILES_CACHE_EVENT));
         } catch {}
       }
     });
 
+    const versionRef = requestVersion;
     return () => {
-      requestVersion.current++;
+      active = false;
+      versionRef.current++;
       window.clearTimeout(accountRefresh);
       window.removeEventListener("nuvio:profile-changed", onChange);
       window.removeEventListener("storage", onChange);
@@ -114,7 +138,7 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
 
   const switchProfile = useCallback((index: number) => {
     persistActiveProfileId(index);
-    setActiveProfileId(index);
+    setSelectedProfileId(index);
   }, []);
 
   const activeProfile = profiles.find((p) => p.profile_index === activeProfileId) || profiles[0] || null;
@@ -156,7 +180,6 @@ export function useProfiles(): ProfilesState {
 
   // eslint-disable-next-line react-hooks/rules-of-hooks
   const refresh = useCallback(async () => {
-    setLoading(true);
     const list = await pullProfiles();
     if (list && list.length > 0) {
       setProfiles(list);
@@ -164,29 +187,18 @@ export function useProfiles(): ProfilesState {
         localStorage.setItem("nuvio_profiles_cache", JSON.stringify(list));
       } catch {}
     } else {
-      try {
-        const cached = localStorage.getItem("nuvio_profiles_cache");
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) setProfiles(parsed);
-        }
-      } catch {}
+      const cached = getCachedProfilesSnapshot();
+      if (cached) setProfiles(cached);
     }
     setLoading(false);
   }, []);
 
   // eslint-disable-next-line react-hooks/rules-of-hooks
   useEffect(() => {
-    try {
-      const cached = localStorage.getItem("nuvio_profiles_cache");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) setProfiles(parsed);
-      }
-    } catch {}
-
-    setActiveProfileId(getActiveProfileId());
-    refresh();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void refresh();
+    });
 
     const onChange = () => {
       setActiveProfileId(getActiveProfileId());
@@ -213,6 +225,7 @@ export function useProfiles(): ProfilesState {
     });
 
     return () => {
+      active = false;
       window.removeEventListener("nuvio:profile-changed", onChange);
       window.removeEventListener("storage", onChange);
       sub.subscription.unsubscribe();

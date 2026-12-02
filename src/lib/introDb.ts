@@ -17,7 +17,13 @@ export async function fetchSkipIntervals(imdbId: string, season: number, episode
     const data = await res.json();
     const intervals: SkipInterval[] = [];
 
-    const addInterval = (segment: any, type: SkipInterval["type"]) => {
+    interface RawSkipSegment {
+      start_sec?: number | string;
+      start_ms?: number | string;
+      end_sec?: number | string;
+      end_ms?: number | string;
+    }
+    const addInterval = (segment: RawSkipSegment | undefined, type: SkipInterval["type"]) => {
       if (!segment) return;
       const start = Number.isFinite(Number(segment.start_sec))
         ? Number(segment.start_sec)

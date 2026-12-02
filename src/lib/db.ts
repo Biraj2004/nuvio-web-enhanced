@@ -40,7 +40,7 @@ export interface DexieWatchRecord {
 
 export interface DexieSetting {
   key: string;
-  value: any;
+  value: unknown;
   updatedAt: number;
 }
 
@@ -119,7 +119,7 @@ export async function getLibraryFromIndexedDB(profileId: number): Promise<Librar
       tmdbId: r.tmdbId,
       title: r.title,
       type: r.contentType === "series" ? "series" : "movie",
-      category: (r.contentType as any) || "movie",
+      category: (r.contentType as LibraryItem["category"]) || "movie",
       posterPath: r.posterPath || null,
       backdropPath: r.backdropPath || null,
       overview: r.overview || "",
@@ -139,7 +139,7 @@ export async function getLibraryFromIndexedDB(profileId: number): Promise<Librar
 /**
  * Saves a single setting into IndexedDB.
  */
-export async function setIndexedDBSetting(key: string, value: any): Promise<void> {
+export async function setIndexedDBSetting(key: string, value: unknown): Promise<void> {
   if (!db) return;
   try {
     await db.settings.put({
@@ -155,7 +155,7 @@ export async function setIndexedDBSetting(key: string, value: any): Promise<void
 /**
  * Retrieves a single setting from IndexedDB.
  */
-export async function getIndexedDBSetting<T = any>(key: string, fallback?: T): Promise<T | undefined> {
+export async function getIndexedDBSetting<T = unknown>(key: string, fallback?: T): Promise<T | undefined> {
   if (!db) return fallback;
   try {
     const record = await db.settings.get(key);
@@ -258,7 +258,20 @@ export async function exportLocalBackup(): Promise<string> {
   const profile = getActiveProfileId();
   const prefix = scope ? scope.slice(0, scope.lastIndexOf(":") + 1) : null;
   const stats = await getDatabaseStats();
-  const backup: Record<string, any> = {
+  const backup: {
+    app: string;
+    version: string;
+    exportedAt: string;
+    stats: typeof stats;
+    library: Record<string, LibraryItem[]>;
+    watchHistory: Record<string, unknown>;
+    addons: unknown[];
+    plugins: unknown[];
+    playbackSettings: Record<string, unknown>;
+    elementJsSource: string;
+    defaultExternalPlayer: string;
+    alwaysExternalPlayer: boolean;
+  } = {
     app: "Nuvio Web Enhanced",
     version: "1.0.0",
     exportedAt: new Date().toISOString(),
@@ -373,8 +386,9 @@ export async function restoreLocalBackup(jsonStr: string): Promise<{ success: bo
     window.dispatchEvent(new CustomEvent("nuvio:profile-changed"));
 
     return { success: true, message: "Backup successfully restored and merged." };
-  } catch (err: any) {
-    return { success: false, message: err?.message || "Failed to parse backup JSON." };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : undefined;
+    return { success: false, message: message || "Failed to parse backup JSON." };
   }
 }
 

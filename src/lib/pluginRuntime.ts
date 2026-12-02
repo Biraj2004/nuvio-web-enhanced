@@ -1,3 +1,52 @@
+import type { SubtitleItem } from "./addonService";
+import type { ScraperSettingField } from "./plugins";
+
+export interface PluginStreamResult {
+  name?: string;
+  title?: string;
+  url?: string;
+  infoHash?: string;
+  quality?: string;
+  size?: string;
+  language?: string;
+  seeders?: number;
+  provider?: string;
+  headers?: Record<string, string>;
+  subtitles?: SubtitleItem[];
+}
+
+interface CheerioMapResult<T = unknown> {
+  length: number;
+  get(idx?: number): T | T[];
+  toArray(): T[];
+}
+
+interface CheerioWrapper {
+  length: number;
+  [index: number]: Element;
+  each(callback: (idx: number, el: CheerioWrapper) => void): CheerioWrapper;
+  find(selector: string): CheerioWrapper;
+  text(): string;
+  html(): string;
+  attr(name: string): string | undefined;
+  first(): CheerioWrapper;
+  last(): CheerioWrapper;
+  next(): CheerioWrapper;
+  prev(): CheerioWrapper;
+  eq(index: number): CheerioWrapper;
+  get(index?: number): Element | Element[];
+  children(sel?: string): CheerioWrapper;
+  parent(): CheerioWrapper;
+  map<T>(callback: (idx: number, el: CheerioWrapper) => T): CheerioMapResult<T>;
+  filter(selectorOrCallback: string | ((idx: number, el: CheerioWrapper) => boolean)): CheerioWrapper;
+  toArray(): CheerioWrapper[];
+}
+
+interface CheerioSelector {
+  (selector: string | Element | CheerioWrapper, context?: Element | CheerioWrapper): CheerioWrapper;
+  html(el?: Element | CheerioWrapper): string;
+}
+
 // Memory cache for scraper JS codes to avoid fetching multiple times
 const scraperCodeCache: Record<string, string> = {};
 
@@ -13,10 +62,10 @@ const cheerioPolyfill = {
       doc = {} as Document;
     }
 
-    function wrapElements(elements: Element[]): any {
-      const wrapper: any = {
+    function wrapElements(elements: Element[]): CheerioWrapper {
+      const wrapper: CheerioWrapper = {
         length: elements.length,
-        each: function (callback: (idx: number, el: any) => void) {
+        each: function (callback: (idx: number, el: CheerioWrapper) => void) {
           for (let i = 0; i < elements.length; i++) {
             const elWrapper = wrapElements([elements[i]]);
             callback.call(elWrapper, i, elWrapper);
@@ -83,8 +132,8 @@ const cheerioPolyfill = {
           const parents = elements.map((el) => el.parentElement).filter(Boolean) as Element[];
           return wrapElements(Array.from(new Set(parents)));
         },
-        map: function (callback: (idx: number, el: any) => any) {
-          const results: any[] = [];
+        map: function <T>(callback: (idx: number, el: CheerioWrapper) => T): CheerioMapResult<T> {
+          const results: T[] = [];
           for (let i = 0; i < elements.length; i++) {
             const elWrapper = wrapElements([elements[i]]);
             const res = callback.call(elWrapper, i, elWrapper);
@@ -96,7 +145,7 @@ const cheerioPolyfill = {
             toArray: function () { return results; },
           };
         },
-        filter: function (selectorOrCallback: string | ((idx: number, el: any) => boolean)) {
+        filter: function (selectorOrCallback: string | ((idx: number, el: CheerioWrapper) => boolean)) {
           if (typeof selectorOrCallback === "function") {
             const filtered: Element[] = [];
             for (let i = 0; i < elements.length; i++) {
@@ -125,25 +174,27 @@ const cheerioPolyfill = {
       return wrapper;
     }
 
-    const $: any = function (selector: any, context: any) {
+    const $impl = function (selector: string | Element | CheerioWrapper, context?: Element | CheerioWrapper) {
       if (selector && typeof selector !== "string") {
-        if (selector.length !== undefined && (selector[0] instanceof Element || selector.each !== undefined)) {
-          return selector;
+        if ("length" in selector && (selector[0] instanceof Element || "each" in selector)) {
+          return selector as CheerioWrapper;
         }
         if (selector instanceof Element) {
           return wrapElements([selector]);
         }
       }
+      const css = typeof selector === "string" ? selector : "";
       if (context) {
         const contextEl = context instanceof Element ? context : (context[0] || doc.body);
-        const els = Array.from(contextEl.querySelectorAll(selector)) as Element[];
+        const els = Array.from(contextEl.querySelectorAll(css));
         return wrapElements(els);
       }
-      const els = Array.from(doc.querySelectorAll(selector)) as Element[];
+      const els = Array.from(doc.querySelectorAll(css));
       return wrapElements(els);
     };
 
-    $.html = function (el: any) {
+    const $ = $impl as CheerioSelector;
+    $.html = function (el?: Element | CheerioWrapper) {
       if (el) {
         const element = el instanceof Element ? el : el[0];
         return element ? element.outerHTML : "";
@@ -256,6 +307,36 @@ function getCookiesForUrl(cookieJar: Cookie[], urlStr: string): string {
 // This reduces 500+ individual /api/proxy calls to a handful of bulk calls.
 // ---------------------------------------------------------------------------
 
+interface ProxyBulkItemResponse {
+  id: string;
+  ok: boolean;
+  status: number;
+  statusText: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+  setCookies: string[];
+  error?: string;
+}
+
+interface CustomFetchResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  url: string;
+  headers: Headers;
+  clone(): CustomFetchResponse;
+  text(): Promise<string>;
+  json(): Promise<unknown>;
+}
+
+interface CustomFetchOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  signal?: AbortSignal;
+}
+
 interface PendingRequest {
   id: string;
   url: string;
@@ -263,19 +344,19 @@ interface PendingRequest {
   headers: Record<string, string>;
   body: string;
   cookies: Cookie[];
-  resolve: (value: any) => void;
-  reject: (reason: any) => void;
+  resolve: (value: CustomFetchResponse) => void;
+  reject: (reason: unknown) => void;
 }
 
 let _batchQueue: PendingRequest[] = [];
 let _batchScheduled = false;
 let _batchIdCounter = 0;
 
-function buildFetchResponse(parsed: any, url: string, cookies: Cookie[]) {
+function buildFetchResponse(parsed: ProxyBulkItemResponse, url: string, cookies: Cookie[]): CustomFetchResponse {
   const responseHeaders = new Headers();
   if (parsed.headers) {
     Object.entries(parsed.headers).forEach(([k, v]) => {
-      responseHeaders.append(k, v as string);
+      responseHeaders.append(k, String(v));
     });
   }
   if (parsed.setCookies && Array.isArray(parsed.setCookies)) {
@@ -330,9 +411,9 @@ async function sendBatch(batch: PendingRequest[]) {
       return;
     }
 
-    const data = await res.json();
-    const responseMap = new Map<string, any>();
-    (data.responses || []).forEach((r: any) => responseMap.set(r.id, r));
+    const data = (await res.json()) as { responses?: ProxyBulkItemResponse[] };
+    const responseMap = new Map<string, ProxyBulkItemResponse>();
+    (data.responses || []).forEach((r) => responseMap.set(r.id, r));
 
     batch.forEach((pending) => {
       const parsed = responseMap.get(pending.id);
@@ -352,7 +433,7 @@ async function sendBatch(batch: PendingRequest[]) {
 }
 
 // Polyfilled fetch that coalesces all scraper HTTP requests into bulk proxy calls
-const customFetch = (url: string, options: any = {}, cookies: Cookie[] = []): Promise<any> => {
+const customFetch = (url: string, options: CustomFetchOptions = {}, cookies: Cookie[] = []): Promise<CustomFetchResponse | Response> => {
   const hostname = new URL(url).hostname;
   if (hostname === "api.themoviedb.org" || hostname === "api.trakt.tv") {
     return window.fetch(url, options);
@@ -409,8 +490,8 @@ async function loadScraperCode(url: string): Promise<string | null> {
 // In-flight deduplication: concurrent calls with the same params share one Promise.
 // Result cache: repeat calls within CACHE_TTL (e.g. StrictMode remounts, multiple modal
 // instances for the same content) return the cached result without hitting the server.
-const _inFlightScraper = new Map<string, Promise<any[]>>();
-const _scraperResultCache = new Map<string, { results: any[]; expiresAt: number }>();
+const _inFlightScraper = new Map<string, Promise<PluginStreamResult[]>>();
+const _scraperResultCache = new Map<string, { results: PluginStreamResult[]; expiresAt: number }>();
 const SCRAPER_CACHE_TTL = 30_000; // 30 seconds
 
 export function executeScraper(
@@ -423,7 +504,7 @@ export function executeScraper(
   scraperId?: string,
   settings?: unknown,
   cacheScope?: string,
-): Promise<any[]> {
+): Promise<PluginStreamResult[]> {
   const dedupKey = JSON.stringify([cacheScope, scraperId, manifestUrl, tmdbId, mediaType, season, episode, settings]);
 
   // Return cached result if still fresh
@@ -456,8 +537,8 @@ async function _executeScraperInner(
   season?: number,
   episode?: number,
   scraperId?: string,
-  settings?: any
-): Promise<any[]> {
+  settings?: unknown
+): Promise<PluginStreamResult[]> {
   const baseUrl = manifestUrl.split("?")[0].split("/manifest.json")[0];
   const codeUrl = filename.startsWith("http://") || filename.startsWith("https://")
     ? filename
@@ -468,16 +549,16 @@ async function _executeScraperInner(
     throw new Error(`Failed to load code for scraper: ${scraperId || filename}`);
   }
 
-  return (await runIsolatedScraper("getStreams", code, scraperId, settings, [tmdbId, mediaType, season, episode])) ?? [];
+  return (await runIsolatedScraper<PluginStreamResult>("getStreams", code, scraperId, settings, [tmdbId, mediaType, season, episode])) ?? [];
 }
 
-function runIsolatedScraper(
+function runIsolatedScraper<T>(
   entry: "getStreams" | "getSettingsLayout",
   code: string,
   scraperId?: string,
   settings?: unknown,
   params: unknown[] = [],
-): Promise<any[] | null> {
+): Promise<T[] | null> {
   return new Promise((resolve) => {
     const frame = document.createElement("iframe");
     frame.hidden = true;
@@ -488,7 +569,7 @@ function runIsolatedScraper(
     const signal = new AbortController();
     let requests = 0;
     const cookies: Cookie[] = [];
-    const finish = (result: any[] | null) => {
+    const finish = (result: T[] | null) => {
       window.clearTimeout(timeout);
       signal.abort();
       channel.port1.close();
@@ -498,7 +579,7 @@ function runIsolatedScraper(
     const timeout = window.setTimeout(() => finish(null), 30_000);
     channel.port1.onmessage = async ({ data }) => {
       if (data?.type === "result") {
-        finish(Array.isArray(data.result) ? data.result : null);
+        finish(Array.isArray(data.result) ? (data.result as T[]) : null);
         return;
       }
       if (data?.type !== "fetch" || !Number.isSafeInteger(data.id)) return;
@@ -542,11 +623,11 @@ export async function executeGetSettingsLayout(
   manifestUrl: string,
   filename: string,
   scraperId?: string,
-): Promise<any[] | null> {
+): Promise<ScraperSettingField[] | null> {
   const baseUrl = manifestUrl.split("?")[0].split("/manifest.json")[0];
   const codeUrl = filename.startsWith("http://") || filename.startsWith("https://")
     ? filename
     : `${baseUrl}/${filename.replace(/^\//, "")}`;
   const code = await loadScraperCode(codeUrl);
-  return code ? runIsolatedScraper("getSettingsLayout", code, scraperId) : null;
+  return code ? runIsolatedScraper<ScraperSettingField>("getSettingsLayout", code, scraperId) : null;
 }

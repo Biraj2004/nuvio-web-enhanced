@@ -56,7 +56,7 @@ export async function getDynamicSystemCollections(): Promise<Collection[]> {
   if (dynamicCollectionsPromise) return dynamicCollectionsPromise;
 
   dynamicCollectionsPromise = (async () => {
-  let addons: any[] = [];
+  let addons: Awaited<ReturnType<typeof fetchAddons>> = [];
   try {
     addons = await fetchAddons();
   } catch (e) {
@@ -87,7 +87,7 @@ export async function getDynamicSystemCollections(): Promise<Collection[]> {
     if (!manifest || !manifest.catalogs) continue;
 
     for (const catalog of manifest.catalogs) {
-      if (catalog.extra && catalog.extra.some((ex: any) => ex.isRequired)) {
+      if (catalog.extra && catalog.extra.some((ex) => ex.isRequired)) {
         continue;
       }
 

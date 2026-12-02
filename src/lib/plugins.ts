@@ -339,18 +339,37 @@ export function setGroupPluginsByRepo(enabled: boolean): void {
   localStorage.setItem("nuvio_group_plugins_by_repo", enabled ? "true" : "false");
 }
 
-export function loadScraperSettings(repoUrl: string, scraperId: string): any {
+export type ScraperSettingValue = string | number | boolean;
+export type ScraperSettingsMap = Record<string, ScraperSettingValue | undefined>;
+
+export interface ScraperSettingOption {
+  label: string;
+  value: string;
+}
+
+export interface ScraperSettingField {
+  type?: string;
+  key?: string;
+  label?: string;
+  description?: string;
+  placeholder?: string;
+  defaultValue?: ScraperSettingValue;
+  isPassword?: boolean;
+  options?: ScraperSettingOption[];
+}
+
+export function loadScraperSettings(repoUrl: string, scraperId: string): ScraperSettingsMap {
   if (typeof window === "undefined") return {};
   try {
     const key = deviceStorageKey(`nuvio_scraper_settings:${JSON.stringify([repoUrl, scraperId])}`, getLibraryScope(), getActiveProfileId());
     const raw = key ? localStorage.getItem(key) : null;
-    return raw ? JSON.parse(raw) : {};
+    return raw ? (JSON.parse(raw) as ScraperSettingsMap) : {};
   } catch {
     return {};
   }
 }
 
-export function saveScraperSettings(repoUrl: string, scraperId: string, settings: any): void {
+export function saveScraperSettings(repoUrl: string, scraperId: string, settings: ScraperSettingsMap): void {
   if (typeof window === "undefined") return;
   try {
     const key = deviceStorageKey(`nuvio_scraper_settings:${JSON.stringify([repoUrl, scraperId])}`, getLibraryScope(), getActiveProfileId());

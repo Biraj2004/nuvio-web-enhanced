@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { allowsLocalCompatibilityRequest } from "@/lib/localCompatibility";
-import axios from "axios";
+import axios, { type Method } from "axios";
 import { compatibilityUpstream, readBoundedJson } from "@/lib/compatibilityUpstream";
 import { resolvableSourceUrl } from "@/lib/mediaPolicy";
 
@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
     const response = await axios({
       ...compatibilityUpstream,
       url: target.href,
-      method: reqMethod as any,
+      method: reqMethod as Method,
       headers: headersToSend,
       data: body || undefined,
       validateStatus: () => true, // Don't throw on error status codes
@@ -182,7 +182,7 @@ export async function POST(req: NextRequest) {
         },
       }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
       { error: "Failed to proxy request", detail: String(err) },
       { status: 500 }

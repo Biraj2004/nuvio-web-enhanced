@@ -22,15 +22,36 @@ export interface ManagedAddon {
   errorMessage?: string | null;
 }
 
+export interface AddonCatalogExtra {
+  name: string;
+  isRequired?: boolean;
+  options?: string[];
+  optionsLimit?: number;
+}
+
+export interface AddonCatalogDefinition {
+  type: string;
+  id: string;
+  name?: string;
+  extra?: AddonCatalogExtra[];
+  extraSupported?: string[];
+}
+
+export interface AddonResourceDescriptor {
+  name: string;
+  types?: string[];
+  idPrefixes?: string[];
+}
+
 export interface AddonManifest {
   id: string;
   name: string;
   description?: string;
   version?: string;
   logo?: string;
-  resources?: any[];
+  resources?: Array<string | AddonResourceDescriptor>;
   types?: string[];
-  catalogs?: any[];
+  catalogs?: AddonCatalogDefinition[];
   behaviorHints?: Record<string, unknown>;
 }
 
@@ -139,7 +160,13 @@ export async function fetchAddons(profileId = getActiveProfileId()): Promise<Man
         if (!current()) return DEFAULT_ADDONS;
         if (!error && data) {
           if (!data.length && readLocal(key) === null) return DEFAULT_ADDONS;
-          const addons = (data as any[]).map((a, i) => ({
+          interface RawAddonRow {
+            url: string;
+            name?: string | null;
+            enabled?: boolean | null;
+            sort_order?: number | null;
+          }
+          const addons = (data as RawAddonRow[]).map((a, i) => ({
             url: a.url,
             name: a.name || a.url,
             enabled: a.enabled !== false,

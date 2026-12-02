@@ -46,7 +46,7 @@ export interface StreamItem {
   addonName?: string;
   addonUrl?: string;
   headers?: Record<string, string>;
-  subtitles?: any[];
+  subtitles?: SubtitleItem[];
   /** If true, always route the stream through /api/streamProxy (e.g. for Cloudflare-protected scraper sources) */
   proxy?: boolean;
 }
@@ -97,13 +97,21 @@ export async function fetchStreamsFromAddon(
     const data = await res.json();
     if (!Array.isArray(data?.streams)) return [];
 
-    return data.streams.map((s: any) => {
+    interface RawAddonStream {
+      name?: string;
+      title?: string;
+      description?: string;
+      url?: string;
+      infoHash?: string;
+      externalUrl?: string;
+    }
+    return (data.streams as RawAddonStream[]).map((s) => {
       let prettyName = addon.name || addon.url;
       if (prettyName.startsWith("http")) {
         try {
           const urlObj = new URL(prettyName);
           prettyName = urlObj.hostname.replace("www.", "");
-        } catch (e) { }
+        } catch { }
       }
       return {
         name: s.name,
@@ -157,13 +165,17 @@ export async function fetchAllSubtitles(type: string, videoId: string, streamHas
       const data = await res.json();
       if (!data || !data.subtitles) return [];
 
-      return data.subtitles.map((sub: any, idx: number) => {
+      interface RawAddonSubtitle {
+        lang?: string;
+        url: string;
+      }
+      return (data.subtitles as RawAddonSubtitle[]).map((sub, idx) => {
         let prettyName = addon.name || addon.url;
         if (prettyName.startsWith("http")) {
           try {
             const urlObj = new URL(prettyName);
             prettyName = urlObj.hostname.replace("www.", "");
-          } catch (e) { }
+          } catch { }
         }
         return {
           id: `${prettyName}-${addonIndex}-${idx}`,
@@ -172,7 +184,7 @@ export async function fetchAllSubtitles(type: string, videoId: string, streamHas
           url: sub.url
         }
       });
-    } catch (e) {
+    } catch {
       return [];
     }
   });

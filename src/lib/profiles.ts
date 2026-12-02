@@ -120,9 +120,9 @@ export async function pullProfiles(): Promise<NuvioProfile[]> {
 
     // 3. Dynamic fallback using authenticated Supabase user metadata
     if (userProfiles.length === 0) {
-      const meta = (session.user.user_metadata || {}) as Record<string, any>;
-      const dynamicName = meta.full_name || meta.name || session.user.email?.split("@")[0] || "Profile 1";
-      const dynamicAvatar = meta.avatar_url || meta.picture || null;
+      const meta = (session.user.user_metadata || {}) as Record<string, unknown>;
+      const dynamicName = String(meta.full_name || meta.name || session.user.email?.split("@")[0] || "Profile 1");
+      const dynamicAvatar = typeof meta.avatar_url === "string" ? meta.avatar_url : typeof meta.picture === "string" ? meta.picture : null;
       userProfiles = [
         {
           profile_index: 1,

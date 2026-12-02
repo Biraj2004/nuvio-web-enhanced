@@ -29,6 +29,14 @@ export interface NextEpisodeMeta {
   hasAired: boolean;
 }
 
+interface TMDBEpisodeRaw {
+  episode_number: number;
+  name?: string;
+  still_path?: string | null;
+  overview?: string | null;
+  air_date?: string | null;
+}
+
 /**
  * Resolves the next episode after (season, episode). First tries the same season,
  * then falls back to season+1 episode 1. Returns null if there is no next episode.
@@ -38,7 +46,7 @@ export const fetchNextEpisode = async (
   season: number,
   episode: number,
 ): Promise<NextEpisodeMeta | null> => {
-  const buildMeta = (s: number, ep: any): NextEpisodeMeta => {
+  const buildMeta = (s: number, ep: TMDBEpisodeRaw): NextEpisodeMeta => {
     const airDate: string | null = ep.air_date || null;
     let hasAired = true;
     if (airDate) {
@@ -59,19 +67,19 @@ export const fetchNextEpisode = async (
 
   try {
     const data = await fetchTvSeason(tvId, season);
-    const eps: any[] = data?.episodes || [];
+    const eps: TMDBEpisodeRaw[] = data?.episodes || [];
     const nextInSameSeason = eps.find((e) => e.episode_number === episode + 1);
     if (nextInSameSeason) return buildMeta(season, nextInSameSeason);
-  } catch (_) {
+  } catch {
     /* fall through */
   }
 
   try {
     const nextSeason = await fetchTvSeason(tvId, season + 1);
-    const eps: any[] = nextSeason?.episodes || [];
+    const eps: TMDBEpisodeRaw[] = nextSeason?.episodes || [];
     const first = eps.find((e) => e.episode_number === 1) || eps[0];
     if (first) return buildMeta(season + 1, first);
-  } catch (_) {
+  } catch {
     /* no next season */
   }
 
@@ -170,7 +178,7 @@ const fetchTmdbAsMovie = async (tmdbId: number, type: "movie" | "tv"): Promise<T
       vote_average: d.vote_average,
       release_date: d.release_date,
       first_air_date: d.first_air_date,
-      genre_ids: (d.genres || []).map((g: any) => g.id),
+      genre_ids: (d.genres || []).map((g: { id: number }) => g.id),
       media_type: type,
       original_language: d.original_language,
     };
@@ -245,8 +253,46 @@ export function getGenreNames(ids: number[]): string[] {
   return ids.slice(0, 3).map((id) => GENRE_MAP[id]).filter(Boolean);
 }
 
+export interface TMDBCollectionSource {
+  provider?: string;
+  tmdbSourceType?: string;
+  mediaType?: string;
+  sortBy?: string;
+  tmdbId?: string | number;
+  title?: string;
+  filters?: {
+    withGenres?: string | number;
+    voteCountGte?: number | string;
+    withOriginalLanguage?: string;
+    year?: string | number;
+  };
+}
+
+export interface TMDBCatalogItem {
+  id: string;
+  type: string;
+  name: string;
+  poster?: string;
+  posterShape: "poster";
+  background?: string;
+  description?: string;
+  releaseInfo?: string;
+}
+
+interface TMDBRawMediaItem {
+  id: number | string;
+  media_type?: string;
+  title?: string;
+  name?: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  overview?: string;
+  release_date?: string;
+  first_air_date?: string;
+}
+
 /** Build a TMDB url for a given source (without a page param). Returns the URL string + the resolved media type. */
-export function buildTmdbSourceUrl(source: any): { url: string; type: string } | null {
+export function buildTmdbSourceUrl(source: TMDBCollectionSource): { url: string; type: string; isPaginatable: boolean } | null {
   if (source.provider === "trakt") return null;
 
   const { tmdbSourceType, mediaType, sortBy, tmdbId, filters = {} } = source;
@@ -308,11 +354,11 @@ export function buildTmdbSourceUrl(source: any): { url: string; type: string } |
       break;
   }
 
-  return { url, type, isPaginatable } as any;
+  return { url, type, isPaginatable };
 }
 
-function normalizeTmdbResults(results: any[], type: string): any[] {
-  return results.map((m: any) => {
+function normalizeTmdbResults(results: TMDBRawMediaItem[], type: string): TMDBCatalogItem[] {
+  return results.map((m) => {
     const rawDate = m.release_date || m.first_air_date || "";
     const yearMatch = String(rawDate).match(/\b(19\d\d|20\d\d)\b/);
     return {
@@ -330,17 +376,17 @@ function normalizeTmdbResults(results: any[], type: string): any[] {
 
 /** Fetch a single page of results for a TMDB source. Returns { items, totalPages }. */
 export const fetchTmdbCollectionSourcePage = async (
-  source: any,
+  source: TMDBCollectionSource,
   page: number = 1,
-): Promise<{ items: any[]; totalPages: number }> => {
+): Promise<{ items: TMDBCatalogItem[]; totalPages: number }> => {
   try {
     const built = buildTmdbSourceUrl(source);
     if (!built) return { items: [], totalPages: 0 };
-    const { url, type, isPaginatable } = built as any;
+    const { url, type, isPaginatable } = built;
 
     const pageUrl = isPaginatable !== false ? `${url}&page=${page}` : url;
     const res = await tmdb.get(pageUrl);
-    const results = res.data?.results || res.data?.parts || res.data?.items || [];
+    const results = (res.data?.results || res.data?.parts || res.data?.items || []) as TMDBRawMediaItem[];
     const totalPages = isPaginatable !== false ? (res.data?.total_pages ?? 1) : 1;
 
     return { items: normalizeTmdbResults(results, type), totalPages };
@@ -351,7 +397,7 @@ export const fetchTmdbCollectionSourcePage = async (
 };
 
 /** Legacy: fetch page 1 only (used by FolderDetailModal and other callers). */
-export const fetchTmdbCollectionSource = async (source: any): Promise<any[]> => {
+export const fetchTmdbCollectionSource = async (source: TMDBCollectionSource): Promise<TMDBCatalogItem[]> => {
   const { items } = await fetchTmdbCollectionSourcePage(source, 1);
   return items;
 };

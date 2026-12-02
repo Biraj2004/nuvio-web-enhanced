@@ -16,6 +16,7 @@ export interface CatalogMeta {
   background?: string;
   description?: string;
   releaseInfo?: string;
+  genres?: string[];
 }
 
 function baseFromManifest(manifestUrl: string): { base: string; query: string } {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 import { usePathname } from "next/navigation";
@@ -106,7 +106,7 @@ export async function performAutoLogout() {
       await signOutLocal({ clearCloudProgress: true });
     } catch {}
     if (typeof window !== "undefined") {
-      window.location.href = "/login";
+      window.location.replace("/login");
     }
   } finally {
     isLoggingOut = false;
@@ -196,35 +196,54 @@ async function verifyOrRefreshSession(currentSession: Session): Promise<{
 
 const AuthContext = createContext<AuthInfo | null>(null);
 
+function subscribeAuthStorage(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  return () => window.removeEventListener("storage", onStoreChange);
+}
+
+function getAnonSnapshot(): boolean {
+  try {
+    return !!localStorage.getItem("nuvio_anon");
+  } catch {
+    return false;
+  }
+}
+
+function getCachedNameSnapshot(): string {
+  try {
+    return localStorage.getItem("nuvio_display_name_cache") || "Sign In";
+  } catch {
+    return "Sign In";
+  }
+}
+
+function getCachedAuthSnapshot(): boolean {
+  try {
+    return localStorage.getItem("nuvio_is_authenticated_cache") === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  const [isAnonymous, setIsAnonymous] = useState(false);
-  const [cachedName, setCachedName] = useState<string>("Sign In");
-  const [cachedAuth, setCachedAuth] = useState<boolean>(false);
-  const pathname = usePathname();
-
-  // Sync anonymous/guest mode marker from localStorage on navigation
-  useEffect(() => {
-    try {
-      setIsAnonymous(!!localStorage.getItem("nuvio_anon"));
-    } catch { /* ignore */ }
-  }, [pathname]);
+  usePathname();
+  const isAnonymous = useSyncExternalStore(subscribeAuthStorage, getAnonSnapshot, () => false);
+  const storedName = useSyncExternalStore(subscribeAuthStorage, getCachedNameSnapshot, () => "Sign In");
+  const storedAuth = useSyncExternalStore(subscribeAuthStorage, getCachedAuthSnapshot, () => false);
+  const [liveName, setLiveName] = useState<string | null>(null);
+  const [liveAuth, setLiveAuth] = useState<boolean | null>(null);
+  const cachedName = liveName ?? storedName;
+  const cachedAuth = liveAuth ?? storedAuth;
 
   useEffect(() => {
     let mounted = true;
 
-    // Load from localStorage cache instantly on mount
-    try {
-      const name = localStorage.getItem("nuvio_display_name_cache");
-      if (name) setCachedName(name);
-      setCachedAuth(localStorage.getItem("nuvio_is_authenticated_cache") === "true");
-    } catch {}
-
     const clearSignedOutUi = () => {
       setSession(null);
-      setCachedName(isAnonymous ? "Guest" : "Sign In");
-      setCachedAuth(false);
+      setLiveName(isAnonymous ? "Guest" : "Sign In");
+      setLiveAuth(false);
       try {
         localStorage.removeItem("nuvio_is_authenticated_cache");
         localStorage.removeItem("nuvio_display_name_cache");
@@ -242,8 +261,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setSession(result.session);
       const name = deriveDisplayName(result.user ?? result.session.user, false);
-      setCachedName(name);
-      setCachedAuth(true);
+      setLiveName(name);
+      setLiveAuth(true);
       try {
         localStorage.setItem("nuvio_is_authenticated_cache", "true");
         localStorage.setItem("nuvio_display_name_cache", name);
@@ -334,30 +353,23 @@ export function useAuth(): AuthInfo {
   // eslint-disable-next-line react-hooks/rules-of-hooks
   const [loading, setLoading] = useState(true);
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const [isAnonymous, setIsAnonymous] = useState(false);
+  usePathname();
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const [cachedName, setCachedName] = useState<string>("Sign In");
+  const isAnonymous = useSyncExternalStore(subscribeAuthStorage, getAnonSnapshot, () => false);
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const [cachedAuth, setCachedAuth] = useState<boolean>(false);
+  const storedName = useSyncExternalStore(subscribeAuthStorage, getCachedNameSnapshot, () => "Sign In");
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const pathname = usePathname();
-
+  const storedAuth = useSyncExternalStore(subscribeAuthStorage, getCachedAuthSnapshot, () => false);
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  useEffect(() => {
-    try {
-      setIsAnonymous(!!localStorage.getItem("nuvio_anon"));
-    } catch { /* ignore */ }
-  }, [pathname]);
+  const [liveName, setLiveName] = useState<string | null>(null);
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  const [liveAuth, setLiveAuth] = useState<boolean | null>(null);
+  const cachedName = liveName ?? storedName;
+  const cachedAuth = liveAuth ?? storedAuth;
 
   // eslint-disable-next-line react-hooks/rules-of-hooks
   useEffect(() => {
     let mounted = true;
-
-    try {
-      const name = localStorage.getItem("nuvio_display_name_cache");
-      if (name) setCachedName(name);
-      setCachedAuth(localStorage.getItem("nuvio_is_authenticated_cache") === "true");
-    } catch {}
 
     const applyFallbackSession = async (candidate: Session) => {
       const result = await verifyOrRefreshSession(candidate);
@@ -370,8 +382,8 @@ export function useAuth(): AuthInfo {
 
       setSession(result.session);
       const name = deriveDisplayName(result.user ?? result.session.user, false);
-      setCachedName(name);
-      setCachedAuth(true);
+      setLiveName(name);
+      setLiveAuth(true);
     };
 
     const initFallback = async () => {
@@ -388,8 +400,8 @@ export function useAuth(): AuthInfo {
           await applyFallbackSession(data.session);
         } else {
           setSession(null);
-          setCachedName(isAnonymous ? "Guest" : "Sign In");
-          setCachedAuth(false);
+          setLiveName(isAnonymous ? "Guest" : "Sign In");
+          setLiveAuth(false);
         }
       } catch (err) {
         if (isInvalidTokenError(err)) {
@@ -411,8 +423,8 @@ export function useAuth(): AuthInfo {
       } else {
         setSession(null);
         setLoading(false);
-        setCachedName(isAnonymous ? "Guest" : "Sign In");
-        setCachedAuth(false);
+        setLiveName(isAnonymous ? "Guest" : "Sign In");
+        setLiveAuth(false);
       }
     });
 

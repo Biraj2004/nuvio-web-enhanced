@@ -89,7 +89,19 @@ async function getEnvelope<T>(path: string, apiKey: string): Promise<T | null> {
   }
 }
 
-function mapItems(raw: any[]): TorboxItem[] {
+interface RawTorboxItem {
+  id: number;
+  name: string;
+  hash?: string;
+  download_state?: string;
+  progress?: number;
+  size?: number;
+  cached?: boolean;
+  download_present?: boolean;
+  files?: TorboxFile[];
+}
+
+function mapItems(raw: RawTorboxItem[]): TorboxItem[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((t) => ({
     id: t.id,
@@ -100,29 +112,29 @@ function mapItems(raw: any[]): TorboxItem[] {
     size: t.size,
     cached: t.cached ?? t.download_present ?? undefined,
     files: Array.isArray(t.files)
-      ? t.files.map((f: any) => ({ id: f.id, name: f.name, size: f.size, mimetype: f.mimetype }))
+      ? t.files.map((f) => ({ id: f.id, name: f.name, size: f.size, mimetype: f.mimetype }))
       : [],
   }));
 }
 
 export async function listTorboxTorrents(apiKey: string): Promise<TorboxItem[]> {
-  const data = await getEnvelope<any[]>(`/v1/api/torrents/mylist`, apiKey);
+  const data = await getEnvelope<RawTorboxItem[]>(`/v1/api/torrents/mylist`, apiKey);
   return mapItems(data || []);
 }
 
 export async function listTorboxUsenet(apiKey: string): Promise<TorboxItem[]> {
-  const data = await getEnvelope<any[]>(`/v1/api/usenet/mylist`, apiKey);
+  const data = await getEnvelope<RawTorboxItem[]>(`/v1/api/usenet/mylist`, apiKey);
   return mapItems(data || []);
 }
 
 export async function listTorboxWebDownloads(apiKey: string): Promise<TorboxItem[]> {
-  const data = await getEnvelope<any[]>(`/v1/api/webdl/mylist`, apiKey);
+  const data = await getEnvelope<RawTorboxItem[]>(`/v1/api/webdl/mylist`, apiKey);
   return mapItems(data || []);
 }
 
 /** Fetch a single torrent with its files (used to list playable files). */
 export async function getTorboxTorrent(apiKey: string, id: number): Promise<TorboxItem | null> {
-  const data = await getEnvelope<any>(
+  const data = await getEnvelope<RawTorboxItem | RawTorboxItem[]>(
     `/v1/api/torrents/mylist?id=${id}&bypass_cache=true`,
     apiKey,
   );
