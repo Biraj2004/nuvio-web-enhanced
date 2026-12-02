@@ -6,6 +6,8 @@ import { TMDBMovie } from "@/lib/tmdb";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import { fetchTmdbCollectionSource, resolveStremioIdToMovie } from "@/lib/tmdb";
+import { extractYear } from "@/lib/searchUtils";
+import MediaPosterCard from "./MediaPosterCard";
 import { useRouter } from "next/navigation";
 
 import { SYSTEM_COLLECTIONS, getDynamicSystemCollections } from "@/lib/defaultCollections";
@@ -335,7 +337,10 @@ function FolderAsMovieRow({
   const handleMovieClick = async (meta: CatalogMeta) => {
     setResolvingId(meta.id);
     try {
-      const movie = await resolveStremioIdToMovie(meta.id, meta.type);
+      const movie = await resolveStremioIdToMovie(meta.id, meta.type, {
+        name: meta.name,
+        year: extractYear(meta.releaseInfo) || undefined,
+      });
       if (movie) onSelectMovie(movie);
     } catch (e) {
       console.error(e);
@@ -390,48 +395,28 @@ function FolderAsMovieRow({
         </div>
       </div>
       <div className="relative">
-        <div ref={rowRef} className="flex gap-4 overflow-x-auto hide-scrollbar pb-6 pt-2 px-1">
+        <div ref={rowRef} className="flex items-start gap-4 overflow-x-auto hide-scrollbar pb-4 pt-2 px-1">
           {loading ? (
-            // Spinner skeleton
             <div className="flex gap-4">
-              {[1, 2, 3, 4, 5].map((i) => (
-                <div
-                  key={i}
-                  className={`animate-pulse rounded-xl bg-white/5 shrink-0 ${landscape ? "w-60 h-[135px]" : "w-40 h-[240px]"
-                    }`}
-                />
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className={`shrink-0 ${landscape ? "w-60 sm:w-64" : "w-36 sm:w-40"}`}>
+                  <div className={`animate-pulse rounded-xl bg-white/5 ${landscape ? "aspect-video" : "aspect-2/3"}`} />
+                  <div className="mt-2 h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
+                  <div className="mt-1 h-3 w-1/3 rounded bg-white/5 animate-pulse" />
+                </div>
               ))}
             </div>
           ) : (
-            metas.map((meta) => (
-              <div
-                key={meta.id}
+            metas.map((meta, idx) => (
+              <MediaPosterCard
+                key={`${meta.id}-${idx}`}
+                title={meta.name}
+                subtitle={extractYear(meta.releaseInfo)}
+                posterUrl={meta.poster ? normalizeGithubUrl(meta.poster) : null}
+                variant={landscape ? "landscape" : "poster"}
+                resolving={resolvingId === meta.id}
                 onClick={() => handleMovieClick(meta)}
-                className={`row-card cursor-pointer rounded-xl relative group/card shrink-0 transition-transform duration-300 hover:scale-105 hover:z-10 shadow-md ${landscape ? "w-60 h-[135px]" : "w-40 h-[240px]"
-                  }`}
-              >
-                <div className="w-full h-full rounded-xl overflow-hidden relative bg-[#222]">
-                  {meta.poster ? (
-                    <img
-                      src={normalizeGithubUrl(meta.poster)}
-                      alt={meta.name}
-                      className="w-full h-full object-cover transition-opacity duration-700 opacity-0"
-                      loading="lazy"
-                      onLoad={(e) => (e.currentTarget.style.opacity = '1')}
-                      ref={(img) => { if (img?.complete) { img.style.transition = 'none'; img.style.opacity = '1'; } }}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[#555] text-xs px-2 text-center">
-                      {meta.name}
-                    </div>
-                  )}
-                  {resolvingId === meta.id && (
-                    <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                      <div className="w-6 h-6 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                    </div>
-                  )}
-                </div>
-              </div>
+              />
             ))
           )}
         </div>
@@ -440,7 +425,7 @@ function FolderAsMovieRow({
         {canScrollLeft && (
           <button
             onClick={scrollLeft}
-            className="absolute left-2 top-1/2 -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/30 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-110 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
+            className="hidden sm:flex absolute left-2 top-[calc(50%-1.5rem)] -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/25 rounded-full items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-105 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
             aria-label="Scroll left"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4">
@@ -452,7 +437,7 @@ function FolderAsMovieRow({
         {canScrollRight && (
           <button
             onClick={scrollRight}
-            className="absolute right-2 top-1/2 -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/30 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-110 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
+            className="hidden sm:flex absolute right-2 top-[calc(50%-1.5rem)] -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/25 rounded-full items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-105 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
             aria-label="Scroll right"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4">

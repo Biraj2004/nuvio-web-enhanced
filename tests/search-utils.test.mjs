@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   buildFallbackQueries,
   categorizeTmdbSearchResults,
+  extractYear,
   formatCatalogSectionTitle,
   getSearchableCatalogs,
   normalizeSuggestionTitle,
@@ -101,4 +102,12 @@ test("getSearchableCatalogs extracts search-enabled addon catalogs and formats s
   assert.equal(catalogs[0].manifestUrl, "https://v3-cinemeta.strem.io/manifest.json");
   assert.equal(formatCatalogSectionTitle(catalogs[0].catalogName, catalogs[0].type), "Popular · Movies");
   assert.equal(formatCatalogSectionTitle(catalogs[1].catalogName, catalogs[1].type), "MAL Anime - Search · Anime Series");
+});
+
+test("extractYear handles ISO dates, ranges, and missing edge cases cleanly", () => {
+  assert.equal(extractYear("2025-03-04"), "2025");
+  assert.equal(extractYear("2008-2015"), "2008");
+  assert.equal(extractYear("2024-"), "2024");
+  assert.equal(extractYear(undefined), "");
+  assert.equal(extractYear("TBA"), "");
 });

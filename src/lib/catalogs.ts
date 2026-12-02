@@ -34,6 +34,7 @@ interface RawCatalogMeta {
   background?: string;
   description?: string;
   releaseInfo?: unknown;
+  year?: unknown;
 }
 
 function normalizeCatalogMetas(metas: unknown, fallbackType: string): CatalogMeta[] {
@@ -44,16 +45,21 @@ function normalizeCatalogMetas(metas: unknown, fallbackType: string): CatalogMet
       const item = entry as RawCatalogMeta;
       return Boolean(item.id && (item.name || item.title));
     })
-    .map((m) => ({
-      id: String(m.id),
-      type: String(m.type || fallbackType),
-      name: String(m.name || m.title || ""),
-      poster: m.poster,
-      posterShape: m.posterShape,
-      background: m.background,
-      description: m.description,
-      releaseInfo: m.releaseInfo ? String(m.releaseInfo) : undefined,
-    }));
+    .map((m) => {
+      const rawYear = m.releaseInfo ?? m.year;
+      return {
+        id: String(m.id),
+        type: String(m.type || fallbackType),
+        name: String(m.name || m.title || ""),
+        poster: m.poster,
+        posterShape: m.posterShape,
+        background: m.background,
+        description: m.description,
+        releaseInfo: rawYear !== undefined && rawYear !== null && String(rawYear).trim()
+          ? String(rawYear)
+          : undefined,
+      };
+    });
 }
 
 export async function searchCollectionCatalog(

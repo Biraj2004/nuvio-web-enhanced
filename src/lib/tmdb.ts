@@ -312,15 +312,20 @@ export function buildTmdbSourceUrl(source: any): { url: string; type: string } |
 }
 
 function normalizeTmdbResults(results: any[], type: string): any[] {
-  return results.map((m: any) => ({
-    id: `tmdb:${m.id}`,
-    type: m.media_type || type,
-    name: m.title || m.name || "",
-    poster: m.poster_path ? `https://image.tmdb.org/t/p/w500${m.poster_path}` : undefined,
-    posterShape: "poster",
-    background: m.backdrop_path ? `https://image.tmdb.org/t/p/original${m.backdrop_path}` : undefined,
-    description: m.overview,
-  }));
+  return results.map((m: any) => {
+    const rawDate = m.release_date || m.first_air_date || "";
+    const yearMatch = String(rawDate).match(/\b(19\d\d|20\d\d)\b/);
+    return {
+      id: `tmdb:${m.id}`,
+      type: m.media_type || type,
+      name: m.title || m.name || "",
+      poster: m.poster_path ? `https://image.tmdb.org/t/p/w500${m.poster_path}` : undefined,
+      posterShape: "poster",
+      background: m.backdrop_path ? `https://image.tmdb.org/t/p/original${m.backdrop_path}` : undefined,
+      description: m.overview,
+      releaseInfo: yearMatch ? yearMatch[1] : undefined,
+    };
+  });
 }
 
 /** Fetch a single page of results for a TMDB source. Returns { items, totalPages }. */

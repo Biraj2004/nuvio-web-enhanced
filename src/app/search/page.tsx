@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Sidebar from "@/components/Sidebar";
 import MovieModal from "@/components/MovieModal";
+import MediaPosterCard from "@/components/MediaPosterCard";
 import { tmdb, TMDB_API_KEY, TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { fetchAddonManifest, fetchAddons } from "@/lib/addons";
 import { searchCollectionCatalog } from "@/lib/catalogs";
@@ -104,7 +105,6 @@ export default function SearchPage() {
   const [selectedCategory, setSelectedCategory] = useState<"all" | "movie" | "series" | "anime">("all");
   const [selectedMovie, setSelectedMovie] = useState<TMDBMovie | null>(null);
   const [resolvingKey, setResolvingKey] = useState<string | null>(null);
-  const [failedPosters, setFailedPosters] = useState<Record<string, boolean>>({});
 
   const restoredQuery = useRef<string | null>(null);
   const catalogsCache = useRef<{ profileId: number; catalogs: SearchableCatalog[] } | null>(null);
@@ -506,8 +506,6 @@ export default function SearchPage() {
                   }
                   onSelectItem={handleItemClick}
                   resolvingKey={resolvingKey}
-                  failedPosters={failedPosters}
-                  onPosterError={(key) => setFailedPosters((prev) => ({ ...prev, [key]: true }))}
                 />
               ))}
             </div>
@@ -599,16 +597,12 @@ function SearchSectionRow({
   onToggleExpand,
   onSelectItem,
   resolvingKey,
-  failedPosters,
-  onPosterError,
 }: {
   section: SearchSection;
   expanded: boolean;
   onToggleExpand: () => void;
   onSelectItem: (item: SearchSectionItem) => void;
   resolvingKey: string | null;
-  failedPosters: Record<string, boolean>;
-  onPosterError: (key: string) => void;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -666,77 +660,20 @@ function SearchSectionRow({
           className={
             expanded
               ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-              : "flex gap-4 overflow-x-auto hide-scrollbar pb-2 pt-1"
+              : "flex items-start gap-4 overflow-x-auto hide-scrollbar pb-3 pt-2 px-1"
           }
         >
-          {section.items.map((item) => {
-            const hasFailed = Boolean(failedPosters[item.key]);
-            const isResolving = resolvingKey === item.key;
-
-            return (
-              <button
-                key={item.key}
-                type="button"
-                aria-label={`View details for ${item.title}`}
-                onClick={() => onSelectItem(item)}
-                className={`group/card text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white rounded-xl ${
-                  expanded ? "w-full" : "w-36 sm:w-40 shrink-0"
-                }`}
-              >
-                <div className="aspect-2/3 w-full rounded-xl overflow-hidden relative bg-[#1e1e1e] border border-white/5 group-hover/card:border-white/25 transition-all duration-200 group-hover/card:scale-[1.02]">
-                  {item.posterUrl && !hasFailed ? (
-                    <img
-                      src={item.posterUrl}
-                      alt={item.title}
-                      className="w-full h-full object-cover"
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      onError={() => onPosterError(item.key)}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center text-[#888] text-xs bg-linear-to-br from-[#232323] to-[#141414]">
-                      <svg
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth={1.5}
-                        className="w-7 h-7 mb-2 opacity-45"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z"
-                        />
-                      </svg>
-                      <span className="font-semibold text-white/85 line-clamp-2">{item.title}</span>
-                    </div>
-                  )}
-
-                  {/* Subtle hover/focus play affordance */}
-                  <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/card:opacity-100 group-focus-visible/card:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="w-11 h-11 rounded-full bg-white text-black flex items-center justify-center shadow-2xl">
-                      <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5 translate-x-0.5">
-                        <path d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
-                      </svg>
-                    </div>
-                  </div>
-
-                  {isResolving && (
-                    <div className="absolute inset-0 bg-black/65 flex items-center justify-center">
-                      <div className="w-6 h-6 border-2 border-white/25 border-t-white rounded-full animate-spin" />
-                    </div>
-                  )}
-                </div>
-
-                <p className="mt-2 text-white text-sm font-semibold line-clamp-1 group-hover/card:text-white/90">
-                  {item.title}
-                </p>
-                {item.year && (
-                  <p className="mt-0.5 text-xs text-[#888]">{item.year}</p>
-                )}
-              </button>
-            );
-          })}
+          {section.items.map((item) => (
+            <MediaPosterCard
+              key={item.key}
+              title={item.title}
+              subtitle={item.year}
+              posterUrl={item.posterUrl}
+              fullWidth={expanded}
+              resolving={resolvingKey === item.key}
+              onClick={() => onSelectItem(item)}
+            />
+          ))}
         </div>
 
         {canScrollLeft && !expanded && (

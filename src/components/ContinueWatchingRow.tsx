@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { getWatchProgress, WatchProgress, syncWatchProgressFromCloud } from "@/lib/watchProgress";
 import { getLocalPlaybackSettings } from "@/lib/playbackSettings";
 import { TMDB_IMAGE_W500, resolveStremioIdToMovie } from "@/lib/tmdb";
+import { extractYear } from "@/lib/searchUtils";
+import MediaPosterCard from "./MediaPosterCard";
 import StreamPickerModal from "./StreamPickerModal";
 import { StreamItem } from "@/lib/addonService";
 
@@ -337,7 +339,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
         <div className="relative">
           <div
             ref={rowRef}
-            className="flex gap-4 overflow-x-auto hide-scrollbar pb-6 pt-2 px-1"
+            className="flex items-start gap-4 overflow-x-auto hide-scrollbar pb-4 pt-2 px-1"
           >
             {enrichedItems.map((item) => {
               const data = item.tmdbData;
@@ -346,63 +348,38 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
                 : null;
 
               const isTorbox = String(item.id).startsWith("torbox_");
-              // If it's TorBox, use the dynamically fetched name (item.title) or fallback to TorBox Media
               const title_ = isTorbox
                 ? (item.title !== "Stream" ? item.title : "TorBox Media")
-                : (data?.title || data?.name || item.title || "Unknown");
+                : (data?.title || data?.name || (item.title !== "Stream" ? item.title : "Resume Playback"));
+              const rawYear = extractYear(data?.release_date || data?.first_air_date);
+              const episodeBadge = item.season && item.episode ? `S${item.season} E${item.episode}` : "";
+              const subtitle =
+                [episodeBadge, rawYear].filter(Boolean).join(" · ") ||
+                (isTorbox ? "TorBox Cloud" : "");
               const percent = item.duration > 0 ? (item.currentTime / item.duration) * 100 : 0;
 
               return (
-                <div
+                <MediaPosterCard
                   key={`${item.id}-${item.season}-${item.episode}`}
+                  title={title_}
+                  subtitle={subtitle}
+                  posterUrl={imgSrc}
+                  variant="landscape"
+                  progressPct={percent}
+                  ariaLabel={`Resume ${title_}${episodeBadge ? ` ${episodeBadge}` : ""}`}
                   onClick={() => handlePlay(item)}
-                  className="row-card cursor-pointer rounded-xl relative group/card shrink-0 transition-transform duration-300 hover:scale-105 hover:z-10 shadow-md w-64 h-[144px]"
-                >
-                  <div className="w-full h-full rounded-xl overflow-hidden relative">
-                    {imgSrc ? (
-                      <img
-                        src={imgSrc}
-                        alt={title_}
-                        className="w-full h-full object-cover transition-opacity duration-700 opacity-0"
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        onLoad={(e) => (e.currentTarget.style.opacity = '1')}
-                        ref={(img) => { if (img?.complete) { img.style.transition = 'none'; img.style.opacity = '1'; } }}
-                      />
-                    ) : isTorbox ? (
-                      <div className="w-full h-full bg-gradient-to-br from-[#0f172a] to-[#020617] flex flex-col items-center justify-center text-white border border-white/5">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-8 h-8 text-blue-500 mb-2">
+                  fallbackContent={
+                    isTorbox ? (
+                      <div className="w-full h-full bg-linear-to-br from-[#0f172a] to-[#020617] flex flex-col items-center justify-center text-white">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-8 h-8 text-blue-500 mb-1.5">
                           <path strokeLinecap="round" strokeLinejoin="round" d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12" />
                         </svg>
                         <span className="font-bold text-sm tracking-wide text-blue-100">TorBox</span>
                         <span className="text-[10px] text-blue-400/80">Cloud Storage</span>
                       </div>
-                    ) : (
-                      <div className="w-full h-full bg-[#222] flex items-center justify-center text-[#555] text-xs">
-                        No Image
-                      </div>
-                    )}
-
-                    <div className="absolute inset-0 bg-black/30 group-hover/card:bg-black/50 transition-all duration-200 flex flex-col justify-end p-3">
-                      <p className="text-white text-xs font-semibold line-clamp-1 drop-shadow mb-1">{title_}</p>
-                      {item.season && item.episode && (
-                        <p className="text-white/80 text-[10px] drop-shadow mb-2">S{item.season} E{item.episode}</p>
-                      )}
-
-                      <div className="w-full bg-white/30 h-1 rounded-full overflow-hidden mt-1">
-                        <div className="bg-red-600 h-full" style={{ width: `${Math.min(percent, 100)}%` }} />
-                      </div>
-                    </div>
-
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover/card:opacity-100 transition-opacity">
-                      <div className="w-10 h-10 bg-black/60 rounded-full flex items-center justify-center border border-white/30">
-                        <svg viewBox="0 0 24 24" fill="white" className="w-5 h-5 ml-1">
-                          <path d="M8 5v14l11-7z" />
-                        </svg>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                    ) : undefined
+                  }
+                />
               );
             })}
           </div>
@@ -411,7 +388,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
           {canScrollLeft && (
             <button
               onClick={scrollLeft}
-              className="absolute left-2 top-1/2 -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/30 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-110 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
+              className="hidden sm:flex absolute left-2 top-[calc(50%-1.5rem)] -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/25 rounded-full items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-105 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
               aria-label="Scroll left"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4">
@@ -423,7 +400,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
           {canScrollRight && (
             <button
               onClick={scrollRight}
-              className="absolute right-2 top-1/2 -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/30 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-110 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
+              className="hidden sm:flex absolute right-2 top-[calc(50%-1.5rem)] -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/25 rounded-full items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-105 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
               aria-label="Scroll right"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4">
