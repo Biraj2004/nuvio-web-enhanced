@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   ExternalPlayerId,
   ExternalPlayerMediaMeta,
@@ -32,20 +32,30 @@ export default function ExternalPlayerModal({
   onLaunch,
 }: ExternalPlayerModalProps) {
   useLockBodyScroll(isOpen);
-  const panel = useDialogFocus(isOpen, onClose);
-  const [defaultPlayer, setDefPlayer] = useState<ExternalPlayerId>("system");
+  if (!isOpen) return null;
+
+  return (
+    <ExternalPlayerModalContent
+      key={meta.url}
+      onClose={onClose}
+      meta={meta}
+      onDefaultChanged={onDefaultChanged}
+      onLaunch={onLaunch}
+    />
+  );
+}
+
+function ExternalPlayerModalContent({
+  onClose,
+  meta,
+  onDefaultChanged,
+  onLaunch,
+}: Omit<ExternalPlayerModalProps, "isOpen">) {
+  const panel = useDialogFocus(true, onClose);
+  const [defaultPlayer, setDefPlayer] = useState<ExternalPlayerId>(() => getDefaultExternalPlayer());
   const [copiedType, setCopiedType] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const clientOS = getClientOS();
-
-  useEffect(() => {
-    if (isOpen) {
-      setDefPlayer(getDefaultExternalPlayer());
-      setStatusMsg(null);
-    }
-  }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const handleLaunch = (id: ExternalPlayerId) => {
     const result = launchExternalPlayer(id, meta);
@@ -108,7 +118,7 @@ export default function ExternalPlayerModal({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 sm:p-6 overscroll-contain"
+      className="fixed inset-0 z-100 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 sm:p-6 overscroll-contain"
       style={{ overscrollBehavior: "contain" }}
       onClick={onClose}
     >
@@ -149,8 +159,8 @@ export default function ExternalPlayerModal({
         </div>
 
         {/* Media Details Summary Bar */}
-        <div className="bg-white/[0.02] border-b border-white/5 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 truncate max-w-[280px]">
+        <div className="bg-white/2 border-b border-white/5 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 truncate max-w-70">
             <span className="text-[#666] font-semibold uppercase text-[10px] tracking-wider">Stream:</span>
             <span className="text-white font-medium truncate">{meta.title || "Now Playing"}</span>
           </div>
@@ -178,7 +188,7 @@ export default function ExternalPlayerModal({
         )}
 
         {/* Player Options List */}
-        <div className="p-5 flex flex-col gap-2.5 max-h-[340px] overflow-y-auto">
+        <div className="p-5 flex flex-col gap-2.5 max-h-85 overflow-y-auto">
           {availablePlayers.map((p) => {
             const isDefault = defaultPlayer === p.id;
             return (
@@ -187,7 +197,7 @@ export default function ExternalPlayerModal({
                 className={`w-full flex items-center gap-2 justify-between p-3 rounded-xl border transition-colors ${
                   isDefault
                     ? "bg-white/10 border-orange-500/40 text-white"
-                    : "bg-white/5 border-white/5 hover:bg-white/[0.08] text-[#ccc] hover:text-white"
+                    : "bg-white/5 border-white/5 hover:bg-white/8 text-[#ccc] hover:text-white"
                 }`}
               >
                 <button type="button" onClick={() => handleLaunch(p.id)} className="min-h-11 min-w-0 flex-1 flex flex-col text-left rounded-md">
@@ -224,7 +234,7 @@ export default function ExternalPlayerModal({
         </div>
 
         {/* Extra Hand-off Actions */}
-        <div className="p-5 pt-3 bg-white/[0.02] border-t border-white/5 flex flex-wrap items-center justify-between gap-2">
+        <div className="p-5 pt-3 bg-white/2 border-t border-white/5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleCopyUrl}

@@ -134,7 +134,12 @@ export async function openConfiguredExternalPlayer(
   if (attempt?.signal.aborted) return { success: false, message: "Opening the player was cancelled." };
   if (selected === "mpv") {
     const result = launchExternalPlayer("mpv", { url });
-    return result.success ? { ...result, message: "Sent the stream to the registered mpv handler. Check mpv for playback." } : result;
+    return result.success
+      ? {
+        ...result,
+        message: "Sent stream to mpv:// handler. If mpv didn’t open, right-click the stream link below for Play in MPV/VLC or copy the link or copy and run the mpv command.",
+      }
+      : result;
   }
   if (selected === "vlc" && getClientOS() === "windows") {
     return { success: false, message: "VLC direct opening requires the Windows local launcher." };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildM3UContent, buildPlayerArguments, buildPlayerProtocolUrl, buildWindowedMpvArguments, extractDirectStreamUrl, getExternalStreamLink, prepareExternalPlayerHandoff } from '../src/lib/externalPlayer.ts';
+import { buildM3UContent, buildMpvCommandLine, buildPlayerArguments, buildPlayerProtocolUrl, buildWindowedMpvArguments, extractDirectStreamUrl, getExternalStreamLink, openConfiguredExternalPlayer, prepareExternalPlayerHandoff } from '../src/lib/externalPlayer.ts';
 
 const source = 'https://media.example/video.mp4?signature=a%2Bb%2520c';
 const relay = '/api/streamProxy?' + new URLSearchParams({ url: source });
@@ -69,4 +69,27 @@ test('the local launcher opens an mpv window immediately with exactly one media 
   assert.ok(args.includes('--idle=yes'));
   assert.equal(args.filter(arg => arg === source).length, 1);
   assert.deepEqual(args.slice(-2), ['--', source]);
+});
+
+test('mpv remote handoff uses mpv:// protocol instead of downloading an .m3u playlist and builds CLI commands cleanly', async (t) => {
+  const previousWindow = globalThis.window;
+  const navTarget = { href: '', origin: 'https://nuvio.example' };
+  globalThis.window = { location: navTarget };
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  });
+
+  const result = await openConfiguredExternalPlayer('mpv', meta);
+  assert.equal(result.success, true);
+  assert.equal(result.delivery, 'protocol');
+  assert.equal(navTarget.href, 'mpv://' + source);
+  assert.match(result.message, /mpv:\/\//);
+
+  const cmd = buildMpvCommandLine(meta);
+  assert.ok(cmd.includes('--force-media-title='));
+  assert.ok(cmd.includes('--start=12'));
+  assert.ok(cmd.includes('--sub-file='));
+  assert.ok(cmd.includes(source));
+  assert.ok(!cmd.includes('private'));
 });
