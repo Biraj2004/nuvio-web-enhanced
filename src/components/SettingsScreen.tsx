@@ -2,10 +2,9 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
 import Sidebar from "./Sidebar";
 import { config } from "@/lib/config";
-import { useAuth } from "@/lib/useAuth";
+import { signOutLocal, useAuth } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
 import ProfileAvatar from "./ProfileAvatar";
 import AddonsSection from "./settings/AddonsSection";
@@ -76,14 +75,7 @@ export default function SettingsScreen() {
   const handleSignOutConfirm = async () => {
     setSigningOut(true);
     try {
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.removeItem("nuvio_is_authenticated_cache");
-          localStorage.removeItem("nuvio_display_name_cache");
-          localStorage.removeItem("nuvio_anon");
-        } catch {}
-      }
-      await supabase.auth.signOut();
+      await signOutLocal();
       setShowSignOutConfirm(false);
       router.push("/");
     } finally {

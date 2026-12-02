@@ -3,8 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/useAuth";
-import { supabase } from "@/lib/supabase";
+import { useAuth, signOutLocal } from "@/lib/useAuth";
 import Toast from "@/components/Toast";
 import NuvioIcon from "@/components/NuvioIcon";
 import SignOutConfirmModal from "@/components/SignOutConfirmModal";
@@ -40,14 +39,7 @@ export default function Home() {
   const handleSignOutConfirm = async () => {
     setSigningOut(true);
     try {
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.removeItem("nuvio_is_authenticated_cache");
-          localStorage.removeItem("nuvio_display_name_cache");
-          localStorage.removeItem("nuvio_anon");
-        } catch {}
-      }
-      await supabase.auth.signOut();
+      await signOutLocal();
       setShowSignOutConfirm(false);
       router.refresh();
     } finally {

@@ -3,9 +3,8 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
 import { config } from "@/lib/config";
-import { useAuth } from "@/lib/useAuth";
+import { useAuth, signOutLocal } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
 import ProfileAvatar from "@/components/ProfileAvatar";
 import SignOutConfirmModal from "@/components/SignOutConfirmModal";
@@ -96,14 +95,7 @@ export default function Sidebar() {
   const handleSignOutConfirm = async () => {
     setSigningOut(true);
     try {
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.removeItem("nuvio_is_authenticated_cache");
-          localStorage.removeItem("nuvio_display_name_cache");
-          localStorage.removeItem("nuvio_anon");
-        } catch {}
-      }
-      await supabase.auth.signOut();
+      await signOutLocal();
       setShowSignOutConfirm(false);
       router.push("/");
     } finally {

@@ -27,58 +27,83 @@ function deriveDisplayName(user: User | null, isAnonymous: boolean): string {
   return isAnonymous ? "Guest" : "Sign In";
 }
 
+const INVALID_TOKEN_KEYWORDS = [
+  "invalid token",
+  "token is expired",
+  "jwt expired",
+  "invalid jwt",
+  "jwt malformed",
+  "invalid_grant",
+  "invalid refresh token",
+  "refresh_token_not_found",
+  "user_not_found",
+  "session_not_found",
+  "user from sub claim in jwt does not exist",
+  "claim in jwt does not exist",
+  "bad_jwt",
+  "unauthorized",
+];
+
 /**
  * Checks if an error object or HTTP response represents an invalid,
  * expired, malformed, or revoked authentication token.
  */
-export function isInvalidTokenError(error: any): boolean {
-  if (!error) return false;
-  const status = error.status || error.statusCode || error.code;
-  const message = (error.message || error.error_description || error.details || "").toString().toLowerCase();
-  const errCode = (error.code || "").toString().toLowerCase();
+export function isInvalidTokenError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as Record<string, unknown>;
+  const status = err.status || err.statusCode || err.code;
+  const message = String(err.message || err.error_description || err.details || "").toLowerCase();
+  const errCode = String(err.code || "").toLowerCase();
 
   // 401 Unauthorized or PostgREST 301 (JWT expired or invalid)
   if (status === 401 || errCode === "pgrst301" || status === "pgrst301" || status === "401") {
     return true;
   }
 
-  const invalidKeywords = [
-    "invalid token",
-    "token is expired",
-    "jwt expired",
-    "invalid jwt",
-    "jwt malformed",
-    "invalid_grant",
-    "user_not_found",
-    "session_not_found",
-    "user from sub claim in jwt does not exist",
-    "claim in jwt does not exist",
-    "bad_jwt",
-    "unauthorized",
-  ];
+  return INVALID_TOKEN_KEYWORDS.some((kw) => message.includes(kw) || errCode.includes(kw));
+}
 
-  return invalidKeywords.some((kw) => message.includes(kw) || errCode.includes(kw));
+function isMissingSessionError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as Record<string, unknown>;
+  const name = String(err.name || "").toLowerCase();
+  const message = String(err.message || "").toLowerCase();
+  return name === "authsessionmissingerror" || message.includes("auth session missing");
+}
+
+export function clearLocalAuthCache(includeCloudProgress = false) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem("nuvio_is_authenticated_cache");
+    localStorage.removeItem("nuvio_display_name_cache");
+    localStorage.removeItem("nuvio_anon");
+    if (includeCloudProgress) {
+      localStorage.removeItem("nuvio_cloud_progress");
+    }
+  } catch {}
+}
+
+/**
+ * Signs out only the current browser session so other devices (official Nuvio apps) stay signed in.
+ */
+export async function signOutLocal(options?: { clearCloudProgress?: boolean }) {
+  clearLocalAuthCache(options?.clearCloudProgress);
+  await supabase.auth.signOut({ scope: "local" });
 }
 
 let isLoggingOut = false;
+let sessionRecoveryPromise: Promise<Session | null> | null = null;
 
 /**
- * Performs auto logout by clearing all authentication caches and signing out from Supabase.
+ * Performs auto logout for this browser only by clearing local auth caches
+ * and signing out with local scope (preserving sessions on other devices).
  */
 export async function performAutoLogout() {
   if (isLoggingOut) return;
   isLoggingOut = true;
   try {
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.removeItem("nuvio_is_authenticated_cache");
-        localStorage.removeItem("nuvio_display_name_cache");
-        localStorage.removeItem("nuvio_anon");
-        localStorage.removeItem("nuvio_cloud_progress");
-      } catch {}
-    }
     try {
-      await supabase.auth.signOut();
+      await signOutLocal({ clearCloudProgress: true });
     } catch {}
     if (typeof window !== "undefined") {
       window.location.href = "/login";
@@ -88,15 +113,85 @@ export async function performAutoLogout() {
   }
 }
 
-/**
- * Checks if the error indicates an invalid token and automatically logs out if true.
- */
-export function handleInvalidTokenError(error: any): boolean {
-  if (isInvalidTokenError(error)) {
-    performAutoLogout();
-    return true;
+async function tryRecoverSession(): Promise<{ session: Session | null; invalid: boolean }> {
+  if (!sessionRecoveryPromise) {
+    sessionRecoveryPromise = (async () => {
+      const { data, error } = await supabase.auth.refreshSession();
+      if (error) {
+        if (isInvalidTokenError(error) || isMissingSessionError(error)) {
+          return null;
+        }
+        throw error;
+      }
+      return data.session ?? null;
+    })().finally(() => {
+      sessionRecoveryPromise = null;
+    });
   }
-  return false;
+
+  try {
+    const refreshed = await sessionRecoveryPromise;
+    return { session: refreshed, invalid: !refreshed };
+  } catch {
+    // Transient network/server error — keep the local session intact.
+    return { session: null, invalid: false };
+  }
+}
+
+/**
+ * Checks if the error indicates an invalid token. Attempts a single coalesced
+ * session refresh first and logs out this browser only if the refresh token is invalid.
+ */
+export function handleInvalidTokenError(error: unknown): boolean {
+  if (!isInvalidTokenError(error)) return false;
+
+  void (async () => {
+    const { data } = await supabase.auth.getSession();
+    if (!data?.session) {
+      if (typeof window !== "undefined") {
+        try {
+          if (localStorage.getItem("nuvio_is_authenticated_cache") === "true") {
+            await performAutoLogout();
+          }
+        } catch {}
+      }
+      return;
+    }
+
+    const { invalid } = await tryRecoverSession();
+    if (invalid) {
+      await performAutoLogout();
+    }
+  })();
+
+  return true;
+}
+
+async function verifyOrRefreshSession(currentSession: Session): Promise<{
+  session: Session | null;
+  user: User | null;
+  shouldLogout: boolean;
+}> {
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userData?.user) {
+    return { session: currentSession, user: userData.user, shouldLogout: false };
+  }
+
+  if (userError && !isInvalidTokenError(userError) && !isMissingSessionError(userError)) {
+    // Transient offline/5xx error: keep current session rather than signing the user out.
+    return { session: currentSession, user: currentSession.user, shouldLogout: false };
+  }
+
+  const { session: refreshed, invalid } = await tryRecoverSession();
+  if (refreshed) {
+    return { session: refreshed, user: refreshed.user, shouldLogout: false };
+  }
+
+  return {
+    session: invalid ? null : currentSession,
+    user: invalid ? null : currentSession.user,
+    shouldLogout: invalid,
+  };
 }
 
 const AuthContext = createContext<AuthInfo | null>(null);
@@ -126,6 +221,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setCachedAuth(localStorage.getItem("nuvio_is_authenticated_cache") === "true");
     } catch {}
 
+    const clearSignedOutUi = () => {
+      setSession(null);
+      setCachedName(isAnonymous ? "Guest" : "Sign In");
+      setCachedAuth(false);
+      try {
+        localStorage.removeItem("nuvio_is_authenticated_cache");
+        localStorage.removeItem("nuvio_display_name_cache");
+      } catch {}
+    };
+
+    const applyVerifiedSession = async (candidate: Session) => {
+      const result = await verifyOrRefreshSession(candidate);
+      if (!mounted) return;
+      if (result.shouldLogout) {
+        await performAutoLogout();
+        return;
+      }
+      if (!result.session) return;
+
+      setSession(result.session);
+      const name = deriveDisplayName(result.user ?? result.session.user, false);
+      setCachedName(name);
+      setCachedAuth(true);
+      try {
+        localStorage.setItem("nuvio_is_authenticated_cache", "true");
+        localStorage.setItem("nuvio_display_name_cache", name);
+      } catch {}
+    };
+
     const initSession = async () => {
       try {
         const { data, error } = await supabase.auth.getSession();
@@ -137,35 +261,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (data?.session) {
-          const { data: userData, error: userError } = await supabase.auth.getUser();
-          if (!mounted) return;
-
-          if (userError && isInvalidTokenError(userError)) {
-            await performAutoLogout();
-            return;
-          }
-
-          if (userData?.user) {
-            setSession(data.session);
-            const name = deriveDisplayName(userData.user, false);
-            setCachedName(name);
-            setCachedAuth(true);
-            try {
-              localStorage.setItem("nuvio_is_authenticated_cache", "true");
-              localStorage.setItem("nuvio_display_name_cache", name);
-            } catch {}
-          } else {
-            await performAutoLogout();
-            return;
-          }
+          await applyVerifiedSession(data.session);
         } else {
-          setSession(null);
-          setCachedName(isAnonymous ? "Guest" : "Sign In");
-          setCachedAuth(false);
-          try {
-            localStorage.removeItem("nuvio_is_authenticated_cache");
-            localStorage.removeItem("nuvio_display_name_cache");
-          } catch {}
+          clearSignedOutUi();
         }
       } catch (err) {
         if (isInvalidTokenError(err)) {
@@ -183,49 +281,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!mounted) return;
 
       if (event === "SIGNED_OUT") {
-        setSession(null);
+        clearSignedOutUi();
         setLoading(false);
-        setCachedName(isAnonymous ? "Guest" : "Sign In");
-        setCachedAuth(false);
-        try {
-          localStorage.removeItem("nuvio_is_authenticated_cache");
-          localStorage.removeItem("nuvio_display_name_cache");
-        } catch {}
         return;
       }
 
       if (newSession) {
-        const { data: userData, error: userError } = await supabase.auth.getUser();
-        if (!mounted) return;
-
-        if (userError && isInvalidTokenError(userError)) {
-          await performAutoLogout();
-          return;
-        }
-
-        setSession(newSession);
-        setLoading(false);
-        const name = deriveDisplayName(userData?.user || newSession.user, false);
-        setCachedName(name);
-        setCachedAuth(true);
-        try {
-          localStorage.setItem("nuvio_is_authenticated_cache", "true");
-          localStorage.setItem("nuvio_display_name_cache", name);
-        } catch {}
+        await applyVerifiedSession(newSession);
+        if (mounted) setLoading(false);
       } else {
-        setSession(null);
+        clearSignedOutUi();
         setLoading(false);
-        setCachedName(isAnonymous ? "Guest" : "Sign In");
-        setCachedAuth(false);
-        try {
-          localStorage.removeItem("nuvio_is_authenticated_cache");
-          localStorage.removeItem("nuvio_display_name_cache");
-        } catch {}
       }
     });
 
     const handleInvalidTokenEvent = () => {
-      performAutoLogout();
+      void performAutoLogout();
     };
 
     if (typeof window !== "undefined") {
@@ -288,6 +359,21 @@ export function useAuth(): AuthInfo {
       setCachedAuth(localStorage.getItem("nuvio_is_authenticated_cache") === "true");
     } catch {}
 
+    const applyFallbackSession = async (candidate: Session) => {
+      const result = await verifyOrRefreshSession(candidate);
+      if (!mounted) return;
+      if (result.shouldLogout) {
+        await performAutoLogout();
+        return;
+      }
+      if (!result.session) return;
+
+      setSession(result.session);
+      const name = deriveDisplayName(result.user ?? result.session.user, false);
+      setCachedName(name);
+      setCachedAuth(true);
+    };
+
     const initFallback = async () => {
       try {
         const { data, error } = await supabase.auth.getSession();
@@ -299,23 +385,7 @@ export function useAuth(): AuthInfo {
         }
 
         if (data?.session) {
-          const { data: userData, error: userError } = await supabase.auth.getUser();
-          if (!mounted) return;
-
-          if (userError && isInvalidTokenError(userError)) {
-            await performAutoLogout();
-            return;
-          }
-
-          if (userData?.user) {
-            setSession(data.session);
-            const name = deriveDisplayName(userData.user, false);
-            setCachedName(name);
-            setCachedAuth(true);
-          } else {
-            await performAutoLogout();
-            return;
-          }
+          await applyFallbackSession(data.session);
         } else {
           setSession(null);
           setCachedName(isAnonymous ? "Guest" : "Sign In");
@@ -336,19 +406,8 @@ export function useAuth(): AuthInfo {
     const { data: sub } = supabase.auth.onAuthStateChange(async (_event, newSession) => {
       if (!mounted) return;
       if (newSession) {
-        const { data: userData, error: userError } = await supabase.auth.getUser();
-        if (!mounted) return;
-
-        if (userError && isInvalidTokenError(userError)) {
-          await performAutoLogout();
-          return;
-        }
-
-        setSession(newSession);
-        setLoading(false);
-        const name = deriveDisplayName(userData?.user || newSession.user, false);
-        setCachedName(name);
-        setCachedAuth(true);
+        await applyFallbackSession(newSession);
+        if (mounted) setLoading(false);
       } else {
         setSession(null);
         setLoading(false);
