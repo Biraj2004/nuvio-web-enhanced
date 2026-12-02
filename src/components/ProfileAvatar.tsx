@@ -27,10 +27,11 @@ export default function ProfileAvatar({
   onClick,
 }: ProfileAvatarProps) {
   const [mounted, setMounted] = useState(false);
-  const [imgError, setImgError] = useState(false);
+  const [failedImgUrl, setFailedImgUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    setMounted(true);
+    const frame = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   // Compute resolved attributes dynamically from Nuvio account / profile
@@ -61,6 +62,8 @@ export default function ProfileAvatar({
     background: bg,
   };
 
+  const canShowImg = Boolean(mounted && resolvedImgUrl && failedImgUrl !== resolvedImgUrl);
+
   return (
     <div
       onClick={onClick}
@@ -68,12 +71,14 @@ export default function ProfileAvatar({
       suppressHydrationWarning
       className={`rounded-full flex items-center justify-center text-white shrink-0 overflow-hidden relative select-none shadow-md ${className}`}
     >
-      {mounted && resolvedImgUrl && !imgError ? (
+      {canShowImg ? (
+        /* eslint-disable-next-line @next/next/no-img-element */
         <img
-          src={resolvedImgUrl}
+          src={resolvedImgUrl!}
           alt={profileName}
           className="w-full h-full object-cover"
-          onError={() => setImgError(true)}
+          referrerPolicy="no-referrer"
+          onError={() => setFailedImgUrl(resolvedImgUrl)}
         />
       ) : preset ? (
         <div className="flex items-center justify-center text-white drop-shadow-md">

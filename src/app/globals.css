@@ -45,7 +45,6 @@
 .nuvio-sidebar-nav { display: flex; flex-direction: column; flex: 1; padding: 12px; gap: 4px; }
 .nuvio-nav-link { min-height: 44px; padding: 8px 12px; }
 .nuvio-profile-menu { inset: 68px 12px auto; }
-.nuvio-profile-initial { display: none; }
 .nuvio-shell-content { margin-inline-start: var(--nuvio-sidebar-width); }
 
 @media (min-width: 1280px) and (min-height: 34rem) {
@@ -88,20 +87,8 @@
   }
   .nuvio-sidebar-profile { border-bottom-width: 0; }
   .nuvio-profile-row { padding: 4px; gap: 0; }
-  .nuvio-profile-row > :first-child { display: none; }
   .nuvio-profile-trigger { min-width: 44px; min-height: 48px; gap: 2px; justify-content: center; }
   .nuvio-profile-name { display: none; }
-  .nuvio-profile-initial {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    background: #4a2b20;
-    color: #ffcdad;
-    font-size: 12px;
-    font-weight: 700;
-  }
   .nuvio-profile-menu { inset: auto auto calc(100% + 12px) 4px; width: min(220px, 85vw); }
   .nuvio-sidebar-account { display: none; }
   .nuvio-sidebar-nav { flex-direction: row; padding: 0; gap: 1px; }
@@ -115,6 +102,7 @@
     padding: 4px 0;
   }
   .nuvio-nav-label { font-size: 10px; line-height: 1.2; text-align: center; }
+  .nuvio-library-remove { opacity: 0.92; }
 }
 
 @media (hover: none) {
@@ -123,6 +111,7 @@
     background: linear-gradient(transparent 40%, rgb(0 0 0 / 78%));
   }
   .nuvio-poster-actions > div:first-child[aria-hidden="true"] { display: none; }
+  .nuvio-library-remove { opacity: 0.92; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -113,7 +113,6 @@ export default function Sidebar() {
 
   // Prefer the active profile's name when profiles exist; otherwise the account name.
   const shownName = activeProfile?.name || displayName;
-  const avatarInitial = (shownName?.trim()?.[0] || "A").toUpperCase();
 
   return (
     <aside className="nuvio-sidebar fixed bg-[#111111] border-white/10 z-40">
@@ -130,13 +129,15 @@ export default function Sidebar() {
         }}
       >
         <div className="nuvio-profile-row flex items-center gap-3 p-5 pb-4">
-          <ProfileAvatar
-            profile={activeProfile}
-            name={shownName}
-            size={36}
-            className="cursor-pointer"
-            onClick={() => router.push(isAuthenticated ? "/settings" : "/login")}
-          />
+          <span className="hidden sm:inline-flex shrink-0">
+            <ProfileAvatar
+              profile={activeProfile}
+              name={shownName}
+              size={36}
+              className="cursor-pointer"
+              onClick={() => router.push(isAuthenticated ? "/settings" : "/login")}
+            />
+          </span>
           <button
             ref={profileTrigger}
             aria-label={profiles.length > 1 ? `Switch profile, current profile ${shownName}` : isAuthenticated ? "Account settings" : "Sign in"}
@@ -148,7 +149,13 @@ export default function Sidebar() {
               else router.push(isAuthenticated ? "/settings" : "/login");
             }}
           >
-            <span aria-hidden="true" className="nuvio-profile-initial">{avatarInitial}</span>
+            <span className="sm:hidden shrink-0">
+              <ProfileAvatar
+                profile={activeProfile}
+                name={shownName}
+                size={30}
+              />
+            </span>
             <span suppressHydrationWarning className="nuvio-profile-name text-[15px] font-semibold text-white truncate">{shownName}</span>
             {profiles.length > 1 && (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className={`w-4 h-4 text-[#888] transition-transform ${profileMenuOpen ? "rotate-180" : ""}`}>
