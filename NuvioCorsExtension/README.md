@@ -64,10 +64,11 @@ If you deploy Nuvio Web on a custom domain, add its origin pattern to `host_perm
 
 ## Automated Releases & Packaging
 
-Changes merged to `main` inside `NuvioCorsExtension/` are packaged and published automatically by [the extension release workflow](../.github/workflows/extension-release.yml):
+Code and rule changes pushed to `main` inside `NuvioCorsExtension/` (excluding documentation-only `README.md` edits and local `_metadata/`) are packaged and published automatically by [the extension release workflow](../.github/workflows/extension-release.yml):
 
-- **Tag format:** `extension-v<MAJOR>.<MINOR>.<PATCH>` (for example, `extension-v1.1.3`)
-- **Auto-increment rules:** Derived automatically from commits touching `NuvioCorsExtension/` since the previous extension release (`BREAKING CHANGE` / `!:` bumps major, `feat:` bumps minor, other changes bump patch), unless `manifest.json` was already bumped manually.
+- **Tag format:** `extension-v<MAJOR>.<MINOR>.<PATCH>` (for example, `extension-v1.2.3`)
+- **Version sync (preventing local vs. GitHub drift):** Run `npm run extension:bump` before committing changes under `NuvioCorsExtension/` (or `npm run extension:check` anytime) so `manifest.json` matches the tagged GitHub release without requiring a follow-up CI version-bump commit. Enable the repository pre-push hook once with `git config core.hooksPath .githooks` to block pushing stale versions or unpulled remote release commits automatically.
+- **Auto-increment fallback:** If `manifest.json` was not bumped manually before pushing package changes, CI derives the bump from commits touching `NuvioCorsExtension/` since the previous extension release (`BREAKING CHANGE` / `!:` bumps major, `feat:` bumps minor, other changes bump patch) and pushes a release commit to `main` (run `git pull --rebase` afterward to sync locally).
 - **Release assets:** Produces `nuvio-cors-extension-v<version>.zip` containing only `manifest.json`, `rules.json`, and `icons/`, plus a `.sha256` checksum and commit-based changelog summary on [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases).
 
 To package a clean ZIP locally for testing:

@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+set -eu
+
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+if [ "$branch" = "main" ]; then
+  node .github/scripts/check-extension-sync.mjs --pre-push
+fi

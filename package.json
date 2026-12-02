@@ -12,6 +12,8 @@
     "test": "node --test --test-isolation=none tests/*.test.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint",
+    "extension:check": "node .github/scripts/check-extension-sync.mjs",
+    "extension:bump": "node .github/scripts/check-extension-sync.mjs --bump",
     "postinstall": "node patch-playsvideo.js"
   },
   "dependencies": {

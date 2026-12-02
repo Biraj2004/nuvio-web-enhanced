@@ -101,9 +101,16 @@ function getPriorBaselineVersions(releasesDir, fallbackBase) {
   return [...versions].sort((a, b) => compareSemver(a, b));
 }
 
+const EXTENSION_PATHSPEC = [
+  "--",
+  EXTENSION_DIR,
+  `:!${EXTENSION_DIR}/README.md`,
+  `:!${EXTENSION_DIR}/_metadata`,
+];
+
 function getCommitsForExtension(rangeSpec) {
   const format = "%H%x1f%s%x1f%b%x1e";
-  const gitArgs = ["log", ...(rangeSpec ? [rangeSpec] : []), `--format=${format}`, "--", EXTENSION_DIR];
+  const gitArgs = ["log", ...(rangeSpec ? [rangeSpec] : []), `--format=${format}`, ...EXTENSION_PATHSPEC];
   const raw = runGit(gitArgs, true);
   if (!raw) return [];
 
@@ -125,10 +132,11 @@ function getChangedFiles(previousTag, fallbackBase) {
     if (!treeFiles) return [];
     return treeFiles
       .split(/\r?\n/)
-      .map((line) => `A ${line.trim()}`)
-      .filter((line) => !line.includes("_metadata/"));
+      .map((line) => line.trim())
+      .filter((line) => Boolean(line) && !line.endsWith("/README.md") && !line.includes("_metadata/"))
+      .map((line) => `A ${line}`);
   }
-  const raw = runGit(["diff", "--name-status", baseRef, "HEAD", "--", EXTENSION_DIR], true);
+  const raw = runGit(["diff", "--name-status", baseRef, "HEAD", ...EXTENSION_PATHSPEC], true);
   if (!raw) return [];
   return raw
     .split(/\r?\n/)
