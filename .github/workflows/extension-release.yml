@@ -61,8 +61,10 @@ jobs:
           BUMP_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.bump || 'auto' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           BASE_SHA: ${{ github.event.before || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_SLUG: ${{ github.repository }}
         run: |
-          args=(--bump "$BUMP_MODE" --event "${{ github.event_name }}" --out-dir extension-release-dist --repo "${{ github.repository }}")
+          args=(--bump "$BUMP_MODE" --event "$EVENT_NAME" --out-dir extension-release-dist --repo "$REPO_SLUG")
           if [ -n "$BASE_SHA" ]; then
             args+=(--base-sha "$BASE_SHA")
           fi
@@ -77,11 +79,13 @@ jobs:
 
       - name: Append release summary to workflow run
         if: steps.prepare.outputs.should_release == 'true'
-        run: cat "${{ steps.prepare.outputs.notes_path }}" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          NOTES_PATH: ${{ steps.prepare.outputs.notes_path }}
+        run: cat "$NOTES_PATH" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release package artifact
         if: steps.prepare.outputs.should_release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nuvio-cors-extension-v${{ steps.prepare.outputs.version }}
           path: extension-release-dist/*

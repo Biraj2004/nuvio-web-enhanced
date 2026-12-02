@@ -37,20 +37,26 @@ jobs:
 
       - name: Package extension ZIP and generate release summary
         id: prepare
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_SLUG: ${{ github.repository }}
         run: |
           node .github/scripts/release-extension.mjs \
-            --tag "${{ github.ref_name }}" \
-            --event "${{ github.event_name }}" \
+            --tag "$TAG_NAME" \
+            --event "$EVENT_NAME" \
             --out-dir extension-release-dist \
-            --repo "${{ github.repository }}"
+            --repo "$REPO_SLUG"
 
       - name: Append release summary to workflow run
         if: steps.prepare.outputs.should_release == 'true'
-        run: cat "${{ steps.prepare.outputs.notes_path }}" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          NOTES_PATH: ${{ steps.prepare.outputs.notes_path }}
+        run: cat "$NOTES_PATH" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release package artifact
         if: steps.prepare.outputs.should_release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nuvio-cors-extension-v${{ steps.prepare.outputs.version }}
           path: extension-release-dist/*
