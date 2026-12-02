@@ -18,6 +18,7 @@ export function isProviderStatusMedia(url: string, bytes: number, duration: numb
 }
 
 function canUseNativeUrl(url: string) {
+  if (typeof document === "undefined") return false;
   const mime = /\.m3u8(?:[?#]|$)/i.test(url) ? "application/vnd.apple.mpegurl"
     : /\.mp4(?:[?#]|$)/i.test(url) ? "video/mp4" : "";
   return mime && document.createElement("video").canPlayType(mime) !== "";
@@ -62,42 +63,66 @@ export function playbackRelayUrl(url: string, headers?: string | null) {
 
 export async function selectPlaybackSource(url: string, options: SourceOptions) {
   if (!/^https?:\/\//i.test(url)) return url;
+  const isHttpOnly = /^http:\/\//i.test(url);
+  const isTorrentio = torrentioResolver.test(url);
   // Torrentio's resolver can return a small MP4 status message with HTTP 200/206.
-  const direct = torrentioResolver.test(url)
+  const direct = !isHttpOnly && isTorrentio
     ? await probeDirectSource(url, options.signal, true)
     : undefined;
   options.signal.throwIfAborted();
   if (direct === "status-video") {
     throw new Error(PROVIDER_STATUS_MESSAGE);
   }
-  if (!options.relayEnabled) return url;
   const isTorBoxTicket = torBoxTicket.test(url);
-  if (!options.preferRelay && !isTorBoxTicket) {
-    if ((direct ?? await probeDirectSource(url, options.signal)) === "readable" || canUseNativeUrl(url)) return url;
+  if (!options.preferRelay && !isHttpOnly && !isTorBoxTicket) {
+    if ((direct ?? await probeDirectSource(url, options.signal)) === "readable") return url;
   }
   options.signal.throwIfAborted();
   try {
     const result = await fetch("/api/resolve?" + new URLSearchParams({ url }), { signal: options.signal });
     if (!result.ok) {
-      if (!isTorBoxTicket || await probeDirectSource(url, options.signal) === "readable") return url;
-      throw new Error(result.status === 404 || result.status === 410
-        ? "This TorBox file is no longer available. Choose another stream."
-        : `TorBox did not provide a playable link (HTTP ${result.status}). Choose another stream.`);
+      if (!isTorBoxTicket && !isHttpOnly && await probeDirectSource(url, options.signal) === "readable") return url;
+      if (result.status === 404 || result.status === 410) {
+        throw new Error("This stream file is no longer available. Choose another stream.");
+      }
+      if (isTorBoxTicket || isHttpOnly || !canUseNativeUrl(url)) {
+        throw new Error(`Stream provider did not provide a playable link (HTTP ${result.status}). Choose another stream.`);
+      }
+      return url;
     }
-    const resolved = (await result.json()).url;
+    const payload = (await result.json()) as { url?: unknown; relayRequired?: unknown };
+    if (payload.relayRequired) {
+      if (!options.relayEnabled) {
+        throw new Error("This stream requires the same-origin media relay to protect your provider token.");
+      }
+      return playbackRelayUrl(url, options.headers);
+    }
+    const resolved = payload.url;
     if (typeof resolved !== "string" || !resolved.startsWith("https://")) return url;
-    if (!options.preferRelay && resolved !== url && await probeDirectSource(resolved, options.signal) === "readable") return resolved;
-    return playbackRelayUrl(resolved, options.headers);
+    if (isTorrentio) {
+      const resolvedProbe = await probeDirectSource(resolved, options.signal, true);
+      if (resolvedProbe === "status-video") throw new Error(PROVIDER_STATUS_MESSAGE);
+      if (!options.preferRelay && resolvedProbe === "readable") return resolved;
+    } else if (!options.preferRelay && resolved !== url && await probeDirectSource(resolved, options.signal) === "readable") {
+      return resolved;
+    }
+    return options.relayEnabled ? playbackRelayUrl(resolved, options.headers) : resolved;
   } catch (error) {
     options.signal.throwIfAborted();
-    if (isTorBoxTicket) throw error;
+    if (isTorBoxTicket || isHttpOnly || (error instanceof Error && /no longer available|did not provide|media relay/i.test(error.message))) {
+      throw error;
+    }
     return url;
   }
 }
 
 export async function resolveExternalTicket(url: string, signal: AbortSignal) {
   if (!torBoxTicket.test(url)) return url;
-  const response = await fetch("/api/resolve?" + new URLSearchParams({ url }), {
+  const response = await fetch("/api/resolve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ url }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
   });
   if (!response.ok) throw new Error("TorBox did not provide a playable link. Retry or switch streams.");

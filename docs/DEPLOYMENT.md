@@ -1,6 +1,8 @@
 # Configuration and deployment
 
-Use Node.js 24 LTS and the committed npm lockfile. Copy [the example environment](../.env.example) to `.env.local` for local development. Set runtime secrets through the deployment host’s secret settings.
+Use Node.js 24 LTS (`>=22.18.0`) and the committed npm lockfile. Copy [the example environment](../.env.example) to `.env.local` for local development. Set runtime secrets through the deployment host’s secret settings.
+
+Related guides: [README](../README.md) · [Playback compatibility](PLAYBACK_COMPATIBILITY.md) · [Library sync](LIBRARY_SYNC.md) · [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md) · [Security Policy](../SECURITY.md)
 
 ## Configure services
 
@@ -36,10 +38,10 @@ Set the production variables before building. Use HTTPS in production. A static 
    - Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_TMDB_API_KEY`.
    - Optional metadata/links: `NEXT_PUBLIC_PARENTAL_GUIDE_API_URL`, `NEXT_PUBLIC_IMDB_RATINGS_API_BASE_URL`, `NEXT_PUBLIC_INTRODB_API_URL`, `NEXT_PUBLIC_YOUTUBE_PROXY_URL`, `NEXT_PUBLIC_AVATAR_PUBLIC_BASE_URL`, `NEXT_PUBLIC_TV_LOGIN_REDIRECT_BASE_URL`.
    - Optional Trakt OAuth: `NEXT_PUBLIC_TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET` (Server-only), `NEXT_PUBLIC_TRAKT_API_URL=https://api.trakt.tv`, and `NEXT_PUBLIC_TRAKT_REDIRECT_URI=https://<your-vercel-domain>/trakt/callback` (register this exact HTTPS URL in your Trakt application; do not use `urn:ietf:wg:oauth:2.0:oob`).
-   - Media relay: `NEXT_PUBLIC_STREAM_PROXY=true` and optional `NUVIO_MEDIA_HOSTS`. Note that `/api/streamProxy` runs in Node.js serverless functions subject to Vercel's function execution limits; for large streams, direct playback or the Chromium CORS extension is recommended.
+   - Media relay: `NEXT_PUBLIC_STREAM_PROXY=true` and optional `NUVIO_MEDIA_HOSTS`. Built-in defaults include TorBox (`torbox.app`, `tb-cdn.*`), Real-Debrid (`real-debrid.*`, `rdeb.io`), AllDebrid (`alldebrid.com`), Debrid-Link (`debrid-link.*`), Premiumize (`premiumize.me`), EnergyCDN (`energycdn.com`), Offcloud (`offcloud.com`), Put.io (`put.io`), and Easynews (`easynews.com`). `/api/resolve` + `/api/streamProxy` unwrap `http://`/multi-hop add-on redirects cleanly and emit `Cross-Origin-Resource-Policy: cross-origin` (required by `COEP: require-corp` on Safari/iOS/iPadOS and Chromium) while keeping token-bearing TorBox CDN links off browser clients. Note that `/api/streamProxy` runs in Node.js serverless functions subject to Vercel's execution and transfer limits; direct playback (or [NuvioCorsExtension](../NuvioCorsExtension/README.md) on desktop Chromium) is recommended when TorBox returns an isolated signed link.
    - Keep `NUVIO_NATIVE_HANDOFF=false` and `NUVIO_LOCAL_COMPATIBILITY=false` (or unset) on Vercel.
 3. `NEXT_PUBLIC_SITE_URL` is optional on Vercel: when unset, metadata automatically resolves from `VERCEL_PROJECT_PRODUCTION_URL` or `VERCEL_URL`.
-4. If using the optional `NuvioCorsExtension` on a custom Vercel domain, add that domain to `host_permissions` in `NuvioCorsExtension/manifest.json` and `initiatorDomains` in `NuvioCorsExtension/rules.json`.
+4. If using the optional `NuvioCorsExtension` on a custom Vercel domain, add that domain to `host_permissions` in [`NuvioCorsExtension/manifest.json`](../NuvioCorsExtension/manifest.json) and `initiatorDomains` in [`NuvioCorsExtension/rules.json`](../NuvioCorsExtension/rules.json), then follow the install guide in [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md).
 
 ## Trusted localhost integrations
 

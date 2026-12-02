@@ -931,7 +931,11 @@ export default function MoviPlayerScreen() {
       relayEnabled: streamProxyEnabled,
       signal: controller.signal,
     }).then((source) => {
-      if (!controller.signal.aborted) setResolvedSrc(source);
+      if (controller.signal.aborted) return;
+      if (source.startsWith("https://")) {
+        lastResolvedUrl.current = source;
+      }
+      setResolvedSrc(source);
     }).catch((error) => {
       if (!controller.signal.aborted) setPlayerError(error instanceof Error ? error.message : "This media source could not be opened.");
     });

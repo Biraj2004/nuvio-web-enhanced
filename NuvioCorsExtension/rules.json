@@ -11,9 +11,19 @@
           "value": "*"
         },
         {
+          "header": "Access-Control-Allow-Methods",
+          "operation": "set",
+          "value": "GET, HEAD, OPTIONS"
+        },
+        {
+          "header": "Access-Control-Allow-Headers",
+          "operation": "set",
+          "value": "*"
+        },
+        {
           "header": "Access-Control-Expose-Headers",
           "operation": "append",
-          "value": "Content-Range, Accept-Ranges"
+          "value": "Content-Range, Accept-Ranges, Content-Length, Content-Type"
         },
         {
           "header": "Cross-Origin-Resource-Policy",
@@ -32,7 +42,11 @@
       "requestDomains": [
         "torbox.app",
         "real-debrid.com",
-        "real-debrid.net"
+        "real-debrid.net",
+        "rdeb.io",
+        "alldebrid.com",
+        "premiumize.me",
+        "energycdn.com"
       ],
       "excludedRequestDomains": [
         "api.torbox.app",
@@ -44,7 +58,8 @@
       "isUrlFilterCaseSensitive": false,
       "requestMethods": [
         "get",
-        "head"
+        "head",
+        "options"
       ],
       "resourceTypes": [
         "xmlhttprequest",
@@ -64,9 +79,19 @@
           "value": "*"
         },
         {
+          "header": "Access-Control-Allow-Methods",
+          "operation": "set",
+          "value": "GET, HEAD, OPTIONS"
+        },
+        {
+          "header": "Access-Control-Allow-Headers",
+          "operation": "set",
+          "value": "*"
+        },
+        {
           "header": "Access-Control-Expose-Headers",
           "operation": "append",
-          "value": "Content-Range, Accept-Ranges, Content-Disposition"
+          "value": "Content-Range, Accept-Ranges, Content-Disposition, Content-Length, Location"
         },
         {
           "header": "Cross-Origin-Resource-Policy",
@@ -88,7 +113,8 @@
       "regexFilter": "^https://api\\.torbox\\.app/v1/api/(?:webdl|torrents|usenet)/requestdl(?:\\?|$)",
       "requestMethods": [
         "get",
-        "head"
+        "head",
+        "options"
       ],
       "resourceTypes": [
         "xmlhttprequest",
@@ -108,9 +134,19 @@
           "value": "*"
         },
         {
+          "header": "Access-Control-Allow-Methods",
+          "operation": "set",
+          "value": "GET, HEAD, OPTIONS"
+        },
+        {
+          "header": "Access-Control-Allow-Headers",
+          "operation": "set",
+          "value": "*"
+        },
+        {
           "header": "Access-Control-Expose-Headers",
           "operation": "append",
-          "value": "Content-Range, Accept-Ranges, Content-Disposition"
+          "value": "Content-Range, Accept-Ranges, Content-Disposition, Content-Length, Content-Type"
         },
         {
           "header": "Cross-Origin-Resource-Policy",
@@ -133,11 +169,16 @@
         "tb-cdn.sh",
         "tb-cdn.st",
         "tb-cdn.to",
-        "tb-cdn.earth"
+        "tb-cdn.earth",
+        "rdeb.io",
+        "alldebrid.com",
+        "premiumize.me",
+        "energycdn.com"
       ],
       "requestMethods": [
         "get",
-        "head"
+        "head",
+        "options"
       ],
       "resourceTypes": [
         "xmlhttprequest",

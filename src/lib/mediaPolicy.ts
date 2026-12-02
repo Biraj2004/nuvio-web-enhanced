@@ -23,7 +23,8 @@ export function isPublicMediaAddress(address: string) {
 
 const providerHosts = [
   "torbox.app", "tb-cdn.cx", "tb-cdn.io", "tb-cdn.pw", "tb-cdn.sh", "tb-cdn.st", "tb-cdn.to", "tb-cdn.earth",
-  "real-debrid.com", "real-debrid.net",
+  "real-debrid.com", "real-debrid.net", "rdeb.io", "alldebrid.com", "debrid-link.com", "debrid-link.fr",
+  "premiumize.me", "energycdn.com", "offcloud.com", "put.io", "easynews.com",
 ];
 const configuredHosts = (process.env.NUVIO_MEDIA_HOSTS ?? "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean);
 
@@ -34,6 +35,28 @@ export function approvedMediaUrl(value: unknown, hosts = [...providerHosts, ...c
     if (url.protocol !== "https:" || url.port || url.username || url.password ||
       isIP(url.hostname.replace(/^\[|\]$/g, "")) ||
       !hosts.some((host) => url.hostname === host || url.hostname.endsWith("." + host))) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validate a public HTTP(S) URL for SSRF-safe server-side stream redirect unwrapping.
+ * Rejects loopback, private host suffixes, IP literals, embedded credentials, and custom ports.
+ */
+export function resolvableSourceUrl(value: unknown, { allowHttp = false } = {}) {
+  if (typeof value !== "string" || value.length > 8192) return null;
+  try {
+    const url = new URL(value);
+    const protocolAllowed = url.protocol === "https:" || (allowHttp && url.protocol === "http:");
+    const hostname = url.hostname.toLowerCase();
+    if (!protocolAllowed || url.port || url.username || url.password || !hostname ||
+      isIP(hostname.replace(/^\[|\]$/g, "")) ||
+      hostname === "localhost" || hostname.endsWith(".localhost") ||
+      hostname.endsWith(".local") || hostname.endsWith(".internal")) {
+      return null;
+    }
     return url;
   } catch {
     return null;

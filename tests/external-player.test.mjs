@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildM3UContent, buildPlayerArguments, buildPlayerProtocolUrl, buildWindowedMpvArguments, extractDirectStreamUrl, prepareExternalPlayerHandoff } from '../src/lib/externalPlayer.ts';
+import { buildM3UContent, buildPlayerArguments, buildPlayerProtocolUrl, buildWindowedMpvArguments, extractDirectStreamUrl, getExternalStreamLink, prepareExternalPlayerHandoff } from '../src/lib/externalPlayer.ts';
 
 const source = 'https://media.example/video.mp4?signature=a%2Bb%2520c';
 const relay = '/api/streamProxy?' + new URLSearchParams({ url: source });
+const ticket = 'https://api.torbox.app/v1/api/torrents/requestdl?token=test-account-key&torrent_id=1';
+
+test('stream links preserve signed media and separate account tickets from link targets', () => {
+  assert.deepEqual(getExternalStreamLink(relay), { kind: 'direct', url: source });
+  assert.deepEqual(getExternalStreamLink('/api/streamProxy?' + new URLSearchParams({ url: ticket })), { kind: 'ticket', url: ticket });
+  assert.equal(extractDirectStreamUrl(ticket), '');
+  assert.equal(extractDirectStreamUrl('https://api.torbox.app/v1/api/torrents/requestdl?redirect=true'), '');
+  assert.equal(getExternalStreamLink('https://test-user:test-secret@media.example/video'), null);
+  assert.equal(getExternalStreamLink('javascript:alert(1)'), null);
+});
 const meta = {
   url: relay, title: 'A title\n#EXTVLCOPT:test', currentTime: 12.8,
   subtitleUrl: 'https://sub.example/English%20CC.vtt',

@@ -31,6 +31,10 @@
   &nbsp;&middot;&nbsp;
   <a href="NuvioCorsExtension/README.md">CORS Extension</a>
   &nbsp;&middot;&nbsp;
+  <a href="docs/PLAYBACK_COMPATIBILITY.md">Playback Guide</a>
+  &nbsp;&middot;&nbsp;
+  <a href="docs/DEPLOYMENT.md">Deployment Guide</a>
+  &nbsp;&middot;&nbsp;
   <a href="SECURITY.md">Security</a>
   &nbsp;&middot;&nbsp;
   <a href="PRIVACY.md">Privacy</a>
@@ -64,7 +68,7 @@
 - **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
 - **External Player Handoff:** Pauses and mutes browser playback cleanly before handing off title, resume position, subtitles, and supported headers to `mpv`, `VLC`, `PotPlayer`, `IINA`, or system playlists (with optional loopback Windows native handoff).
 - **Offline-First Library Sync:** Writes library updates immediately to browser `IndexedDB` (`dexie`) per account/profile and queues signed-in edits for transactional Supabase sync; TorBox Cloud files are browsed separately.
-- **Hardened Media Relay & CORS Companion:** Same-origin `/api/streamProxy` validates approved HTTPS hostnames (`NUVIO_MEDIA_HOSTS`), blocks private/loopback SSRF targets, and strips credential headers; pairs with [Nuvio CORS Unlocker](NuvioCorsExtension/README.md) (downloadable `.zip` packages on [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)) to prevent browser CORS, range-seek, and `COEP`/`CORP` stream failures on direct CDN playback.
+- **Hardened Media Relay, Cross-OS Playback & CORS Companion:** [`/api/resolve`](docs/PLAYBACK_COMPATIBILITY.md) unwraps multi-hop add-on redirects (including legacy `http://` add-on URLs blocked by HTTPS mixed-content rules) to HTTPS CDNs with strict DNS/SSRF validation. Same-origin `/api/streamProxy` validates approved debrid/CDN hosts (`NUVIO_MEDIA_HOSTS`), emits `Cross-Origin-Resource-Policy: cross-origin` for `COEP`-isolated Safari/iOS/iPadOS and Chromium tabs, supports >8 GiB 4K byte-range streaming (`HEAD`/`206`), strips credential headers, and keeps any TorBox CDN link that embeds an account token strictly server-side behind a SHA-256-keyed relay cache so tokens never reach browser JS, links, or logs. Pairs optionally with [Nuvio CORS Unlocker](NuvioCorsExtension/README.md) (`.zip` packages on [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)) for direct CDN playback with `OPTIONS` preflight, `Location`, and range-header support on desktop Chromium browsers.
 - **Optional Trakt OAuth Integration:** Server-side OAuth code exchange via `/api/trakt/oauth` keeping `TRAKT_CLIENT_SECRET` out of browser bundles.
 
 ---
@@ -167,7 +171,7 @@ Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.m
 | [docs/LIBRARY_SYNC.md](docs/LIBRARY_SYNC.md) | IndexedDB snapshots, sync queue, and Supabase RLS requirements |
 | [docs/PLAYBACK_COMPATIBILITY.md](docs/PLAYBACK_COMPATIBILITY.md) | Media relay policy, external player handoff, and browser matrix |
 | [DESIGN.md](DESIGN.md) | Visual tokens, responsive navigation, accessibility, and diagnostics specs |
-| [NuvioCorsExtension/README.md](NuvioCorsExtension/README.md) | Why direct streams fail without CORS headers, plus extension install & ZIP release guide |
+| [NuvioCorsExtension/README.md](NuvioCorsExtension/README.md) | Why direct streams fail without CORS headers, cross-OS/Safari relay fallback, extension install, and ZIP release guide |
 | [LICENSE](LICENSE) | Project MIT License |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Attribution and notices for bundled third-party components |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting and deployment security posture |

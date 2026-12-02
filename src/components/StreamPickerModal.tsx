@@ -15,6 +15,7 @@ import { executeScraper } from "@/lib/pluginRuntime";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useProfiles } from "@/lib/useProfiles";
+import StreamLinkActions from "./StreamLinkActions";
 import {
   getVisibleStreamSources,
   orderStreamAddons,
@@ -42,6 +43,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
   const [errors, setErrors] = useState<string[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [movieData, setMovieData] = useState<TMDBMovie | null>(null);
+  const [linkStatus, setLinkStatus] = useState("");
   const streamProxyEnabled = config.streamProxyEnabled;
   const isSeries = mediaType === "tv" || mediaType === "series" || !!season;
 
@@ -196,6 +198,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
   const hasStreams = streamCount > 0;
   const chooseSource = (sourceId: string | null) => {
     setSelectedSourceId(sourceId);
+    setLinkStatus("");
     if (resultsPanel.current) resultsPanel.current.scrollTop = 0;
   };
 
@@ -323,35 +326,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
                           <p className="mt-1 text-white/65 text-xs leading-4 line-clamp-2 break-words">{stream.description}</p>
                         )}
                       </button>
-                      {stream.url && !stream.url.startsWith("intent:") && (
-                        <div className="flex flex-col border-l border-white/5 shrink-0 w-12">
-                          <button
-                            title="Copy link"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigator.clipboard.writeText(stream.url!);
-                            }}
-                            className="flex-1 flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 transition-colors border-b border-white/5"
-                          >
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
-                            </svg>
-                          </button>
-                          <a
-                            href={stream.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            download={movieData ? `${movieData.title || movieData.name}.mp4` : "video.mp4"}
-                            title="Download stream"
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex-1 flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 transition-colors"
-                          >
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-                            </svg>
-                          </a>
-                        </div>
-                      )}
+                      <StreamLinkActions stream={stream} title={movieData?.title || movieData?.name} onStatus={setLinkStatus} />
                     </div>
                   ))}
                 </section>
@@ -360,6 +335,9 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
           )}
         </div>
 
+        <p role="status" className={linkStatus ? "shrink-0 border-t border-white/10 px-5 py-2.5 text-xs text-white/75" : "sr-only"}>
+          {linkStatus}
+        </p>
       </div>
     </div>
   );

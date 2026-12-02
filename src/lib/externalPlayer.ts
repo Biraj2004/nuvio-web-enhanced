@@ -169,8 +169,8 @@ function resumeSeconds(meta: ExternalPlayerMediaMeta) {
   return Math.floor(position);
 }
 
-export function extractDirectStreamUrl(inputUrl?: string | null): string {
-  if (!inputUrl || /[\x00-\x1f\x7f]/.test(inputUrl)) return "";
+export function getExternalStreamLink(inputUrl?: string | null): { kind: "direct" | "ticket"; url: string } | null {
+  if (!inputUrl || /[\x00-\x1f\x7f]/.test(inputUrl)) return null;
   let raw = inputUrl.trim();
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
   try {
@@ -182,13 +182,23 @@ export function extractDirectStreamUrl(inputUrl?: string | null): string {
     } else if (raw.startsWith("/") && !raw.startsWith("//")) {
       raw = parsed.href;
     }
-    if (!/^https?:\/\//i.test(raw) || /[\x00-\x20\x7f]/.test(raw)) return "";
+    if (!/^https?:\/\//i.test(raw) || /[\x00-\x20\x7f]/.test(raw)) return null;
     const target = new URL(raw);
-    if (target.hostname === "api.torbox.app" && /\/requestdl$/.test(target.pathname) && target.searchParams.has("token")) return "";
-    return target.username || target.password ? "" : raw;
+    if (target.username || target.password) return null;
+    if (target.hostname === "api.torbox.app") {
+      if (target.protocol !== "https:" || target.port ||
+        !/^\/v1\/api\/(webdl|torrents|usenet)\/requestdl$/.test(target.pathname)) return null;
+      return { kind: "ticket", url: target.href };
+    }
+    return { kind: "direct", url: raw };
   } catch {
-    return "";
+    return null;
   }
+}
+
+export function extractDirectStreamUrl(inputUrl?: string | null): string {
+  const link = getExternalStreamLink(inputUrl);
+  return link?.kind === "direct" ? link.url : "";
 }
 
 export function getExternalRequestHeaders(input: unknown) {

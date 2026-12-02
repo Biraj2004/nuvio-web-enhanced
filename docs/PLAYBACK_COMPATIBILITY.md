@@ -1,14 +1,21 @@
 # Playback compatibility
 
-The web players try direct browser playback first for ordinary media URLs. A configured provider may also use the same-origin relay. Browser codec and container support, signed URL validity, subtitles, DRM, and provider restrictions still determine what can play. The extension only changes response headers for matching media requests.
+The web players try direct browser playback first for ordinary HTTPS media URLs and automatically unwrap CORS-blocked or plaintext `http://` add-on URLs through [`/api/resolve`](DEPLOYMENT.md) and the same-origin [`/api/streamProxy`](DEPLOYMENT.md) relay when needed. Browser codec and container support, signed URL validity, subtitles, DRM, and provider restrictions still determine what can play. The optional [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md) extension only changes response headers for matching media requests in desktop Chromium browsers.
+
+Related documentation: [README](../README.md) · [Deployment configuration](DEPLOYMENT.md) · [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md) · [Security Policy](../SECURITY.md)
 
 ## Configure the relay
 
-- Set `NUVIO_MEDIA_HOSTS` to a comma-separated list of trusted media or CDN hostnames. TorBox and Real-Debrid domains are included by default. Include every required redirect, playlist, and segment host. HTTPS URLs with credentials or an explicit custom port are rejected.
-- The relay checks redirects and DNS addresses, bounds redirects and transfer sizes, forwards a single byte range, and rewrites approved HLS playlist resources. It forwards a small set of non-credential headers and serves responses without caching. Sources that require cookies or authorization headers at the relay need a separately designed provider integration.
-- Set `NEXT_PUBLIC_STREAM_PROXY=false` and rebuild to disable the relay. Direct links still go to the browser. Generic proxy and server-side plugin routes have a separate, localhost-only opt-in. See [deployment configuration](DEPLOYMENT.md).
+- Set `NUVIO_MEDIA_HOSTS` to a comma-separated list of additional trusted media or CDN hostnames. TorBox (`torbox.app`, `tb-cdn.*`), Real-Debrid (`real-debrid.*`, `rdeb.io`), AllDebrid (`alldebrid.com`), Debrid-Link (`debrid-link.*`), Premiumize (`premiumize.me`), EnergyCDN (`energycdn.com`), Offcloud (`offcloud.com`), Put.io (`put.io`), and Easynews (`easynews.com`) are included by default. HTTPS URLs with credentials or an explicit custom port are rejected.
+- [`GET /api/resolve`](DEPLOYMENT.md) unwraps multi-hop HTTPS and `http://` add-on redirects using strict public DNS/SSRF validation (`lookupMediaAddress` and `resolvableSourceUrl`, rejecting private/loopback DNS targets, IP literals, and non-HTTPS final destinations).
+- **Zero-token-leak credential isolation:** When a TorBox download link (`/v1/api/*/requestdl`) resolves to a CDN URL that still embeds the account token instead of an isolated signed download token:
+  - **In-browser playback (`GET /api/resolve`):** Returns `{ url: null, relayRequired: true }` with `Cache-Control: no-store` so the token-bearing CDN URL never leaves the server. The player automatically routes to `/api/streamProxy`, which caches the approved destination strictly in server RAM by SHA-256 hash and streams video bytes to the browser.
+  - **External link copy & native handoff (`POST /api/resolve`):** Continues to reject any TorBox CDN link that embeds the account token (`HTTP 502`) so raw account keys never reach the clipboard, DOM `<a>` links, browser history, or MPV/VLC command-line arguments.
+- `/api/streamProxy` validates approved destinations (`approvedMediaUrl`), strips credential headers (`Authorization`, `Cookie`, etc.), avoids rejecting valid 4K media (`HEAD 200`, `GET 206`) on >8 GiB `Content-Length` headers (bounding buffered `.m3u8` playlists at `2 MiB` and per-request streaming bodies at `64 GiB`), and sets `Cross-Origin-Resource-Policy: cross-origin` + `Cache-Control: no-store` so `COEP: require-corp` tabs—including Safari on macOS, iOS, and iPadOS—can decode media cleanly.
+- **What cannot be proxied or bypassed safely:** Disabling the relay (`NEXT_PUBLIC_STREAM_PROXY=false`) blocks streams whose upstream TorBox CDN URL embeds an account token (instead of leaking credentials); arbitrary non-debrid hosts outside `providerHosts` / `NUVIO_MEDIA_HOSTS` cannot use `/api/streamProxy` as an open proxy; and plaintext `http://` sources cannot play directly inside HTTPS browsers without server-side HTTPS unwrapping due to browser mixed-content rules.
+- Set `NEXT_PUBLIC_STREAM_PROXY=false` and rebuild to disable the relay. Generic proxy and server-side plugin routes have a separate, localhost-only opt-in. See [deployment configuration](DEPLOYMENT.md).
 - Sign-in and Library sync use Supabase directly. The extension has no sign-in role.
-- TorBox Web Download, Torrent, and Usenet tickets resolve to a short-lived signed CDN link. The relay uses a one-byte GET probe when HEAD is unavailable and normalizes a partial response into full-file metadata. Native handoff uses the signed CDN URL, so the TorBox account API token stays out of exported commands and playlists. [TorBox authentication and download URLs](https://api-docs.torbox.app/docs/authentication) · [TorBox CDN hostnames](https://support.torbox.app/en/articles/13181686-accessing-torbox-with-nextdns)
+- For signed external TorBox tickets where TorBox returns an isolated CDN URL (without embedding the account token), **Prepare link** resolves the short-lived CDN URL for **Copy link** and **Play in MPV** without exposing the account token. [TorBox authentication and download URLs](https://api-docs.torbox.app/docs/authentication) · [TorBox CDN hostnames](https://support.torbox.app/en/articles/13181686-accessing-torbox-with-nextdns)
 
 ## Direct external handoff
 
@@ -18,6 +25,7 @@ The web players try direct browser playback first for ordinary media URLs. A con
 - Select **mpv** explicitly to use its immediate startup window on localhost. The window can stay open even if the media fails to load. An explicit retry replaces the mpv instance that Nuvio opened for that handoff. The browser reports the launch separately from playback. [mpv window options](https://mpv.io/manual/stable/#options-force-window)
 - Without the local launcher, the browser uses the selected player's registered protocol where available. An mpv protocol link can carry only the stream URL. Windows VLC needs the local launcher for direct opening. [mpv manual](https://mpv.io/manual/stable/)
 - VLC and mpv choose embedded audio and subtitle tracks using their own configuration. Nuvio passes the selected external caption URL when one exists.
+- In the stream picker, click **Copy link** to copy the URL or right-click the same icon and choose **Play in MPV**. For TorBox, select **Prepare link** first. It sends the account ticket in a same-origin request body and exposes only the short-lived media URL. Sources that need request headers can use Nuvio’s external-player action.
 
 ## In-browser diagnostics and recovery
 
@@ -37,10 +45,10 @@ In @Browser, the AAC variant of **Romeo Akbar Walter** returned HTTP 500 from To
 
 | Target | Expected path | Evidence |
 | --- | --- | --- |
-| Windows Chromium | Direct browser playback, optional Chromium extension or relay | @Browser played a public MP4 through Quick Play. The updated extension and provider relay still need live provider tests. |
-| macOS Chromium | Direct playback, optional Chromium extension or relay | Physical-device playback and extension test pending. |
-| Android phone and tablet | Direct playback or relay | Physical playback and seek tests pending. Qualify a Firefox Android add-on separately. |
-| Safari on macOS, iPhone, and iPad | Browser-supported direct playback or relay | Physical tests pending. A Safari extension needs separate packaging, signing, and device tests. |
-| Firefox desktop | Direct playback or relay | Browser test and signed add-on qualification pending. |
+| Windows Chromium | Direct browser playback, optional Chromium extension (`NuvioCorsExtension`), or `/api/resolve` + `/api/streamProxy` relay | Verified live on `127.0.0.1:3005` for *The Hunger Games* (`2012`): `AIOStreams` played directly (`nexus-079.indi.tb-cdn.pw`, `3828 x 1588`) and via `&proxy=1` (`26.63 GB`, `HEAD 200`, `GET 206`, `Cross-Origin-Resource-Policy: cross-origin`, `1053` frames); `Torrentio` (`6.71 GB`), `HdHub` (`25.77 GB` `http://` source), and `MediaFusion` (`1080p`) resolved via `200 { url: null, relayRequired: true }` and streamed cleanly through `/api/streamProxy` without token disclosure or `413`/`502` errors. |
+| macOS Chromium | Direct playback, optional Chromium extension, or same-origin relay | Uses identical resolver/relay code path; physical-device playback and extension test pending. |
+| Android phone and tablet | Direct playback or same-origin relay | Uses identical resolver/relay code path; physical playback and seek tests pending. Qualify a Firefox Android add-on separately. |
+| Safari on macOS, iPhone, and iPad | Server-side `/api/resolve` + `/api/streamProxy` (`Cross-Origin-Resource-Policy: cross-origin` + `fallback="native"`) | Chromium MV3 extensions are unsupported on Safari and mixed-content `http://` add-ons require server unwrapping; `COEP: require-corp` and >8 GiB `HEAD`/`206` relay fixes are verified, physical Apple device tests pending (Safari extension would require separate packaging and signing). |
+| Firefox desktop | Direct playback or same-origin relay | Browser test and signed add-on qualification pending. |
 
 For each release, test direct MP4, seek/range, an approved HLS playlist and segment, text subtitles, one failure case, and the extension enabled and disabled on browsers that support it. Record browser and OS versions and the exact behavior observed. An unpacked Chromium build is not a Firefox or Safari distribution package.

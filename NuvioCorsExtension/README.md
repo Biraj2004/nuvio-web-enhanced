@@ -1,11 +1,12 @@
 # Nuvio CORS Unlocker
 
-Version 1.2.0 is an optional Manifest V3 Chromium companion extension for [Nuvio Web Enhanced](../README.md) that enables direct, zero-relay media playback in supported desktop browsers.
+`Nuvio CORS Unlocker` is an optional Manifest V3 Chromium companion extension for [Nuvio Web Enhanced](../README.md) that enables direct, zero-relay media playback in supported desktop browsers.
 
 - **Pre-built ZIP Releases:** [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)
 - **Main Project Documentation:** [README.md](../README.md)
 - **Playback & Relay Architecture:** [docs/PLAYBACK_COMPATIBILITY.md](../docs/PLAYBACK_COMPATIBILITY.md)
 - **Deployment & Custom Domains:** [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md)
+- **Security Policy:** [SECURITY.md](../SECURITY.md)
 
 ---
 
@@ -13,12 +14,14 @@ Version 1.2.0 is an optional Manifest V3 Chromium companion extension for [Nuvio
 
 `Nuvio CORS Unlocker` uses Chromium's declarative `declarativeNetRequestWithHostAccess` rule engine (defined in [rules.json](rules.json)) with zero background scripts, zero content scripts, and zero credential inspection.
 
-When a configured Nuvio Web origin initiates a `GET` or `HEAD` media/fetch request to an approved provider host, the extension adjusts only three response headers in transit:
+When a configured Nuvio Web origin initiates a `GET`, `HEAD`, or `OPTIONS` media/fetch request to an approved provider host, the extension adjusts only CORS and cross-origin isolation response headers in transit:
 
 | Response Header | Applied Value | Purpose |
 | --- | --- | --- |
 | `Access-Control-Allow-Origin` | `*` | Allows browser video engines on Nuvio Web to read the cross-origin response |
-| `Access-Control-Expose-Headers` | `Content-Range, Accept-Ranges` (plus `Content-Disposition` on TorBox ticket/CDN routes) | Exposes file size, byte-range bounds, and filename metadata to JavaScript players |
+| `Access-Control-Allow-Methods` | `GET, HEAD, OPTIONS` | Permits range requests, metadata probes, and CORS preflights |
+| `Access-Control-Allow-Headers` | `*` | Allows `Range` and standard player request headers during preflight checks |
+| `Access-Control-Expose-Headers` | `Content-Range, Accept-Ranges, Content-Length, Content-Type` (plus `Content-Disposition` and `Location` where applicable) | Exposes file size, byte-range bounds, redirect target, and filename metadata to JavaScript players |
 | `Cross-Origin-Resource-Policy` | `cross-origin` | Permits loading cross-origin media inside cross-origin-isolated (`COEP`) tabs |
 
 All rules strictly exclude account, dashboard, authentication, and non-media endpoints (`api.real-debrid.com`, `app.torbox.app`, `auth.torbox.app`) and do not read cookies, tokens, or page DOM.
@@ -32,7 +35,8 @@ In-browser players in Nuvio Web (`movi-player` WASM, `shaka-player`, `hls.js`, a
 1. **Cross-Origin Resource Sharing (CORS) Blocks:** Most debrid and direct CDN servers either omit `Access-Control-Allow-Origin` headers or restrict them. Without matching CORS headers, Chromium blocks `fetch`, `XHR`, and Media Source Extensions (MSE) from reading media segments or subtitles, causing streams to fail immediately with network/CORS errors.
 2. **Broken Seeking, Duration, and Container Probing:** Even when raw bytes start downloading, players require HTTP `206 Partial Content` headers (`Content-Range`, `Accept-Ranges`) and `Content-Disposition` exposed via `Access-Control-Expose-Headers`. Without them, scrubbing/seeking fails, total duration cannot be resolved, and MKV/MP4/HLS/DASH initialization stalls.
 3. **Cross-Origin Isolation (`COEP` / `CORP`) Rejections:** Nuvio Web enables cross-origin isolation (`coi-serviceworker.js`) so multi-threaded WASM decoding works cleanly. Inside an isolated tab, browsers block cross-origin responses that do not explicitly opt in with `Cross-Origin-Resource-Policy: cross-origin`.
-4. **Server Media Relay Limitations:** Without this extension, Nuvio Web can fall back to the built-in same-origin relay (`/api/streamProxy`, when enabled). However, routing large 4K streams through a serverless host adds bandwidth/latency overhead, cannot access CDN hosts missing from `NUVIO_MEDIA_HOSTS`, and fails if a provider ties signed CDN URLs strictly to your home/client IP rather than the server IP. With `Nuvio CORS Unlocker` enabled, your browser streams directly from the CDN at full connection speed from your own IP.
+4. **Preflight & Redirect Chains (`OPTIONS` / `Location`):** Players sending custom `Range` headers trigger CORS `OPTIONS` preflight requests, and ticket endpoints use HTTP `302`/`307` `Location` redirects. Missing `OPTIONS` or `Location` exposure breaks resolution before a single frame decodes.
+5. **Cross-OS, Safari & Security Relay Boundaries:** Apple browsers (**Safari on iOS, iPadOS, and macOS**) do not run Chromium MV3 extensions, HTTPS pages block plaintext `http://` add-on sources as mixed content, and some upstream TorBox CDN responses still embed the user's account token. For all of those cases, Nuvio automatically unwraps redirects on the server (`/api/resolve`) and streams cleanly via the same-origin media relay (`/api/streamProxy`, emitting `Cross-Origin-Resource-Policy: cross-origin` without exposing account tokens to browser JavaScript). With `Nuvio CORS Unlocker` enabled on supported desktop Chromium browsers, direct non-sensitive CDN streams bypass the server relay and stream at full CDN speed from your own IP.
 
 ---
 
@@ -52,7 +56,7 @@ Download the latest release ZIP instead of checking out raw source metadata (`_m
 By default, [manifest.json](manifest.json) and [rules.json](rules.json) authorize:
 
 - **Initiator Nuvio Origins:** `nuvio-web-enhanced-rho.vercel.app`, `nuvio-web.vercel.app`, `localhost`, and `127.0.0.1`
-- **Target Provider Domains:** Supported TorBox (`*.torbox.app`, `tb-cdn.*`) and Real-Debrid (`*.real-debrid.com`, `*.real-debrid.net`) media/ticket routes
+- **Target Provider Domains:** Supported TorBox (`*.torbox.app`, `tb-cdn.*`), Real-Debrid (`*.real-debrid.com`, `*.real-debrid.net`, `*.rdeb.io`), AllDebrid (`*.alldebrid.com`), Premiumize (`*.premiumize.me`), and EnergyCDN (`*.energycdn.com`) media/ticket routes
 
 If you deploy Nuvio Web on a custom domain, add its origin pattern to `host_permissions` in [manifest.json](manifest.json) and its hostname to every `initiatorDomains` array in [rules.json](rules.json), then reload the unpacked extension. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) for deployment details.
 

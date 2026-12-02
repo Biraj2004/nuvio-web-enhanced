@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Readable } from "node:stream";
 import { approvedMediaUrl, mediaRequestHeaders } from "@/lib/mediaPolicy";
-import { MediaSourceError, readMediaMetadata, requestMedia } from "@/lib/mediaUpstream";
+import { invalidateRelayTarget, MediaSourceError, readMediaMetadata, requestMedia, resolveRelayTarget } from "@/lib/mediaUpstream";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const enabled = !["false", "0", "no", "off"].includes((process.env.NEXT_PUBLIC_STREAM_PROXY || "true").toLowerCase());
 const playlistLimit = 2 * 1024 * 1024;
-const mediaLimit = 8 * 1024 * 1024 * 1024;
+const mediaLimit = 64 * 1024 * 1024 * 1024;
 
 function proxyUrl(resource: string, base: URL, customHeaders: Record<string, string>) {
   const target = approvedMediaUrl(new URL(resource, base).href);
@@ -55,10 +55,23 @@ async function relay(req: NextRequest, method: "HEAD" | "GET") {
     const options = {
       headers: customHeaders, range: req.headers.get("range"), signal: req.signal,
     };
-    const { url, response } = method === "HEAD"
-      ? await readMediaMetadata(source, options)
-      : await requestMedia(source, "GET", options);
-    const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    let target = await resolveRelayTarget(source, req.signal);
+    let { url, response } = method === "HEAD"
+      ? await readMediaMetadata(target.href, options)
+      : await requestMedia(target.href, "GET", options);
+    if (response.status >= 400 && target.href !== source) {
+      response.data.destroy();
+      invalidateRelayTarget(source);
+      target = await resolveRelayTarget(source, req.signal);
+      ({ url, response } = method === "HEAD"
+        ? await readMediaMetadata(target.href, options)
+        : await requestMedia(target.href, "GET", options));
+    }
+    const headers = new Headers({
+      "Cache-Control": "no-store",
+      "Cross-Origin-Resource-Policy": "cross-origin",
+      "X-Content-Type-Options": "nosniff",
+    });
     const contentType = String(response.headers["content-type"] || "application/octet-stream").toLowerCase();
     const isPlaylist = contentType.includes("mpegurl") || url.pathname.toLowerCase().endsWith(".m3u8");
     if (response.status < 200 || response.status >= 300) {
@@ -67,13 +80,13 @@ async function relay(req: NextRequest, method: "HEAD" | "GET") {
       return new NextResponse(null, { status: response.status, headers });
     }
 
-    if (!isPlaylist && !/^(video\/|audio\/|image\/|application\/(octet-stream|mp4|dash\+xml|x-subrip|ttml\+xml)|text\/vtt)/.test(contentType)) {
+    if (!isPlaylist && !/^(video\/|audio\/|image\/|application\/(octet-stream|mp4|x-matroska|dash\+xml|x-subrip|ttml\+xml)|binary\/octet-stream|text\/vtt)/.test(contentType)) {
       response.data.destroy();
       return new NextResponse("Unsupported upstream media type.", { status: 415, headers });
     }
 
     const limit = isPlaylist ? playlistLimit : mediaLimit;
-    if (Number(response.headers["content-length"]) > limit) {
+    if (isPlaylist && Number(response.headers["content-length"]) > limit) {
       response.data.destroy();
       return new NextResponse(null, { status: 413, headers });
     }
