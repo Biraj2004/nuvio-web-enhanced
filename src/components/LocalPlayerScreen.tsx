@@ -9,22 +9,40 @@ import ExternalPlaybackNotice from "./ExternalPlaybackNotice";
 import { PlayerStatsButton, PlayerStatsPanel, usePlayerStats } from "./PlayerStats";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 
-import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
+import React, { useRef, useState, useEffect, useCallback, useMemo, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { fetchExternalIds, fetchNextEpisode, fetchTvDetails, fetchTvSeason, NextEpisodeMeta } from "@/lib/tmdb";
 import { fetchSkipIntervals, fetchAnimeSkipIntervals, SkipInterval } from "@/lib/introDb";
-import { WatchProgress, getWatchProgress, saveWatchProgress, getResumeTime, syncWatchProgressFromCloud } from "@/lib/watchProgress";
+import { saveWatchProgress, getResumeTime, syncWatchProgressFromCloud } from "@/lib/watchProgress";
 import { isTraktConnected, traktScrobble } from "@/lib/trakt";
 import { autoResolveFirstStream } from "@/lib/addonService";
-import { PlaybackSettings, pullPlaybackSettings, pushPlaybackSettings, DEFAULT_PLAYBACK_SETTINGS, getLocalPlaybackSettings } from "@/lib/playbackSettings";
+import { PlaybackSettings, pullPlaybackSettings, pushPlaybackSettings, getLocalPlaybackSettings } from "@/lib/playbackSettings";
 import { useAuth } from "@/lib/useAuth";
 import { ensureMoviPlayerLoaded } from "@/lib/moviPlayer";
-import { languageMatchesPreference, getLanguageName } from "@/lib/languageUtils";
+import { languageMatchesPreference } from "@/lib/languageUtils";
 import { config } from "@/lib/config";
+import {
+  type AddonSubtitleEntry,
+  type DocumentWithWebkitFullscreen,
+  type ElementWithWebkitFullscreen,
+  type MoviPlayerElement,
+  type NavigatorWithUserActivation,
+  type PlayerEpisodeItem,
+  type PlayerMediaTrack,
+  type TmdbPlaybackMeta,
+  type TracksChangeDetail,
+  assignMoviElementSource,
+  getErrorDetailProperties,
+  getStoredPlayerReferrer,
+  hideMoviElement,
+  sanitizePlayerReferrer,
+} from "@/lib/playerTypes";
 import StreamPickerModal from "./StreamPickerModal";
 import {
   ExternalPlayerMediaMeta,
+  buildMpvCommandLine,
+  downloadM3UPlaylist,
   getDefaultExternalPlayer,
   openConfiguredExternalPlayer,
   extractDirectStreamUrl,
@@ -63,7 +81,7 @@ function parseSubtitleText(raw: string): SubtitleCue[] {
     const lines = block.trim().split('\n');
     if (lines.length < 2) continue;
     // Find the timing line (contains '-->')
-    let timingIdx = lines.findIndex(l => l.includes('-->'));
+    const timingIdx = lines.findIndex(l => l.includes('-->'));
     if (timingIdx === -1) continue;
     const timingLine = lines[timingIdx];
     const match = timingLine.match(/([\d:,.]+)\s+-->\s+([\d:,.]+)/);
@@ -143,7 +161,7 @@ function hexToRgbStr(hex: string): string {
 // NOTE: Each setAttribute call triggers movi-player's attributeChangedCallback which
 // synchronously calls applySubtitleSettings(), resetting --movi-sub-bg-rgb to its
 // auto-contrast value. We must set our override in a deferred microtask so it wins.
-function applySubtitleStyleToPlayer(player: any, style: SubtitleStyle) {
+function applySubtitleStyleToPlayer(player: MoviPlayerElement | null, style: SubtitleStyle) {
   if (!player) return;
   player.setAttribute("subtitlecolor", style.color);
   player.setAttribute("subtitlesize", String(style.sizePct));
@@ -189,7 +207,7 @@ function applySubtitleStyleToPlayer(player: any, style: SubtitleStyle) {
 // resolution content like 1440p even on fast machines. This function reaches
 // into the Shaka instance and reconfigures it for native, hardware-accelerated
 // MSE decoding, and increases buffer goals for high-bitrate streams.
-function configureShakaPerformance(moviElement: any) {
+function configureShakaPerformance(moviElement: MoviPlayerElement | null) {
   try {
     // movi-player exposes its internal Shaka instance as .player
     const shaka = moviElement?.player;
@@ -236,7 +254,7 @@ function configureShakaPerformance(moviElement: any) {
         },
       },
     });
-  } catch (e) {
+  } catch {
     // Silently ignore — Shaka may not be initialised yet; we'll retry on 'ready'.
   }
 }
@@ -259,7 +277,7 @@ function configureShakaPerformance(moviElement: any) {
 // content. Stereo downmix is the correct, stable path for browser playback and
 // is a no-op for content that is already stereo, so we force it unconditionally
 // rather than trying to detect specific codecs.
-function forceStereoDownmix(moviElement: any) {
+function forceStereoDownmix(moviElement: MoviPlayerElement | null) {
   try {
     const core = moviElement?.player;
     if (!core) return;
@@ -285,9 +303,9 @@ function isLanguageMatch(trackLang: string, trackLabel: string, pref: string) {
   return languageMatchesPreference(trackLang, pref) || languageMatchesPreference(trackLabel, pref);
 }
 
-const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit, onFailure }: { resolvedSrc: string | File, onInit: (player: HTMLElement) => () => void, onFailure: (message: string) => void }) => {
+const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit, onFailure }: { resolvedSrc: string | File, onInit: (player: MoviPlayerElement) => () => void, onFailure: (message: string) => void }) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const playerRef = useRef<any>(null);
+  const playerRef = useRef<MoviPlayerElement | null>(null);
   const [moviReady, setMoviReady] = useState(false);
 
   // Phase 1: Create the element as a plain HTMLElement (before the custom
@@ -300,13 +318,13 @@ const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit, onFailure }: { reso
     let cancelled = false;
 
     // Create immediately as a plain, unregistered element
-    let player = wrapperRef.current.querySelector("movi-player") as any;
+    let player = wrapperRef.current.querySelector("movi-player") as MoviPlayerElement | null;
     if (!player) {
       wrapperRef.current.innerHTML = `<movi-player class="w-full h-full object-contain" playsinline="true" fallback="native"></movi-player>`;
-      player = wrapperRef.current.querySelector("movi-player") as any;
+      player = wrapperRef.current.querySelector("movi-player") as MoviPlayerElement | null;
     }
     playerRef.current = player;
-    const disconnect = onInit(player);
+    const disconnect = player ? onInit(player) : () => {};
 
     // Wait for movi-player definition to load
     ensureMoviPlayerLoaded().then(() => {
@@ -344,7 +362,7 @@ const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit, onFailure }: { reso
   // This guarantees movi-player's attributeChangedCallback processes the src
   // and starts its internal Shaka player.
   useEffect(() => {
-    const player = playerRef.current ?? wrapperRef.current?.querySelector("movi-player");
+    const player = (playerRef.current ?? wrapperRef.current?.querySelector("movi-player")) as MoviPlayerElement | null;
     if (!player || !moviReady) return;
 
     if (resolvedSrc) {
@@ -354,21 +372,11 @@ const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit, onFailure }: { reso
           if (typeof player.player.unload === "function") {
             player.player.unload(); // Frees VideoFrames
           }
-        } catch (_) { }
+        } catch { }
       }
-      if (resolvedSrc instanceof File) {
-        if (player.src !== resolvedSrc) {
-          player.src = resolvedSrc;
-          player.style.display = "block";
-        }
-      } else {
-        if (player.getAttribute("src") !== resolvedSrc) {
-          player.setAttribute("src", resolvedSrc);
-          player.style.display = "block";
-        }
-      }
-    } else if (!resolvedSrc) {
-      player.style.display = "none";
+      assignMoviElementSource(player, resolvedSrc);
+    } else {
+      hideMoviElement(player);
     }
     return observeBrowserPlayerFailure(player, onFailure);
   }, [resolvedSrc, moviReady, onFailure]);
@@ -390,11 +398,20 @@ const getLocalTestingId = (src: string | File): string => {
   return `local_url_${src.replace(/[^a-zA-Z0-9]/g, "_").slice(-100)}`;
 };
 
+function subscribeReferrerStorage(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  return () => window.removeEventListener("storage", onStoreChange);
+}
+
+function getStoredReferrerSnapshot(): string {
+  return getStoredPlayerReferrer();
+}
+
 export default function LocalPlayerScreen() {
   const { user } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const videoRef = useRef<any>(null);
+  const videoRef = useRef<MoviPlayerElement | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // High-performance direct DOM refs
@@ -405,72 +422,196 @@ export default function LocalPlayerScreen() {
   const externalSubInnerRef = useRef<HTMLDivElement>(null);
   const lastStateUpdateTimeRef = useRef<number>(0);
   const externalSubCuesRef = useRef<SubtitleCue[]>([]);
+  const userPausedRef = useRef(false);
+  const playbackSettingsRef = useRef<PlaybackSettings>(getLocalPlaybackSettings());
+  const tmdbMetaRef = useRef<TmdbPlaybackMeta | null>(null);
+  const playNextRef = useRef<(() => void) | null>(null);
 
-  const [resolvedSrc, setResolvedSrc] = useState<string | File>("");
-  const [isLocalTesting, setIsLocalTesting] = useState(false);
+  const rawMovieId = searchParams.get("id");
+  const mediaType = searchParams.get("type");
+  const { url: streamUrl, headers: streamHeadersStr } = readPlayerSource(searchParams);
+  const forceProxy = searchParams.get("proxy") === "1";
+  const streamProxyEnabled = config.streamProxyEnabled;
+  const season = searchParams.get("s");
+  const episode = searchParams.get("e");
+  const streamHash = searchParams.get("hash");
+  const isLocalTesting = searchParams.get("localTesting") === "true";
+
+  const [quickPlaySource, setQuickPlaySource] = useState<string | File>("");
+  const effectiveQuickPlaySource = isLocalTesting ? quickPlaySource : "";
+  const requestedSource: string | File = isLocalTesting ? effectiveQuickPlaySource : (streamUrl ?? "");
+
   const [showAddLinkModal, setShowAddLinkModal] = useState(false);
   const quickPlayPanel = useDialogFocus(showAddLinkModal, () => setShowAddLinkModal(false));
   const quickPlayRequest = useRef<AbortController | null>(null);
-  const [quickPlaySource, setQuickPlaySource] = useState<string | File>("");
   const [resumeRequired, setResumeRequired] = useState(false);
   const parkedPosition = useRef<{ source: string | File; time: number } | null>(null);
   const handoffRequest = useRef<AbortController | null>(null);
   const handoffId = useRef<string | null>(null);
   const [openingExternal, setOpeningExternal] = useState(false);
   const [sourceRetry, setSourceRetry] = useState(0);
-  const [localMovieId, setLocalMovieId] = useState<string | null>(null);
-  const [localTitle, setLocalTitle] = useState<string>("");
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [userPaused, setUserPaused] = useState(false);
+  const [externalHandoffStatus, setExternalHandoffStatus] = useState("");
+  const [externalStreamUrl, setExternalStreamUrl] = useState<string | null>(null);
+
+  const [localMediaMeta, setLocalMediaMeta] = useState<{
+    source: string | File;
+    id: string | null;
+    title: string;
+  }>({ source: "", id: null, title: "" });
+  const localMovieId = isLocalTesting && localMediaMeta.source === requestedSource ? localMediaMeta.id : null;
+  const localTitle = isLocalTesting && localMediaMeta.source === requestedSource ? localMediaMeta.title : "";
+  const setLocalMovieId = useCallback((id: string | null) => {
+    setLocalMediaMeta((p) => ({ ...p, source: requestedSource, id }));
+  }, [requestedSource]);
+  const setLocalTitle = useCallback((title: string) => {
+    setLocalMediaMeta((p) => ({ ...p, source: requestedSource, title }));
+  }, [requestedSource]);
+
+  const pageActive = usePlaybackPageActivity((leaving) => {
+    if (requestedSource && !externalHandoffStatus) {
+      parkBrowserPlayback();
+      if (leaving || userPausedRef.current) setResumeRequired(true);
+    }
+    if (leaving && externalLaunchPending.current) {
+      handoffRequest.current?.abort();
+      externalLaunchPending.current = false;
+      setOpeningExternal(false);
+      setExternalHandoffStatus("External player request interrupted. You can try again.");
+    }
+  });
+
+  const [resolvedSrcState, setResolvedSrcState] = useState<{
+    requested: string | File;
+    retry: number;
+    value: string | File;
+  }>({ requested: "", retry: 0, value: "" });
+  const resolvedSrc = (!requestedSource || !pageActive || resumeRequired || externalHandoffStatus)
+    ? ""
+    : typeof requestedSource !== "string"
+      ? requestedSource
+      : (resolvedSrcState.requested === requestedSource && resolvedSrcState.retry === sourceRetry
+        ? resolvedSrcState.value
+        : "");
+  const setResolvedSrc = useCallback((value: string | File) => {
+    setResolvedSrcState({ requested: requestedSource, retry: sourceRetry, value });
+  }, [requestedSource, sourceRetry]);
+
+  const [playbackMetrics, setPlaybackMetrics] = useState<{
+    source: string | File;
+    isPlaying: boolean;
+    userPaused: boolean;
+    currentTime: number;
+    duration: number;
+    subtitleDelay: number;
+  }>({
+    source: "",
+    isPlaying: false,
+    userPaused: false,
+    currentTime: 0,
+    duration: 0,
+    subtitleDelay: 0,
+  });
+  const activeMetrics = playbackMetrics.source === requestedSource
+    ? playbackMetrics
+    : {
+        source: requestedSource,
+        isPlaying: false,
+        userPaused: false,
+        currentTime: 0,
+        duration: 0,
+        subtitleDelay: 0,
+      };
+  const { isPlaying, userPaused, currentTime, duration, subtitleDelay } = activeMetrics;
+  const setIsPlaying = useCallback((v: boolean) => {
+    setPlaybackMetrics((p) => ({
+      ...(p.source === requestedSource ? p : { source: requestedSource, isPlaying: false, userPaused: false, currentTime: 0, duration: 0, subtitleDelay: 0 }),
+      isPlaying: v,
+    }));
+  }, [requestedSource]);
+  const setUserPaused = useCallback((v: boolean) => {
+    setPlaybackMetrics((p) => ({
+      ...(p.source === requestedSource ? p : { source: requestedSource, isPlaying: false, userPaused: false, currentTime: 0, duration: 0, subtitleDelay: 0 }),
+      userPaused: v,
+    }));
+  }, [requestedSource]);
+  const setCurrentTime = useCallback((v: number) => {
+    setPlaybackMetrics((p) => ({
+      ...(p.source === requestedSource ? p : { source: requestedSource, isPlaying: false, userPaused: false, currentTime: 0, duration: 0, subtitleDelay: 0 }),
+      currentTime: v,
+    }));
+  }, [requestedSource]);
+  const setDuration = useCallback((v: number) => {
+    setPlaybackMetrics((p) => ({
+      ...(p.source === requestedSource ? p : { source: requestedSource, isPlaying: false, userPaused: false, currentTime: 0, duration: 0, subtitleDelay: 0 }),
+      duration: v,
+    }));
+  }, [requestedSource]);
+  const setSubtitleDelayState = useCallback((v: number) => {
+    setPlaybackMetrics((p) => ({
+      ...(p.source === requestedSource ? p : { source: requestedSource, isPlaying: false, userPaused: false, currentTime: 0, duration: 0, subtitleDelay: 0 }),
+      subtitleDelay: v,
+    }));
+  }, [requestedSource]);
+  const subtitleDelayRef = useRef(0);
+
+  const navActivation = typeof navigator !== "undefined" ? (navigator as NavigatorWithUserActivation) : null;
   const [isMuted, setIsMuted] = useState(() => {
-    if (typeof navigator !== 'undefined' && (navigator as any).userActivation) {
-      return !(navigator as any).userActivation.hasBeenActive;
+    if (navActivation?.userActivation) {
+      return !navActivation.userActivation.hasBeenActive;
     }
     return false;
   });
   const [mutedByAutoplay, setMutedByAutoplay] = useState(() => {
-    if (typeof navigator !== 'undefined' && (navigator as any).userActivation) {
-      return !(navigator as any).userActivation.hasBeenActive;
+    if (navActivation?.userActivation) {
+      return !navActivation.userActivation.hasBeenActive;
     }
     return false;
   });
 
   const [isBuffering, setIsBuffering] = useState(false);
-  const [playerError, setPlayerError] = useState<string | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [playerErrorState, setPlayerErrorState] = useState<{ requested: string | File; retry: number; message: string | null }>({
+    requested: "",
+    retry: 0,
+    message: null,
+  });
+  const playerError = playerErrorState.requested === requestedSource && playerErrorState.retry === sourceRetry
+    ? playerErrorState.message
+    : null;
+  const setPlayerError = useCallback((message: string | null) => {
+    setPlayerErrorState({ requested: requestedSource, retry: sourceRetry, message });
+  }, [requestedSource, sourceRetry]);
+
   const [volume, setVolume] = useState(1);
   const [showControls, setShowControls] = useState(true);
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Menus
-  const [openMenu, setOpenMenu] = useState<"sub" | "audio" | "speed" | null>(null);
+  const [rawOpenMenu, setOpenMenu] = useState<"sub" | "audio" | "speed" | null>(null);
+  const openMenu = showControls ? rawOpenMenu : null;
   const [subActiveTab, setSubActiveTab] = useState<"tracks" | "style">("tracks");
   const [audios, setAudios] = useState<{ id: number; name: string }[]>([{ id: 0, name: "Default" }]);
   const [subtitles, setSubtitles] = useState<{ id: number; name: string; language?: string; label?: string }[]>([{ id: -1, name: "None" }]);
   const [selectedAudio, setSelectedAudio] = useState(0);
   const [selectedSub, setSelectedSub] = useState(-1);
-  const [isSoftwareDec, setIsSoftwareDec] = useState(false);
+  const [softwareDecState, setSoftwareDecState] = useState<{ src: string | File; value: boolean }>({ src: "", value: false });
+  const isSoftwareDec = softwareDecState.src === resolvedSrc && softwareDecState.value;
+  const setIsSoftwareDec = useCallback((value: boolean) => {
+    setSoftwareDecState({ src: resolvedSrc, value });
+  }, [resolvedSrc]);
   const [showHwWarningModal, setShowHwWarningModal] = useState(false);
-  const [referrerUrl, setReferrerUrl] = useState("/dashboard");
+  const storedReferrerUrl = useSyncExternalStore(subscribeReferrerStorage, getStoredReferrerSnapshot, () => "/dashboard");
+  const referrerUrl = isLocalTesting ? "/dashboard" : storedReferrerUrl;
   const [isDraggingProgress, setIsDraggingProgress] = useState(false);
   const [dragProgress, setDragProgress] = useState(0);
 
-  // Referrer tracking for absolute bulletproof Back button navigation
+  // Referrer tracking for Back button navigation (Quick Play always returns to Dashboard)
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const ref = document.referrer;
-      if (ref && ref.includes(window.location.origin) && !ref.includes("/player")) {
-        sessionStorage.setItem("nuvio_player_referrer", ref);
-        setReferrerUrl(ref);
-      } else {
-        const saved = sessionStorage.getItem("nuvio_player_referrer");
-        if (saved) {
-          setReferrerUrl(saved);
-        }
-      }
+    if (typeof window === "undefined" || isLocalTesting) return;
+    const safeRef = sanitizePlayerReferrer(document.referrer);
+    if (safeRef) {
+      try { sessionStorage.setItem("nuvio_player_referrer", safeRef); } catch {}
     }
-  }, []);
+  }, [isLocalTesting]);
 
   // Draggable Seek Progress (PointerEvent supports both touch/mouse)
   const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -507,7 +648,7 @@ export default function LocalPlayerScreen() {
       const targetTime = ratio * duration;
       try {
         video.currentTime = targetTime;
-      } catch (_) { }
+      } catch { }
       setCurrentTime(targetTime);
     }
   };
@@ -517,11 +658,6 @@ export default function LocalPlayerScreen() {
   };
 
   const lastTapRef = useRef(0);
-
-  // Reset software decoding state when resolved source changes
-  useEffect(() => {
-    setIsSoftwareDec(false);
-  }, [resolvedSrc]);
 
   // Tracks the last blob URL we created for an addon subtitle, so we can revoke it.
   const lastAddonSubBlobUrl = useRef<string | null>(null);
@@ -576,7 +712,6 @@ export default function LocalPlayerScreen() {
     }
   };
 
-  const playbackSettingsRef = useRef<PlaybackSettings>(getLocalPlaybackSettings());
   const hasResumedRef = useRef(false);
   const autoplayTriggeredRef = useRef(false);
   const audioPrefAppliedRef = useRef(false);
@@ -622,11 +757,6 @@ export default function LocalPlayerScreen() {
 
   const resetSubtitleStyle = () => updateSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
 
-  // Subtitle timing offset in seconds. Positive = show subtitles LATER (mpv/VLC
-  // convention), which fixes subtitles that appear ahead of the audio.
-  const [subtitleDelay, setSubtitleDelayState] = useState(0);
-  const subtitleDelayRef = useRef(0);
-
   // Subtitle timing offset (seconds). Positive = subtitles appear later.
   // Applies to BOTH the custom external-subtitle overlay (via activeSubCue, which
   // reads subtitleDelay state) and movi-player's own renderer for built-in/muxed
@@ -639,7 +769,7 @@ export default function LocalPlayerScreen() {
     if (v) {
       try { v.subtitleDelay = clamped; } catch { /* ok */ }
     }
-  }, []);
+  }, [setSubtitleDelayState]);
 
   // Re-apply subtitle style whenever it changes or when the player is first initialised.
   // Uses movi-player's native setAttribute API — the element translates these into
@@ -671,7 +801,7 @@ export default function LocalPlayerScreen() {
   }, [subtitleStyle]);
 
   // External Subtitles
-  const [addonSubtitles, setAddonSubtitles] = useState<any[]>([]);
+  const [addonSubtitles, setAddonSubtitles] = useState<AddonSubtitleEntry[]>([]);
   const [activeExternalSub, setActiveExternalSub] = useState<string | null>(null);
   const activeExternalSubRef = useRef<string | null>(null);
   useEffect(() => { activeExternalSubRef.current = activeExternalSub; }, [activeExternalSub]);
@@ -682,7 +812,7 @@ export default function LocalPlayerScreen() {
   }, [externalSubCues]);
   const autoSelectedAddonSubRef = useRef(false);
   // Stored as a ref so the early useEffect (before loadExternalSubtitle is defined) can call it
-  const loadExternalSubtitleRef = useRef<((id: string, url: string, name: string) => void) | null>(null);
+  const loadExternalSubtitleRef = useRef<((id: string, url: string) => void) | null>(null);
 
   useEffect(() => {
     if (addonSubtitles.length === 0) return;
@@ -700,8 +830,8 @@ export default function LocalPlayerScreen() {
     const prefSub = prefs.preferredSubtitleLanguage;
     const secSub = prefs.secondarySubtitleLanguage;
 
-    let targetMatch: any = null;
-    const isForcedAddon = (t: any) => t.name?.toLowerCase().includes("forced") || t.id?.toLowerCase().includes("forced");
+    let targetMatch: AddonSubtitleEntry | null = null;
+    const isForcedAddon = (t: AddonSubtitleEntry) => t.name?.toLowerCase().includes("forced") || t.id?.toLowerCase().includes("forced");
 
     if (prefSub && prefSub !== "None") {
       // SubtitleItem uses .lang (not .language)
@@ -719,7 +849,7 @@ export default function LocalPlayerScreen() {
     if (targetMatch && loadExternalSubtitleRef.current) {
       console.log(`[MoviPlayer] Auto-selecting addon subtitle: ${targetMatch.name}`);
       autoSelectedAddonSubRef.current = true;
-      loadExternalSubtitleRef.current(targetMatch.id, targetMatch.url, targetMatch.name);
+      loadExternalSubtitleRef.current(targetMatch.id, targetMatch.url);
     }
   }, [addonSubtitles, activeExternalSub, selectedSub, subPrefApplied]);
   // Modal & Overlays
@@ -729,9 +859,12 @@ export default function LocalPlayerScreen() {
   const [skipIntervals, setSkipIntervals] = useState<SkipInterval[]>([]);
 
   // Next-episode (series) + auto-play
-  const [nextEpisode, setNextEpisode] = useState<NextEpisodeMeta | null>(null);
-  const [showNextEpisodeCard, setShowNextEpisodeCard] = useState(false);
-  const userDismissedNextCardRef = useRef(false);
+  const [nextEpisodeState, setNextEpisodeState] = useState<{ key: string; meta: NextEpisodeMeta | null }>({
+    key: "",
+    meta: null,
+  });
+  const [endedEpisodeKey, setEndedEpisodeKey] = useState<string | null>(null);
+  const [dismissedNextKey, setDismissedNextKey] = useState<string | null>(null);
   const [autoNextEnabled, setAutoNextEnabled] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     const stored = localStorage.getItem("nuvio.autoNextEpisode");
@@ -745,66 +878,46 @@ export default function LocalPlayerScreen() {
 
   // External player picker
   const externalLaunchPending = useRef(false);
-  const [externalHandoffStatus, setExternalHandoffStatus] = useState("");
 
   // Fullscreen
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Episodes panel (TV shows only)
   const [showEpisodesPanel, setShowEpisodesPanel] = useState(false);
-  const [episodesData, setEpisodesData] = useState<any[]>([]);
-  const [episodesLoading, setEpisodesLoading] = useState(false);
+  const [episodesState, setEpisodesState] = useState<{ key: string; items: PlayerEpisodeItem[] }>({
+    key: "",
+    items: [],
+  });
   const [totalSeasons, setTotalSeasons] = useState<number>(1);
-
-  // Extended menu union (audio | sub | speed)
-  // Note: existing openMenu type only had "audio" | "sub" — we widen via local string.
-
-  const rawMovieId = searchParams.get("id");
-  const mediaType = searchParams.get("type");
-  const { url: streamUrl, headers: streamHeadersStr } = readPlayerSource(searchParams);
-  const forceProxy = searchParams.get("proxy") === "1";
-  const streamProxyEnabled = config.streamProxyEnabled;
-  const season = searchParams.get("s");
-  const episode = searchParams.get("e");
-  const streamHash = searchParams.get("hash");
-  const requestedSource = isLocalTesting ? quickPlaySource : streamUrl;
-  const pageActive = usePlaybackPageActivity((leaving) => {
-    if (requestedSource && !externalHandoffStatus) {
-      parkBrowserPlayback();
-      if (leaving || userPausedRef.current) setResumeRequired(true);
-    }
-    if (leaving && externalLaunchPending.current) {
-      handoffRequest.current?.abort();
-      externalLaunchPending.current = false;
-      setOpeningExternal(false);
-      setExternalHandoffStatus("External player request interrupted. You can try again.");
-    }
+  const [episodesSeasonNum, setEpisodesSeasonNum] = useState<number>(() => {
+    const s = searchParams.get("s");
+    return s ? parseInt(s) : 1;
   });
 
-  const [resolvedTmdbId, setResolvedTmdbId] = useState<number | null>(null);
   // Strip any "tmdb:" prefix — e.g. "tmdb:12345" → "12345"
   const movieId = rawMovieId ? rawMovieId.replace(/^tmdb:/, "") : localMovieId;
   const effectiveMediaType = mediaType || (localMovieId ? "movie" : null);
+
+  const [tmdbResolution, setTmdbResolution] = useState<{ movieId: string; id: number | null }>({
+    movieId: "",
+    id: null,
+  });
+  const resolvedTmdbId = movieId && !String(movieId).startsWith("local_") && tmdbResolution.movieId === movieId
+    ? tmdbResolution.id
+    : null;
   const hasValidTmdbId = resolvedTmdbId !== null;
 
-  // Cached TMDB metadata for watch-progress heartbeat (title, backdrop, IMDb ID)
-  const tmdbMetaRef = useRef<{ title: string; backdrop: string; imdbId: string } | null>(null);
+  const isSeriesEpisode = Boolean(movieId && hasValidTmdbId && (mediaType === "series" || mediaType === "tv" || season) && season && episode);
+  const currentEpisodeFetchId = isSeriesEpisode ? `${movieId}:${season}:${episode}` : "";
+  const nextEpisode = isSeriesEpisode && nextEpisodeState.key === currentEpisodeFetchId ? nextEpisodeState.meta : null;
 
-  // Sync isLocalTesting state with URL search param
-  useEffect(() => {
-    const isTesting = searchParams.get("localTesting") === "true";
-    setIsLocalTesting(isTesting);
-    if (isTesting) {
-      setResolvedSrc("");
-      setLocalMovieId(null);
-      setLocalTitle("");
-    }
-  }, [searchParams]);
+  const currentEpisodesKey = hasValidTmdbId && movieId ? `${movieId}:${episodesSeasonNum}` : "";
+  const episodesData = episodesState.key === currentEpisodesKey ? episodesState.items : [];
+  const episodesLoading = showEpisodesPanel && Boolean(currentEpisodesKey) && episodesState.key !== currentEpisodesKey;
 
   // Resolve IMDB ID to TMDB ID if needed + cache metadata for watch-progress
   useEffect(() => {
     if (!movieId || String(movieId).startsWith("local_")) {
-      setResolvedTmdbId(null);
       tmdbMetaRef.current = null;
       return;
     }
@@ -816,7 +929,7 @@ export default function LocalPlayerScreen() {
       const resolveId = movieId.startsWith("tt") ? movieId : `tmdb:${movieId}`;
       resolveStremioIdToMovie(resolveId, type).then(async (movie) => {
         if (!isMounted || !movie) return;
-        if (movie.id) setResolvedTmdbId(movie.id);
+        if (movie.id) setTmdbResolution({ movieId, id: movie.id });
 
         let imdbId = movieId.startsWith("tt") ? movieId : "";
         if (!imdbId && movie.id) {
@@ -828,11 +941,11 @@ export default function LocalPlayerScreen() {
 
         if (!isMounted) return;
         tmdbMetaRef.current = {
-          title: (movie as any).title || (movie as any).name || "",
-          backdrop: (movie as any).backdrop_path
-            ? `${TMDB_IMAGE_W500}${(movie as any).backdrop_path}`
-            : (movie as any).poster_path
-              ? `${TMDB_IMAGE_W500}${(movie as any).poster_path}`
+          title: movie.title || movie.name || "",
+          backdrop: movie.backdrop_path
+            ? `${TMDB_IMAGE_W500}${movie.backdrop_path}`
+            : movie.poster_path
+              ? `${TMDB_IMAGE_W500}${movie.poster_path}`
               : "",
           imdbId: imdbId || movieId,
         };
@@ -842,25 +955,11 @@ export default function LocalPlayerScreen() {
   }, [movieId, mediaType]);
 
   // Gate to ignore stale currentTime/duration from the PREVIOUS episode until the
-  // newly-loaded stream reports its own fresh time. Without this, the old episode's
-  // near-end time (e.g. 21:37/21:58) briefly satisfies the next-episode threshold on
-  // the render right after navigation, prematurely showing the following episode's
-  // card (e.g. E4 while E3 is still loading). Reset synchronously during render the
-  // moment the stream URL changes — before any effect runs.
-  const prevStreamUrlRef = useRef(streamUrl);
+  // newly-loaded stream reports its own fresh time.
   const awaitingFreshTimeRef = useRef(false);
-  if (prevStreamUrlRef.current !== streamUrl) {
-    prevStreamUrlRef.current = streamUrl;
+  useEffect(() => {
     awaitingFreshTimeRef.current = true;
-  }
-
-  const [episodesSeasonNum, setEpisodesSeasonNum] = useState<number>(() => {
-    const s = searchParams.get("s");
-    return s ? parseInt(s) : 1;
-  });
-
-  // movi-player module loading is now handled inside MoviPlayerWrapper
-  // to guarantee custom-element registration before element creation.
+  }, [streamUrl]);
 
   // --------------------------------------------------------------------------------
   // 1. STRICT API CALL LIMITERS (Exactly 1 call per stream)
@@ -868,15 +967,11 @@ export default function LocalPlayerScreen() {
   const lastResolvedUrl = useRef<string | null>(null);
   useEffect(() => {
     if (!requestedSource || !pageActive || resumeRequired || externalHandoffStatus) {
-      setResolvedSrc("");
       lastResolvedUrl.current = null;
       return;
     }
     lastResolvedUrl.current = typeof requestedSource === "string" ? requestedSource : null;
-    setResolvedSrc("");
-    setPlayerError(null);
     if (typeof requestedSource !== "string") {
-      setResolvedSrc(requestedSource);
       return;
     }
     const controller = new AbortController();
@@ -895,7 +990,7 @@ export default function LocalPlayerScreen() {
       controller.abort();
       if (quickPlayRequest.current === controller) quickPlayRequest.current = null;
     };
-  }, [requestedSource, streamHeadersStr, forceProxy, streamProxyEnabled, pageActive, resumeRequired, externalHandoffStatus, sourceRetry]);
+  }, [requestedSource, streamHeadersStr, forceProxy, streamProxyEnabled, pageActive, resumeRequired, externalHandoffStatus, sourceRetry, setPlayerError, setResolvedSrc]);
 
   const lastFetchedSubsId = useRef<string | null>(null);
   useEffect(() => {
@@ -918,7 +1013,7 @@ export default function LocalPlayerScreen() {
             const tmdbType = isSeries ? "tv" : "movie";
             const externalIds = await fetchExternalIds(resolvedTmdbId!, tmdbType);
             if (externalIds?.imdb_id) imdbId = externalIds.imdb_id;
-          } catch (e) { }
+          } catch { }
         }
 
         const baseId = imdbId || `tmdb:${movieId}`;
@@ -957,7 +1052,7 @@ export default function LocalPlayerScreen() {
           if (externalIds?.imdb_id) imdbId = externalIds.imdb_id;
         }
         if (imdbId) {
-          let intervals: SkipInterval[] = [];
+          const intervals: SkipInterval[] = [];
 
           if (playbackSettingsRef.current.skipIntroEnabled) {
             const introDbSkips = await fetchSkipIntervals(imdbId, parseInt(season!), parseInt(episode!));
@@ -988,31 +1083,26 @@ export default function LocalPlayerScreen() {
   const autoNextLockRef = useRef(false);
 
   useEffect(() => {
-    if (!movieId || !hasValidTmdbId) { setNextEpisode(null); return; }
-    const isSeries = mediaType === "series" || mediaType === "tv" || season;
-    if (!isSeries || !season || !episode) { setNextEpisode(null); return; }
+    if (!isSeriesEpisode || !currentEpisodeFetchId) return;
 
-    const fetchId = `${movieId}:${season}:${episode}`;
-    if (lastFetchedNextId.current === fetchId) return;
-    lastFetchedNextId.current = fetchId;
+    if (lastFetchedNextId.current === currentEpisodeFetchId) return;
+    lastFetchedNextId.current = currentEpisodeFetchId;
 
     // Release the lock so this freshly loaded episode can fire its auto-next
     autoNextLockRef.current = false;
 
-    setShowNextEpisodeCard(false);
-    setNextSearching(false);
-    setNextCountdown(null);
-
     (async () => {
       try {
         const next = await fetchNextEpisode(resolvedTmdbId!, parseInt(season!), parseInt(episode!));
-        setNextEpisode(next);
+        setNextEpisodeState({ key: currentEpisodeFetchId, meta: next });
+        setNextSearching(false);
+        setNextCountdown(null);
       } catch (e) {
         console.error("fetchNextEpisode failed", e);
-        setNextEpisode(null);
+        setNextEpisodeState({ key: currentEpisodeFetchId, meta: null });
       }
     })();
-  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, episode]);
+  }, [isSeriesEpisode, currentEpisodeFetchId, resolvedTmdbId, season, episode]);
 
   // Fetch total seasons count for the episodes panel
   useEffect(() => {
@@ -1023,47 +1113,46 @@ export default function LocalPlayerScreen() {
       try {
         const details = await fetchTvDetails(resolvedTmdbId!);
         if (details?.number_of_seasons) setTotalSeasons(details.number_of_seasons);
-      } catch (_) { /* ignore */ }
+      } catch { /* ignore */ }
     })();
   }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season]);
 
   // Fetch episodes when the episodes panel is opened or season changes
   useEffect(() => {
-    if (!showEpisodesPanel || !movieId || !hasValidTmdbId) return;
-    setEpisodesLoading(true);
+    if (!showEpisodesPanel || !movieId || !hasValidTmdbId || !currentEpisodesKey) return;
+    let active = true;
     (async () => {
       try {
         const data = await fetchTvSeason(resolvedTmdbId!, episodesSeasonNum);
-        setEpisodesData(data?.episodes || []);
+        if (active) setEpisodesState({ key: currentEpisodesKey, items: (data?.episodes || []) as PlayerEpisodeItem[] });
       } catch (e) {
         console.error("Failed to fetch season episodes", e);
-        setEpisodesData([]);
-      } finally {
-        setEpisodesLoading(false);
+        if (active) setEpisodesState({ key: currentEpisodesKey, items: [] });
       }
     })();
-  }, [showEpisodesPanel, movieId, episodesSeasonNum]);
+    return () => { active = false; };
+  }, [showEpisodesPanel, movieId, hasValidTmdbId, resolvedTmdbId, episodesSeasonNum, currentEpisodesKey]);
 
 
   // --------------------------------------------------------------------------------
   // 2. STABLE EVENT LISTENERS (Prevents React Re-render Loop Crashes)
   // --------------------------------------------------------------------------------
-  const onStateChangeRef = useRef<((e: any) => void) | null>(null);
-  const onTracksChangeRef = useRef<((e: any) => void) | null>(null);
+  const onStateChangeRef = useRef<((e: CustomEvent<string>) => void) | null>(null);
+  const onTracksChangeRef = useRef<((e: CustomEvent<TracksChangeDetail>) => void) | null>(null);
   const onTimeUpdateRef = useRef<(() => void) | null>(null);
-  const onPlayerErrorRef = useRef<((e: any) => void) | null>(null);
+  const onPlayerErrorRef = useRef<((e: CustomEvent<Record<string, unknown>> & Partial<ErrorEvent>) => void) | null>(null);
 
   // Autoplay coordination: play only after BOTH the player is ready AND tracks
   // have been configured (or we've confirmed there are no tracks to configure).
   // This prevents the corrective-seek in trackschange from interrupting play().
   const playerReadyRef = useRef(false);
   const tracksSettledRef = useRef(false);
-  const autoplayScheduledRef = useRef<any>(null);
+  const autoplayScheduledRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Called from both 'ready' and 'trackschange'. Fires play() only when both
   // signals have arrived, OR as a 600ms fallback if trackschange never fires
   // (some streams have no tracks at all).
-  const scheduleAutoplay = (video: any) => {
+  const scheduleAutoplay = (video: MoviPlayerElement) => {
     if (autoplayTriggeredRef.current || userPausedRef.current) return;
     if (!playerReadyRef.current) return;
 
@@ -1081,7 +1170,7 @@ export default function LocalPlayerScreen() {
     }
 
     // Both ready + tracks settled: cancel any pending fallback and play.
-    clearTimeout(autoplayScheduledRef.current);
+    if (autoplayScheduledRef.current) clearTimeout(autoplayScheduledRef.current);
     autoplayScheduledRef.current = null;
 
     if (autoplayTriggeredRef.current || userPausedRef.current) return;
@@ -1089,13 +1178,15 @@ export default function LocalPlayerScreen() {
 
     // Apply resume seek and play.
     const doResumeAndPlay = () => {
-      const handlePlayError = (err?: any) => {
+      const handlePlayError = () => {
         setIsMuted(true);
         setMutedByAutoplay(true);
         if (typeof video.muted !== 'undefined') video.muted = true;
         if (video.player && typeof video.player.setMuted === 'function') video.player.setMuted(true);
         setTimeout(() => {
-          if (videoRef.current === video && !userPausedRef.current) typeof video.play === 'function' && video.play();
+          if (videoRef.current === video && !userPausedRef.current && typeof video.play === 'function') {
+            void video.play()?.catch(() => {});
+          }
         }, 100);
       };
 
@@ -1118,7 +1209,7 @@ export default function LocalPlayerScreen() {
       // Start playback. The player runs its first-play pipeline asynchronously
       // after play() returns, so we apply the resume seek in a retry loop below.
       const p = typeof video.play === 'function' ? video.play() : null;
-      if (p && typeof p.catch === 'function') p.catch((err: any) => handlePlayError(err));
+      if (p && typeof p.catch === 'function') p.catch(() => handlePlayError());
 
       // Retry-seek loop: poll until the player reaches a stable state, then
       // apply the resume seek. The player's internal first-play seek(0) runs
@@ -1132,11 +1223,11 @@ export default function LocalPlayerScreen() {
           const state = video.player?.getState?.();
           if (Math.abs((video.currentTime ?? 0) - targetTime) < 2) return; // already there
           if (state === 'playing' || state === 'paused' || state === 'buffering') {
-            try { video.currentTime = targetTime; } catch (_) {}
+            try { video.currentTime = targetTime; } catch {}
             // One verification pass: retry if the seek didn't take
             setTimeout(() => {
               if (Math.abs((video.currentTime ?? 0) - targetTime) > 5 && !userPausedRef.current) {
-                try { video.currentTime = targetTime; } catch (_) {}
+                try { video.currentTime = targetTime; } catch {}
               }
             }, 500);
             return;
@@ -1165,9 +1256,7 @@ export default function LocalPlayerScreen() {
   const audiosCache = useRef(JSON.stringify([{ id: 0, name: "Default" }]));
   const subtitlesCache = useRef(JSON.stringify([{ id: -1, name: "None" }]));
 
-  // Assign refs DIRECTLY during render — no useEffect needed.
-  // Refs don't trigger re-renders so this is safe and avoids infinite loops.
-  onStateChangeRef.current = (e: any) => {
+  onStateChangeRef.current = (e: CustomEvent<string>) => {
     const video = videoRef.current;
     if (!video || !resolvedSrc) return;
     const isMatching = resolvedSrc instanceof File ? video.src === resolvedSrc : video.getAttribute("src") === resolvedSrc;
@@ -1187,7 +1276,7 @@ export default function LocalPlayerScreen() {
       try {
         const isSw = !!(video.player?.isSoftwareDecoding?.() || (typeof video.isSoftwareDecoding === 'function' && video.isSoftwareDecoding()));
         setIsSoftwareDec(isSw);
-      } catch (_) { }
+      } catch { }
     }
     else if (state === 'paused' || state === 'ended') {
       setIsPlaying(false);
@@ -1206,13 +1295,13 @@ export default function LocalPlayerScreen() {
             configureShakaPerformance(video);
             video.__shakaConfigured = true;
           }
-        } catch (_) { }
+        } catch { }
       }
 
       try {
         const isSw = !!(video.player?.isSoftwareDecoding?.() || (typeof video.isSoftwareDecoding === 'function' && video.isSoftwareDecoding()));
         setIsSoftwareDec(isSw);
-      } catch (_) { }
+      } catch { }
 
       // Fallback: if trackschange never fired subtitle tracks, unlock subPrefApplied
       if (!subPrefAppliedRef.current) {
@@ -1243,19 +1332,19 @@ export default function LocalPlayerScreen() {
     }
   };
 
-  onTracksChangeRef.current = (e: any) => {
+  onTracksChangeRef.current = (e: CustomEvent<TracksChangeDetail>) => {
     const video = videoRef.current;
     if (!video || !resolvedSrc) return;
     const isMatching = resolvedSrc instanceof File ? video.src === resolvedSrc : video.getAttribute("src") === resolvedSrc;
     if (!isMatching) return;
 
-    const { audio, subtitle } = e.detail;
+    const { audio = [], subtitle = [] } = e.detail || {};
     let didUpdateAudioPrefs = false;
     let didUpdateSubPrefs = false;
 
     const prefs = playbackSettingsRef.current;
 
-    if (!audioPrefAppliedRef.current && audio?.length > 0) {
+    if (!audioPrefAppliedRef.current && audio.length > 0) {
       const prefAudio = prefs.preferredAudioLanguage;
       const secAudio = prefs.secondaryAudioLanguage;
 
@@ -1263,16 +1352,16 @@ export default function LocalPlayerScreen() {
 
       if (prefAudio && prefAudio.toLowerCase() !== "none") {
         let targetId = -1;
-        const exactMatch = audio.find((t: any) => {
-          const match = isLanguageMatch(t.language, t.label, prefAudio);
+        const exactMatch = audio.find((t: PlayerMediaTrack) => {
+          const match = isLanguageMatch(t.language || "", t.label || "", prefAudio);
           if (match) console.log(`[MoviPlayer] Found primary audio match: ${t.language} / ${t.label} (ID: ${t.id})`);
           return match;
         });
 
         if (exactMatch) targetId = exactMatch.id;
         else if (secAudio && secAudio.toLowerCase() !== "none") {
-          const secMatch = audio.find((t: any) => {
-            const match = isLanguageMatch(t.language, t.label, secAudio);
+          const secMatch = audio.find((t: PlayerMediaTrack) => {
+            const match = isLanguageMatch(t.language || "", t.label || "", secAudio);
             if (match) console.log(`[MoviPlayer] Found secondary audio match: ${t.language} / ${t.label} (ID: ${t.id})`);
             return match;
           });
@@ -1284,7 +1373,7 @@ export default function LocalPlayerScreen() {
           try {
             const player = video.player;
             if (player) {
-              if (typeof player.isNativeAudioActive === 'function' && player.isNativeAudioActive()) player.useMuxedAudio();
+              if (typeof player.isNativeAudioActive === 'function' && player.isNativeAudioActive()) player.useMuxedAudio?.();
               if (typeof player.selectAudioTrack === 'function') player.selectAudioTrack(targetId);
             } else if (typeof video.selectAudioTrack === 'function') {
               video.selectAudioTrack(targetId);
@@ -1303,7 +1392,7 @@ export default function LocalPlayerScreen() {
     }
 
     if (!subPrefAppliedRef.current) {
-      if (subtitle?.length > 0) {
+      if (subtitle.length > 0) {
         const prefSub = prefs.preferredSubtitleLanguage;
         const secSub = prefs.secondarySubtitleLanguage;
 
@@ -1311,40 +1400,40 @@ export default function LocalPlayerScreen() {
 
         if (prefSub && prefSub.toLowerCase() !== "none") {
           let targetId = -1;
-          const isForcedTrack = (t: any) => t.forced === true || t.label?.toLowerCase().includes("forced") || t.language?.toLowerCase().includes("forced");
+          const isForcedTrack = (t: PlayerMediaTrack) => t.forced === true || t.label?.toLowerCase().includes("forced") || t.language?.toLowerCase().includes("forced");
 
-          let forcedMatch = null;
+          let forcedMatch: PlayerMediaTrack | undefined;
           if (prefs.useForcedSubtitles) {
-            forcedMatch = subtitle.find((t: any) => {
+            forcedMatch = subtitle.find((t: PlayerMediaTrack) => {
               if (!isForcedTrack(t)) return false;
-              const match = isLanguageMatch(t.language, t.label, prefSub);
+              const match = isLanguageMatch(t.language || "", t.label || "", prefSub);
               if (match) console.log(`[MoviPlayer] Found primary forced subtitle match: ${t.language} / ${t.label} (ID: ${t.id})`);
               return match;
             });
           }
 
-          const exactMatch = forcedMatch || subtitle.find((t: any) => {
+          const exactMatch = forcedMatch || subtitle.find((t: PlayerMediaTrack) => {
             if (isForcedTrack(t)) return false;
-            const match = isLanguageMatch(t.language, t.label, prefSub);
+            const match = isLanguageMatch(t.language || "", t.label || "", prefSub);
             if (match) console.log(`[MoviPlayer] Found primary subtitle match: ${t.language} / ${t.label} (ID: ${t.id})`);
             return match;
           });
 
           if (exactMatch) targetId = exactMatch.id;
           else if (secSub && secSub.toLowerCase() !== "none") {
-            let forcedSecMatch = null;
+            let forcedSecMatch: PlayerMediaTrack | undefined;
             if (prefs.useForcedSubtitles) {
-              forcedSecMatch = subtitle.find((t: any) => {
+              forcedSecMatch = subtitle.find((t: PlayerMediaTrack) => {
                 if (!isForcedTrack(t)) return false;
-                const match = isLanguageMatch(t.language, t.label, secSub);
+                const match = isLanguageMatch(t.language || "", t.label || "", secSub);
                 if (match) console.log(`[MoviPlayer] Found secondary forced subtitle match: ${t.language} / ${t.label} (ID: ${t.id})`);
                 return match;
               });
             }
 
-            const secMatch = forcedSecMatch || subtitle.find((t: any) => {
+            const secMatch = forcedSecMatch || subtitle.find((t: PlayerMediaTrack) => {
               if (isForcedTrack(t)) return false;
-              const match = isLanguageMatch(t.language, t.label, secSub);
+              const match = isLanguageMatch(t.language || "", t.label || "", secSub);
               if (match) console.log(`[MoviPlayer] Found secondary subtitle match: ${t.language} / ${t.label} (ID: ${t.id})`);
               return match;
             });
@@ -1386,17 +1475,17 @@ export default function LocalPlayerScreen() {
           }
         } else if (prefs.useForcedSubtitles) {
           // prefSub is "none" but useForcedSubtitles is true: auto-select forced subtitle matching active audio language
-          const activeAudioTrack = audio.find((t: any) => t.active);
+          const activeAudioTrack = audio.find((t: PlayerMediaTrack) => t.active);
           const audioLang = activeAudioTrack?.language || prefs.preferredAudioLanguage || "en";
-          const isForcedTrack = (t: any) => t.forced === true || t.label?.toLowerCase().includes("forced") || t.language?.toLowerCase().includes("forced");
+          const isForcedTrack = (t: PlayerMediaTrack) => t.forced === true || t.label?.toLowerCase().includes("forced") || t.language?.toLowerCase().includes("forced");
 
-          const forcedMatch = subtitle.find((t: any) => {
+          const forcedMatch = subtitle.find((t: PlayerMediaTrack) => {
             if (!isForcedTrack(t)) return false;
-            return isLanguageMatch(t.language, t.label, audioLang);
+            return isLanguageMatch(t.language || "", t.label || "", audioLang);
           });
 
           if (forcedMatch) {
-            let targetId = forcedMatch.id;
+            const targetId = forcedMatch.id;
             console.log(`[MoviPlayer] Found forced subtitle matching active audio language (${audioLang}): ID ${targetId}`);
             if (!activeExternalSubRef.current) {
               try {
@@ -1427,8 +1516,8 @@ export default function LocalPlayerScreen() {
     // Signal tracks are settled; fire autoplay if player is already ready.
     tracksSettledRef.current = true;
     scheduleAutoplay(video);
-    if (audio?.length > 0) {
-      const newAudios = audio.map((t: any, i: number) => {
+    if (audio.length > 0) {
+      const newAudios = audio.map((t: PlayerMediaTrack, i: number) => {
         const parts = [t.language, t.label, t.codec ? `[${t.codec}]` : '', t.channels ? `${t.channels}ch` : ''];
         const niceName = parts.filter(Boolean).join(' ') || `Audio ${i + 1}`;
         return { id: t.id, name: niceName };
@@ -1438,7 +1527,7 @@ export default function LocalPlayerScreen() {
         audiosCache.current = strAudios;
         setAudios(newAudios);
       }
-      const active = audio.find((t: any) => t.active);
+      const active = audio.find((t: PlayerMediaTrack) => t.active);
       if (!didUpdateAudioPrefs && active && selectedAudio !== active.id) {
         setSelectedAudio(active.id);
       }
@@ -1451,8 +1540,8 @@ export default function LocalPlayerScreen() {
       setTimeout(() => forceStereoDownmix(video), 250);
       setTimeout(() => forceStereoDownmix(video), 1000);
     }
-    if (subtitle?.length > 0) {
-      const newSubs = [{ id: -1, name: 'None' }, ...subtitle.map((t: any, i: number) => {
+    if (subtitle.length > 0) {
+      const newSubs = [{ id: -1, name: 'None' }, ...subtitle.map((t: PlayerMediaTrack, i: number) => {
         const niceName = [t.language, t.label].filter(Boolean).join(' ') || `Subtitle ${i + 1}`;
         return { id: t.id, name: niceName, language: t.language, label: t.label };
       })];
@@ -1461,7 +1550,7 @@ export default function LocalPlayerScreen() {
         subtitlesCache.current = strSubs;
         setSubtitles(newSubs);
       }
-      const active = subtitle.find((t: any) => t.active);
+      const active = subtitle.find((t: PlayerMediaTrack) => t.active);
       if (!didUpdateSubPrefs && active && selectedSub !== active.id) {
         setSelectedSub(active.id);
       }
@@ -1546,36 +1635,24 @@ export default function LocalPlayerScreen() {
     try {
       const isSw = !!(video.player?.isSoftwareDecoding?.() || (typeof video.isSoftwareDecoding === 'function' && video.isSoftwareDecoding()));
       setIsSoftwareDec(isSw);
-    } catch (_) { }
+    } catch { }
   };
 
-  onPlayerErrorRef.current = (e: any) => {
+  onPlayerErrorRef.current = (e: CustomEvent<Record<string, unknown>> & Partial<ErrorEvent>) => {
     const video = videoRef.current;
     if (!video) return;
     const errObj = video.error || (video.video && video.video.error);
-    const detail = e.detail || {};
+    const detail = (e.detail || {}) as Record<string, unknown>;
 
     // Shaka Player error fields
-    const shakaCode = detail.code || e.code || e.detail?.code;
-    const shakaCategory = detail.category || e.detail?.category;
-    const shakaSeverity = detail.severity || e.detail?.severity;
-    const shakaData = detail.data || e.detail?.data;
-    const msg = detail.message || e.message || errObj?.message || 'none';
+    const shakaCode = (detail.code || (e as { code?: unknown }).code) as string | number | undefined;
+    const shakaCategory = detail.category as string | number | undefined;
+    const shakaSeverity = detail.severity as string | number | undefined;
+    const shakaData = detail.data;
+    const msg = String(detail.message || e.message || errObj?.message || 'none');
 
     // Gather all top-level keys
-    const collected: any = {};
-    const target = e.detail || e;
-    if (target) {
-      const keys = Object.getOwnPropertyNames(target);
-      for (const key of keys) {
-        try {
-          const val = target[key];
-          if (typeof val !== 'function' && typeof val !== 'object') {
-            collected[key] = val;
-          }
-        } catch { }
-      }
-    }
+    const collected = getErrorDetailProperties(e.detail || e);
 
     const errStr = `${msg} ${errObj?.message || ''} ${JSON.stringify(collected)}`.toLowerCase();
     const isCorsOrFetch =
@@ -1613,12 +1690,12 @@ EventDump: ${JSON.stringify(collected)}`;
     }
   };
 
-  const stableStateChange = useCallback((e: any) => onStateChangeRef.current?.(e), []);
-  const stableTracksChange = useCallback((e: any) => onTracksChangeRef.current?.(e), []);
+  const stableStateChange = useCallback((e: Event) => onStateChangeRef.current?.(e as CustomEvent<string>), []);
+  const stableTracksChange = useCallback((e: Event) => onTracksChangeRef.current?.(e as CustomEvent<TracksChangeDetail>), []);
   const stableTimeUpdate = useCallback(() => onTimeUpdateRef.current?.(), []);
-  const stableError = useCallback((e: any) => onPlayerErrorRef.current?.(e), []);
+  const stableError = useCallback((e: Event) => onPlayerErrorRef.current?.(e as CustomEvent<Record<string, unknown>> & Partial<ErrorEvent>), []);
 
-  const initBrowserPlayer = useCallback((player: HTMLElement) => {
+  const initBrowserPlayer = useCallback((player: MoviPlayerElement) => {
     videoRef.current = player;
     applySubtitleStyleToPlayer(player, subtitleStyleRef.current);
 
@@ -1711,51 +1788,38 @@ EventDump: ${JSON.stringify(collected)}`;
         traktScrobble("pause", payload);
       }
     }
-  }, [isPlaying, movieId, mediaType, season, episode, isLocalTesting]);
+  }, [isPlaying, movieId, mediaType, season, episode, isLocalTesting, hasValidTmdbId, resolvedTmdbId]);
 
   // Skip segment — derived value, no setState needed
   const activeSkip = skipIntervals.find(i => currentTime >= i.startTime && currentTime <= i.endTime) || null;
 
-  // Ref used by the threshold/ended effects to invoke playNextEpisode without
-  // a direct lexical reference (the callback is declared further down).
-  const playNextRef = useRef<(() => void) | null>(null);
+  // Derived next-episode card visibility & threshold auto-advance
+  const outro = skipIntervals.find((i) => i.type === "outro");
+  const hasValidOutro = Boolean(outro && duration > 0 && outro.startTime > duration * 0.5);
+  const remaining = duration - currentTime;
+  const pctPlayed = duration > 0 ? currentTime / duration : 0;
+  const pastThreshold = Boolean(
+    !autoNextLockRef.current &&
+    nextEpisode &&
+    duration > 0 &&
+    currentTime >= 60 &&
+    (hasValidOutro ? currentTime >= outro!.startTime : (remaining <= 30 || pctPlayed >= 0.95))
+  );
+  const hideThreshold = hasValidOutro ? currentTime < outro!.startTime : remaining > 60;
+  const showNextEpisodeCard = Boolean(
+    nextEpisode &&
+    dismissedNextKey !== currentEpisodeFetchId &&
+    (endedEpisodeKey === currentEpisodeFetchId || (pastThreshold && !hideThreshold))
+  );
 
-  // Show next-episode card when we get near the end of the current episode.
-  // Threshold: <= 30s remaining OR position >= 95% (whichever fires first).
-  // Auto-starts if autoNextEnabled is true.
   useEffect(() => {
-    if (autoNextLockRef.current) return;
-    if (!nextEpisode || duration <= 0) return;
-
-    // Ignore stale time from the previous episode until the new stream reports
-    // its own fresh time (cleared in onTimeUpdate). This prevents the following
-    // episode's card from flashing while the just-started episode is still loading.
-    if (awaitingFreshTimeRef.current) return;
-
-    // CRITICAL GUARD: Do not process threshold during the first 60 seconds of ANY episode.
-    // This absolutely guarantees that stale currentTime/duration from the previous
-    // episode cannot trigger a chain-fire to the next-next episode before the
-    // player state has settled.
-    if (currentTime < 60) return;
-
-    const remaining = duration - currentTime;
-    const pctPlayed = currentTime / duration;
-    const outro = skipIntervals.find((i) => i.type === "outro");
-    const hasValidOutro = outro && outro.startTime > duration * 0.5;
-    const shouldShow = hasValidOutro ? (currentTime >= outro.startTime) : (remaining <= 30 || pctPlayed >= 0.95);
-
-    if (shouldShow && !showNextEpisodeCard && !userDismissedNextCardRef.current) {
-      setShowNextEpisodeCard(true);
-      if (autoNextEnabled && nextEpisode.hasAired && !hasValidOutro) {
-        playNextRef.current?.();
-      }
-    } else if (!shouldShow && showNextEpisodeCard) {
-      const shouldHide = hasValidOutro ? (currentTime < outro.startTime) : (remaining > 60);
-      if (shouldHide) {
-        setShowNextEpisodeCard(false);
-      }
+    if (!pastThreshold || !nextEpisode) return;
+    if (awaitingFreshTimeRef.current || autoNextLockRef.current) return;
+    if (dismissedNextKey === currentEpisodeFetchId) return;
+    if (autoNextEnabled && nextEpisode.hasAired && !hasValidOutro) {
+      playNextRef.current?.();
     }
-  }, [currentTime, duration, nextEpisode, autoNextEnabled, showNextEpisodeCard, skipIntervals]);
+  }, [pastThreshold, nextEpisode, autoNextEnabled, hasValidOutro, dismissedNextKey, currentEpisodeFetchId]);
 
   // Fallback: Show card (and auto-play) if the video ends but the threshold
   // somehow didn't fire (e.g. user seeked past the threshold right to the end).
@@ -1768,23 +1832,17 @@ EventDump: ${JSON.stringify(collected)}`;
       if (!nextEpisode) return;
       if (nextSearching || nextCountdown != null) return;
 
-      setShowNextEpisodeCard(true);
+      setEndedEpisodeKey(currentEpisodeFetchId);
       if (autoNextEnabled && nextEpisode.hasAired) {
         setTimeout(() => { playNextRef.current?.(); }, 300);
       }
     };
     v.addEventListener("ended", onEnded);
     return () => v.removeEventListener("ended", onEnded);
-  }, [nextEpisode, autoNextEnabled, nextSearching, nextCountdown]);
+  }, [nextEpisode, autoNextEnabled, nextSearching, nextCountdown, currentEpisodeFetchId]);
 
-  // ─── SIMPLIFIED AUTOPLAY ────────────────────────────────────────────────
-  // Rule: always play unless the user explicitly paused. We just call play()
-  // on statechange===ready. If the browser blocks unmuted autoplay we show
-  // the play button (setUserPaused(true)). That's it — no hasStarted tracking.
-  const userPausedRef = useRef(false);
+  // Keep userPausedRef in sync
   useEffect(() => { userPausedRef.current = userPaused; }, [userPaused]);
-
-  // Redundant autoplay effect removed. Autoplay is now managed via the stable statechange listener for 100% reliability.
 
   // Reflect playback rate on the player.
   useEffect(() => {
@@ -1794,7 +1852,7 @@ EventDump: ${JSON.stringify(collected)}`;
       v.playbackRate = playbackRate; 
       v.playbackrate = playbackRate;
       if (v.setAttribute) v.setAttribute('playbackrate', String(playbackRate));
-    } catch (_) { /* ignore */ }
+    } catch { /* ignore */ }
   }, [playbackRate, resolvedSrc]);
 
   // Synchronize volume and muted state to the player on mount/src changes
@@ -1804,43 +1862,23 @@ EventDump: ${JSON.stringify(collected)}`;
     try {
       if (typeof v.volume !== 'undefined') v.volume = volume;
       if (typeof v.muted !== 'undefined') v.muted = isMuted;
-    } catch (_) { }
+    } catch { }
   }, [volume, isMuted, resolvedSrc]);
 
-  // Clear stale state IMMEDIATELY when the requested stream URL changes.
-  // This prevents the threshold effect from accidentally chain-firing if the
-  // previous episode's currentTime lingers while the new metadata loads.
+  // Clear imperative player state when requestedSource changes (React state resets automatically via activeMetrics).
   useEffect(() => {
-    setCurrentTime(0);
-    setDuration(0);
-    setIsPlaying(false);
-    setUserPaused(false);
-    setShowNextEpisodeCard(false);
-    userDismissedNextCardRef.current = false;
     hasResumedRef.current = false;
     autoplayTriggeredRef.current = false;
-
-    // Reset autoplay coordination gates for the new stream
     playerReadyRef.current = false;
     tracksSettledRef.current = false;
-    clearTimeout(autoplayScheduledRef.current);
+    if (autoplayScheduledRef.current) clearTimeout(autoplayScheduledRef.current);
     autoplayScheduledRef.current = null;
-
-    // Clear out refs so tracks change events trigger correctly for new streams
     audiosCache.current = JSON.stringify([{ id: 0, name: "Default" }]);
     subtitlesCache.current = JSON.stringify([{ id: -1, name: "None" }]);
     audioPrefAppliedRef.current = false;
     subPrefAppliedRef.current = false;
-
-    // Reset subtitle timing offset — a new episode/file has its own sync.
-    setSubtitleDelayState(0);
     subtitleDelayRef.current = 0;
   }, [requestedSource]);
-
-  // Close any open menu when the controls auto-hide.
-  useEffect(() => {
-    if (!showControls && openMenu !== null) setOpenMenu(null);
-  }, [showControls, openMenu]);
 
   // Track fullscreen state changes so the toggle button reflects the truth.
   // We must listen to both the standard event and the webkit-prefixed event
@@ -1849,7 +1887,7 @@ EventDump: ${JSON.stringify(collected)}`;
     const onFs = () =>
       setIsFullscreen(
         Boolean(document.fullscreenElement) ||
-        Boolean((document as any).webkitFullscreenElement)
+        Boolean((document as DocumentWithWebkitFullscreen).webkitFullscreenElement)
       );
     document.addEventListener("fullscreenchange", onFs);
     document.addEventListener("webkitfullscreenchange", onFs);
@@ -1861,7 +1899,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
   // Persist auto-next-episode preference.
   useEffect(() => {
-    try { localStorage.setItem("nuvio.autoNextEpisode", String(autoNextEnabled)); } catch (_) { /* ignore */ }
+    try { localStorage.setItem("nuvio.autoNextEpisode", String(autoNextEnabled)); } catch { /* ignore */ }
   }, [autoNextEnabled]);
 
   // Controls UI visibility
@@ -1877,6 +1915,65 @@ EventDump: ${JSON.stringify(collected)}`;
   const statsControls = usePlayerStats(containerRef, resetControlsTimeout);
   const controlsVisible = !isPlaying || showControls || statsControls.open;
 
+  const exitingToDashboardRef = useRef(false);
+
+  const navigateBack = useCallback(() => {
+    quickPlayRequest.current?.abort();
+    handoffRequest.current?.abort();
+    releaseBrowserMedia(videoRef);
+    setResolvedSrc("");
+    setIsPlaying(false);
+    setIsBuffering(false);
+    if (isLocalTesting) {
+      exitingToDashboardRef.current = true;
+      router.replace("/dashboard");
+      return;
+    }
+    window.location.href = referrerUrl;
+  }, [isLocalTesting, referrerUrl, router, setIsPlaying, setResolvedSrc]);
+
+  useEffect(() => {
+    if (!isLocalTesting) return;
+    const onPopState = (event: PopStateEvent) => {
+      if (exitingToDashboardRef.current) return;
+      if (window.location.pathname !== "/player" && window.location.pathname !== "/dashboard") {
+        event.stopImmediatePropagation();
+        exitingToDashboardRef.current = true;
+        quickPlayRequest.current?.abort();
+        handoffRequest.current?.abort();
+        releaseBrowserMedia(videoRef);
+        window.setTimeout(() => window.location.replace("/dashboard"), 0);
+      }
+    };
+    window.addEventListener("popstate", onPopState, true);
+
+    type NavEvent = Event & { navigationType?: string; cancelable?: boolean; destination?: { url?: string } };
+    const navApi = (window as unknown as { navigation?: EventTarget }).navigation;
+    const onNavigate = (event: Event) => {
+      const nav = event as NavEvent;
+      if (exitingToDashboardRef.current || nav.navigationType !== "traverse") return;
+      const destUrl = nav.destination?.url;
+      if (!destUrl) return;
+      try {
+        const dest = new URL(destUrl, window.location.origin);
+        if (dest.origin === window.location.origin && dest.pathname !== "/player" && dest.pathname !== "/dashboard") {
+          if (nav.cancelable) nav.preventDefault();
+          exitingToDashboardRef.current = true;
+          quickPlayRequest.current?.abort();
+          handoffRequest.current?.abort();
+          releaseBrowserMedia(videoRef);
+          router.replace("/dashboard");
+        }
+      } catch { /* ignore invalid destination URL */ }
+    };
+    navApi?.addEventListener("navigate", onNavigate);
+
+    return () => {
+      window.removeEventListener("popstate", onPopState, true);
+      navApi?.removeEventListener("navigate", onNavigate);
+    };
+  }, [isLocalTesting, router]);
+
   const canPausePlayback = isPlaying || (isBuffering && !userPaused);
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -1889,7 +1986,7 @@ EventDump: ${JSON.stringify(collected)}`;
     } else if (typeof video.play === 'function') {
       void video.play()?.catch(() => {});
     }
-  }, [canPausePlayback, resolvedSrc]);
+  }, [canPausePlayback, resolvedSrc, setUserPaused]);
 
   const handleUnmute = useCallback(() => {
     setMutedByAutoplay(false);
@@ -1928,14 +2025,6 @@ EventDump: ${JSON.stringify(collected)}`;
     }
   };
 
-  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-    const video = videoRef.current;
-    if (!video || !duration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = (e.clientX - rect.left) / rect.width;
-    video.currentTime = ratio * duration;
-  };
-
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseFloat(e.target.value);
     setVolume(val);
@@ -1968,7 +2057,7 @@ EventDump: ${JSON.stringify(collected)}`;
           const ids = await fetchExternalIds(resolvedTmdbId!, "tv");
           if (ids?.imdb_id) baseId = ids.imdb_id;
         }
-      } catch (_) { /* fall back to tmdb id */ }
+      } catch { /* fall back to tmdb id */ }
 
       const videoId = `${baseId}:${nextEpisode.season}:${nextEpisode.episode}`;
       // Prefer the same addon the current episode is playing from. The addon
@@ -1984,7 +2073,7 @@ EventDump: ${JSON.stringify(collected)}`;
         // user can still trigger manual playback later.
         autoNextLockRef.current = false;
         setNextSearching(false);
-        setShowNextEpisodeCard(false);
+        setDismissedNextKey(currentEpisodeFetchId);
         setShowStreamPicker(true);
         return;
       }
@@ -2012,7 +2101,7 @@ EventDump: ${JSON.stringify(collected)}`;
       setNextSearching(false);
       setNextCountdown(null);
     }
-  }, [movieId, mediaType, nextEpisode, nextSearching, nextCountdown, router]);
+  }, [movieId, mediaType, nextEpisode, nextSearching, nextCountdown, router, hasValidTmdbId, resolvedTmdbId, currentEpisodeFetchId]);
 
   // Play a specific episode from the episodes panel
   const playEpisode = useCallback(async (targetSeason: number, targetEpisode: number) => {
@@ -2045,23 +2134,24 @@ EventDump: ${JSON.stringify(collected)}`;
   //      on; calling it on documentElement throws in Brave (the bug in the screenshot).
   const toggleFullscreen = useCallback(() => {
     try {
+      const doc = document as DocumentWithWebkitFullscreen;
       const isInFullscreen =
-        !!document.fullscreenElement ||
-        !!(document as any).webkitFullscreenElement;
+        Boolean(doc.fullscreenElement) ||
+        Boolean(doc.webkitFullscreenElement);
 
       if (isInFullscreen) {
         // ── Exit fullscreen ────────────────────────────────────────────────
-        if (typeof document.exitFullscreen === 'function') {
-          document.exitFullscreen().catch(() => { });
-        } else if (typeof (document as any).webkitExitFullscreen === 'function') {
-          (document as any).webkitExitFullscreen();
-        } else if (typeof (document as any).webkitCancelFullScreen === 'function') {
-          (document as any).webkitCancelFullScreen();
+        if (typeof doc.exitFullscreen === 'function') {
+          doc.exitFullscreen().catch(() => { });
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          doc.webkitExitFullscreen();
+        } else if (typeof doc.webkitCancelFullScreen === 'function') {
+          doc.webkitCancelFullScreen();
         }
       } else {
         // ── Enter fullscreen ───────────────────────────────────────────────
         // Prefer our container element; fall back to documentElement; then video.
-        const el: any = containerRef.current ?? document.documentElement;
+        const el = (containerRef.current ?? document.documentElement) as ElementWithWebkitFullscreen;
 
         if (typeof el.requestFullscreen === 'function') {
           // Standard API (Chrome, Firefox, Edge, Brave)
@@ -2074,14 +2164,14 @@ EventDump: ${JSON.stringify(collected)}`;
         } else {
           // Absolute last resort: use webkitEnterFullscreen on the raw <video>
           // element (works in some older WebKit). Only valid on HTMLVideoElement.
-          const innerVideo = videoRef.current?.shadowRoot?.querySelector('video')
-            ?? videoRef.current;
+          const innerVideo = (videoRef.current?.shadowRoot?.querySelector('video')
+            ?? videoRef.current) as ElementWithWebkitFullscreen | null;
           if (innerVideo && typeof innerVideo.webkitEnterFullscreen === 'function') {
             innerVideo.webkitEnterFullscreen();
           }
         }
       }
-    } catch (e) {
+    } catch {
       // Swallow silently — errors here are almost always permission/gesture
       // timing issues that resolve on the next user interaction.
     }
@@ -2092,7 +2182,26 @@ EventDump: ${JSON.stringify(collected)}`;
     const handler = (e: KeyboardEvent) => {
       // Ignore when the user is typing in an input
       const tgt = e.target as HTMLElement | null;
-      if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable)) return;
+      if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.tagName === "SELECT" || tgt.isContentEditable)) return;
+
+      if (isLocalTesting) {
+        if (e.key === "Backspace") {
+          e.preventDefault();
+          navigateBack();
+          return;
+        }
+        if (e.key === "Escape" && !document.fullscreenElement) {
+          if (showHwWarningModal) { setShowHwWarningModal(false); return; }
+          if (showEpisodesPanel) { setShowEpisodesPanel(false); return; }
+          if (showStreamPicker) { setShowStreamPicker(false); return; }
+          if (openMenu) { setOpenMenu(null); return; }
+          if (!showAddLinkModal && !statsControls.open) {
+            e.preventDefault();
+            navigateBack();
+            return;
+          }
+        }
+      }
 
       const video = videoRef.current;
       if (!video) return;
@@ -2181,7 +2290,7 @@ EventDump: ${JSON.stringify(collected)}`;
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [duration, isMuted, volume, togglePlay, toggleFullscreen, resetControlsTimeout, nextEpisode, nextSearching, playNextEpisode]);
+  }, [duration, isMuted, volume, togglePlay, toggleFullscreen, resetControlsTimeout, nextEpisode, nextSearching, playNextEpisode, isLocalTesting, navigateBack, showHwWarningModal, showEpisodesPanel, showStreamPicker, openMenu, showAddLinkModal, statsControls.open]);
 
   // External player metadata & launch logic
   const externalMediaMeta = useMemo<ExternalPlayerMediaMeta>(() => {
@@ -2209,7 +2318,7 @@ EventDump: ${JSON.stringify(collected)}`;
     quickPlayRequest.current?.abort();
     const captured = releaseBrowserMedia(videoRef);
     if (captured !== undefined && requestedSource) parkedPosition.current = { source: requestedSource, time: captured };
-    clearTimeout(autoplayScheduledRef.current);
+    if (autoplayScheduledRef.current) clearTimeout(autoplayScheduledRef.current);
     autoplayScheduledRef.current = null;
     autoplayTriggeredRef.current = false;
     playerReadyRef.current = false;
@@ -2238,6 +2347,8 @@ EventDump: ${JSON.stringify(collected)}`;
     setExternalHandoffStatus("Opening your player…");
     try {
       const url = externalMediaMeta.url || await resolveExternalTicket(requestedSource, attempt.signal);
+      const safeDirect = extractDirectStreamUrl(url);
+      if (safeDirect && !attempt.signal.aborted) setExternalStreamUrl(safeDirect);
       const result = await openConfiguredExternalPlayer(getDefaultExternalPlayer(), {
         ...externalMediaMeta, url, currentTime: position,
       }, { id: handoffId.current, retry: Boolean(previous), signal: attempt.signal });
@@ -2261,6 +2372,7 @@ EventDump: ${JSON.stringify(collected)}`;
     userPausedRef.current = false;
     setUserPaused(false);
     setExternalHandoffStatus("");
+    setExternalStreamUrl(null);
     setResumeRequired(false);
     setOpeningExternal(false);
     setSourceRetry((attempt) => attempt + 1);
@@ -2270,7 +2382,7 @@ EventDump: ${JSON.stringify(collected)}`;
     setIsBuffering(false);
     setIsPlaying(false);
     setPlayerError(message);
-  }, []);
+  }, [setIsPlaying, setPlayerError]);
 
   const handleAudioChange = (id: number) => {
     setSelectedAudio(id);
@@ -2281,7 +2393,7 @@ EventDump: ${JSON.stringify(collected)}`;
         const player = video.player;
         if (player) {
           if (typeof player.isNativeAudioActive === 'function' && player.isNativeAudioActive()) {
-            player.useMuxedAudio();
+            player.useMuxedAudio?.();
           }
           if (typeof player.selectAudioTrack === 'function') {
             player.selectAudioTrack(numId);
@@ -2301,7 +2413,7 @@ EventDump: ${JSON.stringify(collected)}`;
         forceStereoDownmix(video);
         setTimeout(() => forceStereoDownmix(video), 250);
         setTimeout(() => forceStereoDownmix(video), 800);
-      } catch (_) {
+      } catch {
         // Silently fail track switch
       }
     }
@@ -2316,9 +2428,10 @@ EventDump: ${JSON.stringify(collected)}`;
     if (moviEl) {
       // Clean any previously injected sidecar <track> children from <movi-player>
       const existing = moviEl.querySelectorAll('track.addon-sub');
-      existing.forEach((t: any) => {
-        if (t.src && t.src.startsWith('blob:')) URL.revokeObjectURL(t.src);
-        t.remove();
+      existing.forEach((t) => {
+        const trackEl = t as HTMLTrackElement;
+        if (trackEl.src && trackEl.src.startsWith('blob:')) URL.revokeObjectURL(trackEl.src);
+        trackEl.remove();
       });
       // Deactivate external subtitle lang on the element
       if (typeof moviEl.selectSubtitleLang === 'function') {
@@ -2343,14 +2456,14 @@ EventDump: ${JSON.stringify(collected)}`;
         if (typeof moviEl.currentTime === 'number') {
           moviEl.currentTime = moviEl.currentTime;
         }
-      } catch (_) {
+      } catch {
         // Silently fail track switch
       }
     }
     setOpenMenu(null);
   };
 
-  const loadExternalSubtitle = async (id: string, url: string, name: string) => {
+  const loadExternalSubtitle = async (id: string, url: string) => {
     try {
       setOpenMenu(null);
       // Disable any active built-in subtitle first
@@ -2369,20 +2482,15 @@ EventDump: ${JSON.stringify(collected)}`;
       setSelectedSub(-1);       // Reset built-in selection to "Off"
       setExternalSubCues(cues);
       setActiveExternalSub(id);
-    } catch (_) {
+    } catch {
       // Silently fail external subtitle load
     }
   };
-  // Register this function in the ref so the addon-subtitle useEffect (defined earlier) can call it
-  loadExternalSubtitleRef.current = loadExternalSubtitle;
+  useEffect(() => {
+    loadExternalSubtitleRef.current = (id: string, url: string) => { void loadExternalSubtitle(id, url); };
+  });
 
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
-
-  // Active cue for the external subtitle overlay. Apply the user's timing offset:
-  // a positive delay shows each cue LATER (mpv/VLC convention), fixing subtitles
-  // that run ahead of the audio.
-  const adjustedSubTime = currentTime - subtitleDelay;
-  const activeSubCue = externalSubCues.find(c => adjustedSubTime >= c.start && adjustedSubTime <= c.end) ?? null;
 
   const prefs = playbackSettingsRef.current;
   const showOnlyPref = prefs.showOnlyPreferredLanguages;
@@ -2437,21 +2545,23 @@ EventDump: ${JSON.stringify(collected)}`;
       {/* External subtitle overlay — rendered by our own parser, works with any player */}
       <div
         ref={externalSubRef}
-        className="absolute bottom-[88px] left-0 right-0 flex justify-center z-30 pointer-events-none px-8 hidden"
+        className="absolute bottom-22 left-0 right-0 z-30 pointer-events-none px-8 hidden"
         style={{ userSelect: 'none' }}
       >
-        <div
-          ref={externalSubInnerRef}
-          style={{
-            borderRadius: 4,
-            fontFamily: 'Arial, sans-serif',
-            fontWeight: 600,
-            lineHeight: 1.4,
-            maxWidth: '80vw',
-            textAlign: 'center',
-            whiteSpace: 'pre-line',
-          }}
-        />
+        <div className="flex justify-center">
+          <div
+            ref={externalSubInnerRef}
+            style={{
+              borderRadius: 4,
+              fontFamily: 'Arial, sans-serif',
+              fontWeight: 600,
+              lineHeight: 1.4,
+              maxWidth: '80vw',
+              textAlign: 'center',
+              whiteSpace: 'pre-line',
+            }}
+          />
+        </div>
       </div>
 
       {/* States */}
@@ -2482,10 +2592,23 @@ EventDump: ${JSON.stringify(collected)}`;
         </div>
       )}
 
-      {externalHandoffStatus && (
-        <ExternalPlaybackNotice status={externalHandoffStatus} pending={openingExternal}
-          onOpen={() => { void handleOpenExternally(); }} onBrowser={playInBrowser} />
-      )}
+      {externalHandoffStatus && (() => {
+        const activePlayer = getDefaultExternalPlayer();
+        const streamHref = extractDirectStreamUrl(externalStreamUrl) || externalMediaMeta.url;
+        const handoffMeta = streamHref ? { ...externalMediaMeta, url: streamHref } : null;
+        return (
+          <ExternalPlaybackNotice
+            status={externalHandoffStatus}
+            pending={openingExternal}
+            playerId={activePlayer}
+            streamHref={streamHref || undefined}
+            mpvCommand={handoffMeta ? buildMpvCommandLine(handoffMeta) || undefined : undefined}
+            onDownloadPlaylist={handoffMeta ? () => downloadM3UPlaylist(handoffMeta) : undefined}
+            onOpen={() => { void handleOpenExternally(); }}
+            onBrowser={playInBrowser}
+          />
+        );
+      })()}
 
       {resumeRequired && !externalHandoffStatus && pageActive && (
         <div className="absolute inset-0 z-30 grid place-items-center pointer-events-none">
@@ -2538,12 +2661,12 @@ EventDump: ${JSON.stringify(collected)}`;
 
       {/* Next Episode card (right) */}
       {nextEpisode && showNextEpisodeCard && (
-        <div className="absolute bottom-28 right-8 z-50 pointer-events-auto animate-[slide-in_260ms_ease-out] w-[292px] max-w-[80vw]">
+        <div className="absolute bottom-28 right-8 z-50 pointer-events-auto animate-[slide-in_260ms_ease-out] w-73 max-w-[80vw]">
           <div className="bg-[#191919]/90 backdrop-blur-md border border-white/10 rounded-2xl p-2.5 flex items-center gap-2 shadow-2xl">
             <button
               onClick={() => nextEpisode.hasAired && playNextEpisode()}
               disabled={!nextEpisode.hasAired || nextSearching}
-              className="w-[78px] h-[44px] rounded-lg overflow-hidden bg-black/60 flex-shrink-0 relative disabled:opacity-60"
+              className="w-19.5 h-11 rounded-lg overflow-hidden bg-black/60 shrink-0 relative disabled:opacity-60"
               title="Play next episode"
             >
               {nextEpisode.thumbnail ? (
@@ -2552,7 +2675,7 @@ EventDump: ${JSON.stringify(collected)}`;
               ) : (
                 <div className="w-full h-full bg-white/5" />
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
+              <div className="absolute inset-0 bg-linear-to-t from-black/40 to-transparent" />
             </button>
             <div className="flex-1 min-w-0">
               <p className="text-white/80 text-[10px] font-medium uppercase tracking-wide leading-tight">Next Episode</p>
@@ -2570,7 +2693,7 @@ EventDump: ${JSON.stringify(collected)}`;
               </p>
             </div>
             <button
-              onClick={() => { setShowNextEpisodeCard(false); userDismissedNextCardRef.current = true; }}
+              onClick={() => { setDismissedNextKey(currentEpisodeFetchId); }}
               className="text-white/50 hover:text-white text-xs px-1.5"
               title="Dismiss"
             >
@@ -2584,8 +2707,8 @@ EventDump: ${JSON.stringify(collected)}`;
       <div className={`absolute inset-0 transition-opacity duration-300 pointer-events-none z-20 flex flex-col justify-between ${controlsVisible ? "opacity-100" : "opacity-0"}`}>
 
         {/* Top Bar */}
-        <div className="bg-gradient-to-b from-black/80 to-transparent shrink-0 px-3 py-3 sm:p-6 flex items-center gap-3 pointer-events-auto">
-          <button aria-label="Back" onClick={() => { window.location.href = referrerUrl; }} className="size-11 shrink-0 rounded-full bg-black/50 hover:bg-black/80 border border-white/20 flex items-center justify-center text-white transition-all">
+        <div className="bg-linear-to-b from-black/80 to-transparent shrink-0 px-3 py-3 sm:p-6 flex items-center gap-3 pointer-events-auto">
+          <button aria-label="Back" onClick={navigateBack} className="size-11 shrink-0 rounded-full bg-black/50 hover:bg-black/80 border border-white/20 flex items-center justify-center text-white transition-all">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" /></svg>
           </button>
           <div className="min-w-0 flex-1">
@@ -2612,7 +2735,7 @@ EventDump: ${JSON.stringify(collected)}`;
           />
         )}
         {/* Bottom Bar */}
-        <div className="bg-gradient-to-t from-black/90 via-black/50 to-transparent shrink-0 p-3 sm:p-6 pointer-events-auto">
+        <div className="bg-linear-to-t from-black/90 via-black/50 to-transparent shrink-0 p-3 sm:p-6 pointer-events-auto">
           {/* Progress / Seek */}
           {(() => {
             const displayProgress = isDraggingProgress ? dragProgress : progress;
@@ -2698,7 +2821,7 @@ EventDump: ${JSON.stringify(collected)}`;
                   Subtitles
                 </button>
                 {openMenu === "sub" && (
-                  <div className="absolute bottom-full right-0 mb-2 bg-[#1e1e1e] border border-white/10 rounded-xl overflow-hidden shadow-2xl min-w-[280px] max-h-[420px] flex flex-col z-50">
+                  <div className="absolute bottom-full right-0 mb-2 bg-[#1e1e1e] border border-white/10 rounded-xl overflow-hidden shadow-2xl min-w-70 max-h-105 flex flex-col z-50">
                     {/* Tab Selector */}
                     <div className="flex border-b border-white/10 bg-black/20">
                       <button
@@ -2716,7 +2839,7 @@ EventDump: ${JSON.stringify(collected)}`;
                     </div>
 
                     {subActiveTab === "style" ? (
-                      <div className="p-4 flex flex-col gap-4 overflow-y-auto max-h-[380px] text-white text-xs select-none">
+                      <div className="p-4 flex flex-col gap-4 overflow-y-auto max-h-95 text-white text-xs select-none">
 
                         {/* Text Color */}
                         <div className="flex flex-col gap-2">
@@ -2931,7 +3054,7 @@ EventDump: ${JSON.stringify(collected)}`;
                             onClick={() => handleSubtitleChange(-1)}
                             className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm transition-colors border-b border-white/5 ${selectedSub === -1 && !activeExternalSub ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                           >
-                            <span className={`w-2 h-2 rounded-full flex-shrink-0 ${selectedSub === -1 && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${selectedSub === -1 && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
                             Off
                           </button>
 
@@ -2945,7 +3068,7 @@ EventDump: ${JSON.stringify(collected)}`;
                                   onClick={() => handleSubtitleChange(s.id)}
                                   className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm transition-colors border-b border-white/5 ${selectedSub === s.id && !activeExternalSub ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                                 >
-                                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${selectedSub === s.id && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${selectedSub === s.id && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
                                   {s.name}
                                 </button>
                               ))}
@@ -2959,10 +3082,10 @@ EventDump: ${JSON.stringify(collected)}`;
                               {filteredAddonSubtitles.map(s => (
                                 <button
                                   key={s.id}
-                                  onClick={() => loadExternalSubtitle(s.id, s.url, s.name)}
+                                  onClick={() => loadExternalSubtitle(s.id, s.url)}
                                   className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm truncate transition-colors border-b border-white/5 ${activeExternalSub === s.id ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                                 >
-                                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${activeExternalSub === s.id ? "bg-[#a78bfa]" : "bg-white/20"}`} />
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${activeExternalSub === s.id ? "bg-[#a78bfa]" : "bg-white/20"}`} />
                                   <span className="truncate">{s.name}</span>
                                 </button>
                               ))}
@@ -3108,7 +3231,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
       {/* Episodes Panel */}
       {showEpisodesPanel && (
-        <div className="absolute inset-0 z-[60] flex items-center justify-end bg-black/50" onClick={() => setShowEpisodesPanel(false)}>
+        <div className="absolute inset-0 z-60 flex items-center justify-end bg-black/50" onClick={() => setShowEpisodesPanel(false)}>
           <div className="h-full w-full max-w-sm bg-[#141414]/95 backdrop-blur-md border-l border-white/10 flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
             {/* Header */}
             <div className="flex items-center justify-between p-4 border-b border-white/10">
@@ -3142,7 +3265,7 @@ EventDump: ${JSON.stringify(collected)}`;
               ) : episodesData.length === 0 ? (
                 <p className="text-white/50 text-sm text-center py-8">No episodes found</p>
               ) : (
-                episodesData.map((ep: any) => {
+                episodesData.map((ep) => {
                   const isCurrent = season && episode && parseInt(season) === episodesSeasonNum && parseInt(episode) === ep.episode_number;
                   return (
                     <button
@@ -3150,7 +3273,7 @@ EventDump: ${JSON.stringify(collected)}`;
                       onClick={() => playEpisode(episodesSeasonNum, ep.episode_number)}
                       className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors border-b border-white/5 ${isCurrent ? "bg-white/10" : "hover:bg-white/5"}`}
                     >
-                      <span className={`text-xs font-bold mt-0.5 w-6 text-center flex-shrink-0 ${isCurrent ? "text-white" : "text-white/50"}`}>
+                      <span className={`text-xs font-bold mt-0.5 w-6 text-center shrink-0 ${isCurrent ? "text-white" : "text-white/50"}`}>
                         {ep.episode_number}
                       </span>
                       <div className="flex-1 min-w-0">
@@ -3162,7 +3285,7 @@ EventDump: ${JSON.stringify(collected)}`;
                         )}
                       </div>
                       {isCurrent && (
-                        <span className="text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded font-bold uppercase flex-shrink-0 mt-0.5">Now</span>
+                        <span className="text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded font-bold uppercase shrink-0 mt-0.5">Now</span>
                       )}
                     </button>
                   );
@@ -3214,10 +3337,10 @@ EventDump: ${JSON.stringify(collected)}`;
       )}
       {/* Hardware Acceleration Warning Modal */}
       {showHwWarningModal && (
-        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm" onClick={() => setShowHwWarningModal(false)}>
+        <div className="absolute inset-0 z-70 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm" onClick={() => setShowHwWarningModal(false)}>
           <div className="bg-[#181818] border border-white/10 rounded-2xl shadow-2xl w-full max-w-md p-6 text-left" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-3 mb-4 text-amber-400">
-              <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 flex-shrink-0">
+              <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 shrink-0">
                 <path fillRule="evenodd" d="M9.401 3.003c1.155-2 4.043-2 5.197 0l7.355 12.748c1.154 2-.29 4.5-2.599 4.5H4.645c-2.309 0-3.752-2.5-2.598-4.5L9.4 3.003zM12 8.25a.75.75 0 01.75.75v3.75a.75.75 0 01-1.5 0V9a.75.75 0 01.75-.75zm0 8.25a.75.75 0 100-1.5.75.75 0 000 1.5z" clipRule="evenodd" />
               </svg>
               <h2 className="text-white font-bold text-lg">Software Decoding Active</h2>
@@ -3231,14 +3354,14 @@ EventDump: ${JSON.stringify(collected)}`;
               <div className="bg-white/5 border border-white/5 rounded-xl p-3.5">
                 <h4 className="text-white font-semibold text-xs uppercase tracking-wider mb-1">1. Enable Hardware Acceleration</h4>
                 <p className="text-white/60 text-xs leading-relaxed">
-                  Go to your browser settings, search for <strong className="text-white/90">"hardware acceleration"</strong> or <strong className="text-white/90">"graphics acceleration"</strong>, and make sure it is turned ON. Restart your browser.
+                  Go to your browser settings, search for <strong className="text-white/90">&quot;hardware acceleration&quot;</strong> or <strong className="text-white/90">&quot;graphics acceleration&quot;</strong>, and make sure it is turned ON. Restart your browser.
                 </p>
               </div>
 
               <div className="bg-white/5 border border-white/5 rounded-xl p-3.5">
                 <h4 className="text-white font-semibold text-xs uppercase tracking-wider mb-1">2. Install HEVC Video Extensions (Windows)</h4>
                 <p className="text-white/60 text-xs leading-relaxed">
-                  Chromium-based browsers (Chrome/Edge) on Windows require the system codec to decode HEVC hardware. Search the Microsoft Store for <strong className="text-white/90">"HEVC Video Extensions"</strong> to install it.
+                  Chromium-based browsers (Chrome/Edge) on Windows require the system codec to decode HEVC hardware. Search the Microsoft Store for <strong className="text-white/90">&quot;HEVC Video Extensions&quot;</strong> to install it.
                 </p>
               </div>
             </div>
@@ -3256,7 +3379,7 @@ EventDump: ${JSON.stringify(collected)}`;
       {/* Add Link Modal */}
       {showAddLinkModal && (
         <div
-          className="absolute inset-0 z-[80] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+          className="absolute inset-0 z-80 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
           onClick={() => setShowAddLinkModal(false)}
         >
           <div
@@ -3326,9 +3449,9 @@ EventDump: ${JSON.stringify(collected)}`;
               </div>
 
               <div className="relative flex py-2 items-center">
-                <div className="flex-grow border-t border-white/5"></div>
-                <span className="flex-shrink mx-4 text-white/30 text-xs font-bold uppercase tracking-widest">OR</span>
-                <div className="flex-grow border-t border-white/5"></div>
+                <div className="grow border-t border-white/5"></div>
+                <span className="shrink mx-4 text-white/30 text-xs font-bold uppercase tracking-widest">OR</span>
+                <div className="grow border-t border-white/5"></div>
               </div>
 
               <div>
@@ -3340,7 +3463,8 @@ EventDump: ${JSON.stringify(collected)}`;
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (file) {
-                        setResolvedSrc(file);
+                        setQuickPlaySource(file);
+                        setSourceRetry((attempt) => attempt + 1);
                         setLocalMovieId(getLocalTestingId(file));
                         setLocalTitle(file.name);
                         setShowAddLinkModal(false);

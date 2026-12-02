@@ -11,7 +11,7 @@ type StatsPlayer = HTMLElement & {
     getStats?: () => Stats;
     getNetworkSpeed?: () => number;
     isFileSource?: () => boolean;
-  };
+  } | null;
 };
 
 const groups = [
@@ -37,12 +37,14 @@ function displayValue(key: string, value: string | number) {
 export function usePlayerStats(root: RefObject<HTMLDivElement | null>, revealControls: () => void) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => {
     revealControls();
     setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
-  }, [revealControls]);
+    const triggerBtn = document.getElementById(`${id}-trigger`);
+    if (triggerBtn instanceof HTMLElement) {
+      triggerBtn.focus({ preventScroll: true });
+    }
+  }, [id, revealControls]);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -73,13 +75,13 @@ export function usePlayerStats(root: RefObject<HTMLDivElement | null>, revealCon
     return () => window.removeEventListener("keydown", handleKey, true);
   }, [close, open, revealControls, root]);
 
-  return { open, id, trigger, close, toggle: () => open ? close() : setOpen(true) };
+  return { open, id, close, toggle: () => open ? close() : setOpen(true) };
 }
 
 export function PlayerStatsButton({ controls }: { controls: ReturnType<typeof usePlayerStats> }) {
   return (
     <button
-      ref={controls.trigger}
+      id={`${controls.id}-trigger`}
       type="button"
       title="Stats for nerds (I)"
       aria-label="Stats for nerds"
@@ -176,7 +178,7 @@ export function PlayerStatsPanel({ id, close, playerRef, source, failed }: {
               event.stopPropagation();
             }
           }}
-          className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-3 [scrollbar-color:#616161_#151515] [scrollbar-width:thin] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75"
+          className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-3 [scrollbar-color:#616161_#151515] scrollbar-thin focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75"
         >
           {!hasStats && (
             <p className="py-4 text-sm text-white/70">
@@ -189,11 +191,11 @@ export function PlayerStatsPanel({ id, close, playerRef, source, failed }: {
             return (
               <section key={title} className="pt-3">
                 <h3 className="mb-1 text-xs font-semibold text-white">{title}</h3>
-                <dl className="divide-y divide-white/[0.08] text-xs">
+                <dl className="divide-y divide-white/8 text-xs">
                   {available.map((key) => (
                     <div key={key} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-baseline gap-3 py-1.5">
                       <dt className="text-white/65">{key}</dt>
-                      <dd className="break-words text-right font-mono tabular-nums text-white/95">{displayValue(key, counts[key])}</dd>
+                      <dd className="wrap-break-word text-right font-mono tabular-nums text-white/95">{displayValue(key, counts[key])}</dd>
                     </div>
                   ))}
                 </dl>

@@ -4,8 +4,8 @@ import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
 
 import { requestPlaybackResolution } from "@/lib/playbackSource";
 
-import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import React, { useRef, useState, useEffect, useCallback, useMemo, useSyncExternalStore } from "react";
+import { useSearchParams } from "next/navigation";
 
 import { fetchExternalIds, fetchNextEpisode, fetchTvDetails, fetchTvSeason, NextEpisodeMeta } from "@/lib/tmdb";
 import { fetchSkipIntervals, SkipInterval } from "@/lib/introDb";
@@ -20,6 +20,25 @@ import {
   launchExternalPlayer,
   extractDirectStreamUrl,
 } from "@/lib/externalPlayer";
+import {
+  AddonSubtitleEntry,
+  DocumentWithWebkitFullscreen,
+  ElementWithWebkitFullscreen,
+  MoviPlayerElement,
+  NativeAudioTrackList,
+  PlayerEpisodeItem,
+  PlayerMediaTrack,
+  SubtitleCue,
+  SubtitleEdge,
+  SubtitleStyle,
+  TmdbPlaybackMeta,
+  TracksChangeDetail,
+  assignMoviElementSource,
+  getErrorDetailProperties,
+  getStoredPlayerReferrer,
+  hideMoviElement,
+  sanitizePlayerReferrer,
+} from "@/lib/playerTypes";
 
 function formatTime(sec: number): string {
   if (!isFinite(sec)) return "0:00";
@@ -31,7 +50,6 @@ function formatTime(sec: number): string {
 }
 
 // --- Custom subtitle parser & renderer (player-agnostic) ---
-interface SubtitleCue { start: number; end: number; text: string; }
 
 function parseTimeToSec(t: string): number {
   // Handles HH:MM:SS,mmm or HH:MM:SS.mmm or MM:SS.mmm
@@ -53,7 +71,7 @@ function parseSubtitleText(raw: string): SubtitleCue[] {
     const lines = block.trim().split('\n');
     if (lines.length < 2) continue;
     // Find the timing line (contains '-->')
-    let timingIdx = lines.findIndex(l => l.includes('-->'));
+    const timingIdx = lines.findIndex(l => l.includes('-->'));
     if (timingIdx === -1) continue;
     const timingLine = lines[timingIdx];
     const match = timingLine.match(/([\d:,.]+)\s+-->\s+([\d:,.]+)/);
@@ -99,16 +117,6 @@ const SUBTITLE_BG_COLOR_SWATCHES = [
   { label: "White", value: "#FFFFFF" },
 ];
 
-type SubtitleEdge = "none" | "shadow" | "outline" | "raised";
-
-interface SubtitleStyle {
-  color: string;    // hex e.g. "#FFFFFF"
-  bgColor: string;  // hex or "auto" (auto = vlc-player picks contrast color)
-  sizePct: number;  // 50–200
-  bgPct: number;    // 0–100
-  edge: SubtitleEdge;
-}
-
 const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   color: "#FFFFFF",
   bgColor: "transparent",
@@ -133,7 +141,7 @@ function hexToRgbStr(hex: string): string {
 // NOTE: Each setAttribute call triggers vlc-player's attributeChangedCallback which
 // synchronously calls applySubtitleSettings(), resetting --movi-sub-bg-rgb to its
 // auto-contrast value. We must set our override in a deferred microtask so it wins.
-function applySubtitleStyleToPlayer(player: any, style: SubtitleStyle) {
+function applySubtitleStyleToPlayer(player: MoviPlayerElement | null, style: SubtitleStyle) {
   if (!player) return;
   player.setAttribute("subtitlecolor", style.color);
   player.setAttribute("subtitlesize", String(style.sizePct));
@@ -179,7 +187,7 @@ function applySubtitleStyleToPlayer(player: any, style: SubtitleStyle) {
 // resolution content like 1440p even on fast machines. This function reaches
 // into the Shaka instance and reconfigures it for native, hardware-accelerated
 // MSE decoding, and increases buffer goals for high-bitrate streams.
-function configureShakaPerformance(moviElement: any) {
+function configureShakaPerformance(moviElement: MoviPlayerElement | null) {
   try {
     // vlc-player exposes its internal Shaka instance as .player
     const shaka = moviElement?.player;
@@ -188,22 +196,16 @@ function configureShakaPerformance(moviElement: any) {
     shaka.configure({
       streaming: {
         // ── Decoder pipeline ──────────────────────────────────────────────
-        // Prefer the browser's native MSE pipeline over Shaka's WASM decoder.
-        // This offloads decoding to the GPU/hardware codec, which is orders
-        // of magnitude faster than the JS thread for 1440p/4K content.
         preferNativeHls: true,
-        // Use native HLS on Safari instead of Shaka's MSE pipeline.
         useNativeHlsOnSafari: true,
         // ── Buffer sizing for high-bitrate content ───────────────────
-        // Larger buffers prevent mid-stream stalls when the network
-        // briefly delivers data slower than the decoder consumes it.
-        bufferingGoal: 60,          // seconds ahead to buffer (default: 10)
-        rebufferingGoal: 2,         // seconds needed before resuming play
-        bufferBehind: 30,           // seconds to keep behind playhead
+        bufferingGoal: 60,
+        rebufferingGoal: 2,
+        bufferBehind: 30,
         // ── Stall recovery tweaks ───────────────────────────────────
         stallEnabled: true,
-        stallThreshold: 1,          // detect stall after 1s (default: 1)
-        stallSkip: 0.1,             // skip 0.1s to recover stall
+        stallThreshold: 1,
+        stallSkip: 0.1,
         // ── Segment fetch ────────────────────────────────────────────
         retryParameters: {
           maxAttempts: 4,
@@ -213,25 +215,21 @@ function configureShakaPerformance(moviElement: any) {
         },
       },
       // ── Adaptive Bitrate ─────────────────────────────────────────────
-      // Tell Shaka to start with a high bandwidth estimate so it selects
-      // the best quality immediately instead of ramping up from 360p.
       abr: {
         enabled: true,
-        defaultBandwidthEstimate: 40_000_000, // 40 Mbps — high starting estimate
+        defaultBandwidthEstimate: 40_000_000,
         bandwidthUpgradeTarget: 0.85,
         bandwidthDowngradeTarget: 0.95,
         restrictions: {
           minHeight: 0,
-          maxHeight: Infinity, // never restrict resolution
+          maxHeight: Infinity,
         },
       },
     });
-  } catch (e) {
+  } catch {
     // Silently ignore — Shaka may not be initialised yet; we'll retry on 'ready'.
   }
 }
-
-const VLC_PLAYER_CDN_URL = "";
 
 let VlcPlayerLoadPromise: Promise<void> | null = null;
 function ensureVlcPlayerLoaded(): Promise<void> {
@@ -270,19 +268,19 @@ function ensureVlcPlayerLoaded(): Promise<void> {
         this.video.addEventListener('loadeddata', () => {
           this.dispatchState('ready');
 
-          const audioList: any[] = [];
-          const videoAny = this.video as any;
-          if (videoAny.audioTracks) {
-            for (let i = 0; i < videoAny.audioTracks.length; i++) {
-              const t = videoAny.audioTracks[i];
-              audioList.push({ id: t.id || String(i), language: t.language, label: t.label, active: t.enabled });
+          const audioList: { id: number | string; language: string; label: string; active: boolean }[] = [];
+          const videoWithTracks = this.video as HTMLVideoElement & { audioTracks?: NativeAudioTrackList };
+          if (videoWithTracks.audioTracks) {
+            for (let i = 0; i < videoWithTracks.audioTracks.length; i++) {
+              const t = videoWithTracks.audioTracks[i];
+              audioList.push({ id: t.id || String(i), language: t.language ?? "", label: t.label ?? "", active: t.enabled });
             }
           }
           if (audioList.length === 0) {
             audioList.push({ id: 0, language: 'unknown', label: 'Default/Unsupported', active: true });
           }
 
-          const subList: any[] = [];
+          const subList: { id: number | string; language: string; label: string; active: boolean }[] = [];
           if (this.video.textTracks) {
             for (let i = 0; i < this.video.textTracks.length; i++) {
               const t = this.video.textTracks[i];
@@ -316,16 +314,16 @@ function ensureVlcPlayerLoaded(): Promise<void> {
       set volume(v) { this.video.volume = v; }
       get playbackRate() { return this.video.playbackRate; }
       set playbackRate(v) { this.video.playbackRate = v; }
-      set audioId(id: any) {
+      set audioId(id: number | string) {
         console.log('[VlcPlayer] User requested audio change to ID:', id);
-        const videoAny = this.video as any;
-        if (videoAny.audioTracks) {
-          for (let i = 0; i < videoAny.audioTracks.length; i++) {
-            videoAny.audioTracks[i].enabled = (videoAny.audioTracks[i].id === id || String(i) === String(id));
+        const videoWithTracks = this.video as HTMLVideoElement & { audioTracks?: NativeAudioTrackList };
+        if (videoWithTracks.audioTracks) {
+          for (let i = 0; i < videoWithTracks.audioTracks.length; i++) {
+            videoWithTracks.audioTracks[i].enabled = (videoWithTracks.audioTracks[i].id === id || String(i) === String(id));
           }
         }
       }
-      set subtitleId(id: any) {
+      set subtitleId(id: number | string) {
         console.log('[VlcPlayer] User requested subtitle change to ID:', id);
         if (this.video.textTracks) {
           for (let i = 0; i < this.video.textTracks.length; i++) {
@@ -343,27 +341,26 @@ function ensureVlcPlayerLoaded(): Promise<void> {
   return VlcPlayerLoadPromise;
 }
 
-const VlcPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: string, onInit: (p: any) => void }) => {
+const VlcPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: string, onInit: (p: MoviPlayerElement) => void }) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const playerRef = useRef<any>(null);
+  const playerRef = useRef<MoviPlayerElement | null>(null);
   const [vlcReady, setMoviReady] = useState(false);
 
   // Phase 1: Create the element as a plain HTMLElement (before the custom
-  // element class is registered), then import the module. The import triggers
-  // customElements.define() which makes the browser "upgrade" our already-in-
-  // DOM element — the upgrade path is allowed to set attributes in the
-  // constructor, unlike document.createElement() after registration.
+  // element class is registered), then import the module.
   useEffect(() => {
     if (!wrapperRef.current) return;
     let cancelled = false;
 
     // Create immediately as a plain, unregistered element
-    let player = wrapperRef.current.querySelector("vlc-player") as any;
+    let player = wrapperRef.current.querySelector("vlc-player") as MoviPlayerElement | null;
     if (!player) {
       wrapperRef.current.innerHTML = `<vlc-player class="w-full h-full object-contain" playsinline="true"></vlc-player>`;
-      player = wrapperRef.current.querySelector("vlc-player") as any;
-      playerRef.current = player;
-      onInit(player);
+      player = wrapperRef.current.querySelector("vlc-player") as MoviPlayerElement | null;
+      if (player) {
+        playerRef.current = player;
+        onInit(player);
+      }
     }
 
     ensureVlcPlayerLoaded().then(() => {
@@ -393,10 +390,8 @@ const VlcPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: str
   }, [onInit]);
 
   // Phase 2: Set/update src only AFTER the custom element is fully upgraded.
-  // This guarantees vlc-player's attributeChangedCallback processes the src
-  // and starts its internal Shaka player.
   useEffect(() => {
-    const player = playerRef.current ?? wrapperRef.current?.querySelector("vlc-player");
+    const player = (playerRef.current ?? wrapperRef.current?.querySelector("vlc-player")) as MoviPlayerElement | null;
     if (!player || !vlcReady) return;
 
     if (resolvedSrc && player.getAttribute("src") !== resolvedSrc) {
@@ -406,12 +401,11 @@ const VlcPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: str
           if (typeof player.player.unload === "function") {
             player.player.unload(); // Frees VideoFrames
           }
-        } catch (_) { }
+        } catch { /* ignore */ }
       }
-      player.setAttribute("src", resolvedSrc);
-      player.style.display = "block";
+      assignMoviElementSource(player, resolvedSrc);
     } else if (!resolvedSrc) {
-      player.style.display = "none";
+      hideMoviElement(player);
     }
   }, [resolvedSrc, vlcReady]);
 
@@ -422,53 +416,116 @@ const VlcPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: str
     />
   );
 }, (prev, next) => prev.resolvedSrc === next.resolvedSrc);
+VlcPlayerWrapper.displayName = "VlcPlayerWrapper";
+
+function subscribeNoop() {
+  return () => {};
+}
+
+function getStoredReferrerSnapshot(): string {
+  return getStoredPlayerReferrer();
+}
 
 export default function VlcPlayerScreen() {
-  const router = useRouter();
   const searchParams = useSearchParams();
-  const videoRef = useRef<any>(null);
+  const videoRef = useRef<MoviPlayerElement | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const [resolvedSrc, setResolvedSrc] = useState<string>("");
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [userPaused, setUserPaused] = useState(false);
+  const rawMovieId = searchParams.get("id");
+  const mediaType = searchParams.get("type");
+  const { url: rawStreamUrl } = readPlayerSource(searchParams);
+  const streamUrl = rawStreamUrl ?? "";
+  const season = searchParams.get("s");
+  const episode = searchParams.get("e");
+  const streamHash = searchParams.get("hash");
+  const streamUrlRef = useRef(streamUrl);
+  useEffect(() => { streamUrlRef.current = streamUrl; }, [streamUrl]);
+
+  const [resolvedSrcState, setResolvedSrcState] = useState<{ streamUrl: string; src: string }>({ streamUrl: "", src: "" });
+  const resolvedSrc = streamUrl && resolvedSrcState.streamUrl === streamUrl ? resolvedSrcState.src : "";
+
+  const [playbackMetrics, setPlaybackMetrics] = useState({
+    streamUrl: "",
+    currentTime: 0,
+    duration: 0,
+    isPlaying: false,
+    userPaused: false,
+    isBuffering: false,
+  });
+  const activeMetrics = playbackMetrics.streamUrl === streamUrl
+    ? playbackMetrics
+    : { streamUrl, currentTime: 0, duration: 0, isPlaying: false, userPaused: false, isBuffering: false };
+  const { currentTime, duration, isPlaying, userPaused, isBuffering } = activeMetrics;
+
+  const setCurrentTime = useCallback((value: number) => {
+    const activeUrl = streamUrlRef.current;
+    setPlaybackMetrics((prev) => ({ ...(prev.streamUrl === activeUrl ? prev : { streamUrl: activeUrl, currentTime: 0, duration: 0, isPlaying: false, userPaused: false, isBuffering: false }), currentTime: value }));
+  }, []);
+  const setDuration = useCallback((value: number) => {
+    const activeUrl = streamUrlRef.current;
+    setPlaybackMetrics((prev) => ({ ...(prev.streamUrl === activeUrl ? prev : { streamUrl: activeUrl, currentTime: 0, duration: 0, isPlaying: false, userPaused: false, isBuffering: false }), duration: value }));
+  }, []);
+  const setIsPlaying = useCallback((value: boolean) => {
+    const activeUrl = streamUrlRef.current;
+    setPlaybackMetrics((prev) => ({ ...(prev.streamUrl === activeUrl ? prev : { streamUrl: activeUrl, currentTime: 0, duration: 0, isPlaying: false, userPaused: false, isBuffering: false }), isPlaying: value }));
+  }, []);
+  const setUserPaused = useCallback((value: boolean) => {
+    const activeUrl = streamUrlRef.current;
+    setPlaybackMetrics((prev) => ({ ...(prev.streamUrl === activeUrl ? prev : { streamUrl: activeUrl, currentTime: 0, duration: 0, isPlaying: false, userPaused: false, isBuffering: false }), userPaused: value }));
+  }, []);
+  const setIsBuffering = useCallback((value: boolean) => {
+    const activeUrl = streamUrlRef.current;
+    setPlaybackMetrics((prev) => ({ ...(prev.streamUrl === activeUrl ? prev : { streamUrl: activeUrl, currentTime: 0, duration: 0, isPlaying: false, userPaused: false, isBuffering: false }), isBuffering: value }));
+  }, []);
+
+  const userPausedRef = useRef(false);
+  const isPlayingRef = useRef(isPlaying);
+  const currentTimeRef = useRef(currentTime);
+  const durationRef = useRef(duration);
+  useEffect(() => { userPausedRef.current = userPaused; }, [userPaused]);
+  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+  useEffect(() => { currentTimeRef.current = currentTime; }, [currentTime]);
+  useEffect(() => { durationRef.current = duration; }, [duration]);
+
   const [isMuted, setIsMuted] = useState(false);
   const [mutedByAutoplay, setMutedByAutoplay] = useState(false);
 
-  const [isBuffering, setIsBuffering] = useState(false);
-  const [playerError, setPlayerError] = useState<string | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [playerErrorState, setPlayerErrorState] = useState<{ streamUrl: string; message: string | null }>({ streamUrl: "", message: null });
+  const playerError = playerErrorState.streamUrl === streamUrl ? playerErrorState.message : null;
+  const setPlayerError = useCallback((message: string | null) => {
+    setPlayerErrorState({ streamUrl: streamUrlRef.current, message });
+  }, []);
+
   const [volume, setVolume] = useState(1);
-  const [showControls, setShowControls] = useState(true);
+  const [rawShowControls, setRawShowControls] = useState(true);
+  const showControls = !isPlaying || rawShowControls;
+  const setShowControls = setRawShowControls;
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Menus
-  const [openMenu, setOpenMenu] = useState<"sub" | "audio" | "speed" | null>(null);
+  const [rawOpenMenu, setRawOpenMenu] = useState<"sub" | "audio" | "speed" | null>(null);
+  const openMenu = showControls ? rawOpenMenu : null;
+  const setOpenMenu = setRawOpenMenu;
   const [subActiveTab, setSubActiveTab] = useState<"tracks" | "style">("tracks");
   const [audios, setAudios] = useState<{ id: number; name: string }[]>([{ id: 0, name: "Default" }]);
   const [subtitles, setSubtitles] = useState<{ id: number; name: string }[]>([{ id: -1, name: "None" }]);
   const [selectedAudio, setSelectedAudio] = useState(0);
   const [selectedSub, setSelectedSub] = useState(-1);
-  const [isSoftwareDec, setIsSoftwareDec] = useState(false);
+  const [softwareDecState, setSoftwareDecState] = useState<{ src: string; value: boolean }>({ src: "", value: false });
+  const isSoftwareDec = Boolean(resolvedSrc) && softwareDecState.src === resolvedSrc && softwareDecState.value;
+  const setIsSoftwareDec = useCallback((value: boolean) => {
+    setSoftwareDecState((prev) => ({ src: resolvedSrc || prev.src, value }));
+  }, [resolvedSrc]);
   const [showHwWarningModal, setShowHwWarningModal] = useState(false);
-  const [referrerUrl, setReferrerUrl] = useState("/dashboard");
+  const referrerUrl = useSyncExternalStore(subscribeNoop, getStoredReferrerSnapshot, () => "/dashboard");
   const [isDraggingProgress, setIsDraggingProgress] = useState(false);
   const [dragProgress, setDragProgress] = useState(0);
 
   // Referrer tracking for absolute bulletproof Back button navigation
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const ref = document.referrer;
-      if (ref && ref.includes(window.location.origin) && !ref.includes("/player")) {
-        sessionStorage.setItem("nuvio_player_referrer", ref);
-        setReferrerUrl(ref);
-      } else {
-        const saved = sessionStorage.getItem("nuvio_player_referrer");
-        if (saved) {
-          setReferrerUrl(saved);
-        }
-      }
+    const safeRef = sanitizePlayerReferrer(document.referrer);
+    if (safeRef) {
+      sessionStorage.setItem("nuvio_player_referrer", safeRef);
     }
   }, []);
 
@@ -507,7 +564,7 @@ export default function VlcPlayerScreen() {
       const targetTime = ratio * duration;
       try {
         video.currentTime = targetTime;
-      } catch (_) { }
+      } catch { /* ignore */ }
       setCurrentTime(targetTime);
     }
   };
@@ -518,19 +575,10 @@ export default function VlcPlayerScreen() {
 
   const lastTapRef = useRef(0);
 
-
-
-  // Reset software decoding state when resolved source changes
-  useEffect(() => {
-    setIsSoftwareDec(false);
-  }, [resolvedSrc]);
-
   // Tracks the last blob URL we created for an addon subtitle, so we can revoke it.
   const lastAddonSubBlobUrl = useRef<string | null>(null);
 
   // Subtitle style — backed by vlc-player's native attribute API.
-  // We read vlc-player's own localStorage key on mount so the UI
-  // reflects whatever the player last persisted.
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(() => {
     try {
       const raw = localStorage.getItem("movi.subtitleSettings");
@@ -562,14 +610,22 @@ export default function VlcPlayerScreen() {
 
   const resetSubtitleStyle = () => updateSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
 
+  // External Subtitles
+  const [addonSubtitles, setAddonSubtitles] = useState<AddonSubtitleEntry[]>([]);
+  const [activeExternalSub, setActiveExternalSub] = useState<string | null>(null);
+  // Subtitle timing offset in seconds. Positive = show subtitles LATER (mpv/VLC
+  // convention), which fixes subtitles that appear ahead of the audio.
+  const [subtitleDelayState, setSubtitleDelayState] = useState({ streamUrl: "", value: 0 });
+  const subtitleDelay = subtitleDelayState.streamUrl === streamUrl ? subtitleDelayState.value : 0;
+  const subtitleDelayRef = useRef(0);
+  // Parsed cues for the custom overlay renderer
+  const [externalSubCues, setExternalSubCues] = useState<SubtitleCue[]>([]);
+
   // Subtitle timing offset (seconds). Positive = subtitles appear later.
-  // Applies to BOTH the custom external-subtitle overlay (via activeSubCue, which
-  // reads subtitleDelay state) and vlc-player's own renderer for built-in/muxed
-  // tracks (via its subtitleDelay setter).
   const applySubtitleDelay = useCallback((value: number) => {
     const clamped = Math.round(Math.max(-60, Math.min(60, value)) * 10) / 10; // 0.1s grid
     subtitleDelayRef.current = clamped;
-    setSubtitleDelayState(clamped);
+    setSubtitleDelayState({ streamUrl: streamUrlRef.current, value: clamped });
     const v = videoRef.current;
     if (v) {
       try { v.subtitleDelay = clamped; } catch { /* ok */ }
@@ -577,23 +633,10 @@ export default function VlcPlayerScreen() {
   }, []);
 
   // Re-apply subtitle style whenever it changes or when the player is first initialised.
-  // Uses vlc-player's native setAttribute API — the element translates these into
-  // CSS variables (--movi-sub-color, --movi-sub-size-mult, etc.) consumed by its
-  // own shadow-DOM subtitle renderer.
   useEffect(() => {
     subtitleStyleRef.current = subtitleStyle;
     applySubtitleStyleToPlayer(videoRef.current, subtitleStyle);
   }, [subtitleStyle]);
-
-  // External Subtitles
-  const [addonSubtitles, setAddonSubtitles] = useState<any[]>([]);
-  const [activeExternalSub, setActiveExternalSub] = useState<string | null>(null);
-  // Subtitle timing offset in seconds. Positive = show subtitles LATER (mpv/VLC
-  // convention), which fixes subtitles that appear ahead of the audio.
-  const [subtitleDelay, setSubtitleDelayState] = useState(0);
-  const subtitleDelayRef = useRef(0);
-  // Parsed cues for the custom overlay renderer
-  const [externalSubCues, setExternalSubCues] = useState<SubtitleCue[]>([]);
 
   // Modal & Overlays
   const [showStreamPicker, setShowStreamPicker] = useState(false);
@@ -602,9 +645,8 @@ export default function VlcPlayerScreen() {
   const [skipIntervals, setSkipIntervals] = useState<SkipInterval[]>([]);
 
   // Next-episode (series) + auto-play
-  const [nextEpisode, setNextEpisode] = useState<NextEpisodeMeta | null>(null);
-  const [showNextEpisodeCard, setShowNextEpisodeCard] = useState(false);
-  const userDismissedNextCardRef = useRef(false);
+  const [dismissedNextStreamUrl, setDismissedNextStreamUrl] = useState<string | null>(null);
+  const [endedNextStreamUrl, setEndedNextStreamUrl] = useState<string | null>(null);
   const [autoNextEnabled, setAutoNextEnabled] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     const stored = localStorage.getItem("nuvio.autoNextEpisode");
@@ -612,6 +654,7 @@ export default function VlcPlayerScreen() {
   });
   const [nextSearching, setNextSearching] = useState(false);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
+  const playNextRef = useRef<(() => void) | null>(null);
 
   // Playback speed
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -624,33 +667,33 @@ export default function VlcPlayerScreen() {
 
   // Episodes panel (TV shows only)
   const [showEpisodesPanel, setShowEpisodesPanel] = useState(false);
-  const [episodesData, setEpisodesData] = useState<any[]>([]);
-  const [episodesLoading, setEpisodesLoading] = useState(false);
   const [totalSeasons, setTotalSeasons] = useState<number>(1);
 
-  // Extended menu union (audio | sub | speed)
-  // Note: existing openMenu type only had "audio" | "sub" — we widen via local string.
-
-  const rawMovieId = searchParams.get("id");
-  const mediaType = searchParams.get("type");
-  const { url: streamUrl } = readPlayerSource(searchParams);
-  const season = searchParams.get("s");
-  const episode = searchParams.get("e");
-  const streamHash = searchParams.get("hash");
-
-  const [resolvedTmdbId, setResolvedTmdbId] = useState<number | null>(null);
+  const [tmdbResolution, setTmdbResolution] = useState<{ key: string; id: number | null; meta: TmdbPlaybackMeta | null }>({
+    key: "",
+    id: null,
+    meta: null,
+  });
   // Strip any "tmdb:" prefix — e.g. "tmdb:12345" → "12345"
   const movieId = rawMovieId ? rawMovieId.replace(/^tmdb:/, "") : null;
+  const tmdbKey = movieId ? `${movieId}:${mediaType ?? ""}` : "";
+  const resolvedTmdbId = tmdbKey && tmdbResolution.key === tmdbKey ? tmdbResolution.id : null;
   const hasValidTmdbId = resolvedTmdbId !== null;
 
   // Cached TMDB metadata for watch-progress heartbeat (title, backdrop, IMDb ID)
-  const tmdbMetaRef = useRef<{ title: string; backdrop: string; imdbId: string } | null>(null);
+  const tmdbMetaRef = useRef<TmdbPlaybackMeta | null>(null);
   const hasResumedRef = useRef(true);
+
+  const nextEpisodeKey =
+    movieId && hasValidTmdbId && (mediaType === "series" || mediaType === "tv" || season) && season && episode
+      ? `${movieId}:${resolvedTmdbId}:${season}:${episode}`
+      : "";
+  const [nextEpisodeState, setNextEpisodeState] = useState<{ key: string; next: NextEpisodeMeta | null }>({ key: "", next: null });
+  const nextEpisode = nextEpisodeKey && nextEpisodeState.key === nextEpisodeKey ? nextEpisodeState.next : null;
 
   // Resolve IMDB ID to TMDB ID if needed + cache metadata for watch-progress
   useEffect(() => {
     if (!movieId) {
-      setResolvedTmdbId(null);
       tmdbMetaRef.current = null;
       return;
     }
@@ -662,7 +705,6 @@ export default function VlcPlayerScreen() {
       const resolveId = movieId.startsWith("tt") ? movieId : `tmdb:${movieId}`;
       resolveStremioIdToMovie(resolveId, type).then(async (movie) => {
         if (!isMounted || !movie) return;
-        if (movie.id) setResolvedTmdbId(movie.id);
 
         let imdbId = movieId.startsWith("tt") ? movieId : "";
         if (!imdbId && movie.id) {
@@ -673,40 +715,42 @@ export default function VlcPlayerScreen() {
         }
 
         if (!isMounted) return;
-        tmdbMetaRef.current = {
-          title: (movie as any).title || (movie as any).name || "",
-          backdrop: (movie as any).backdrop_path
-            ? `${TMDB_IMAGE_W500}${(movie as any).backdrop_path}`
-            : (movie as any).poster_path
-              ? `${TMDB_IMAGE_W500}${(movie as any).poster_path}`
+        const movieData = movie as { title?: string; name?: string; backdrop_path?: string | null; poster_path?: string | null };
+        const meta: TmdbPlaybackMeta = {
+          title: movieData.title || movieData.name || "",
+          backdrop: movieData.backdrop_path
+            ? `${TMDB_IMAGE_W500}${movieData.backdrop_path}`
+            : movieData.poster_path
+              ? `${TMDB_IMAGE_W500}${movieData.poster_path}`
               : "",
           imdbId: imdbId || movieId,
         };
+        tmdbMetaRef.current = meta;
+        setTmdbResolution({ key: tmdbKey, id: movie.id ?? null, meta });
       }).catch(() => { });
     });
     return () => { isMounted = false; };
-  }, [movieId, mediaType]);
+  }, [movieId, mediaType, tmdbKey]);
 
   // Gate to ignore stale currentTime/duration from the PREVIOUS episode until the
-  // newly-loaded stream reports its own fresh time. Without this, the old episode's
-  // near-end time (e.g. 21:37/21:58) briefly satisfies the next-episode threshold on
-  // the render right after navigation, prematurely showing the following episode's
-  // card (e.g. E4 while E3 is still loading). Reset synchronously during render the
-  // moment the stream URL changes — before any effect runs.
-  const prevStreamUrlRef = useRef(streamUrl);
+  // newly-loaded stream reports its own fresh time.
   const awaitingFreshTimeRef = useRef(false);
-  if (prevStreamUrlRef.current !== streamUrl) {
-    prevStreamUrlRef.current = streamUrl;
+  useEffect(() => {
     awaitingFreshTimeRef.current = true;
-  }
+  }, [streamUrl]);
 
   const [episodesSeasonNum, setEpisodesSeasonNum] = useState<number>(() => {
     const s = searchParams.get("s");
     return s ? parseInt(s) : 1;
   });
-
-  // vlc-player module loading is now handled inside VlcPlayerWrapper
-  // to guarantee custom-element registration before element creation.
+  const episodesKey = showEpisodesPanel && movieId && hasValidTmdbId ? `${resolvedTmdbId}:${episodesSeasonNum}` : "";
+  const [episodesState, setEpisodesState] = useState<{ key: string; items: PlayerEpisodeItem[]; loaded: boolean }>({
+    key: "",
+    items: [],
+    loaded: false,
+  });
+  const episodesData = episodesKey && episodesState.key === episodesKey ? episodesState.items : [];
+  const episodesLoading = Boolean(episodesKey) && (episodesState.key !== episodesKey || !episodesState.loaded);
 
   // --------------------------------------------------------------------------------
   // 1. STRICT API CALL LIMITERS (Exactly 1 call per stream)
@@ -714,27 +758,16 @@ export default function VlcPlayerScreen() {
   const lastResolvedUrl = useRef<string | null>(null);
   useEffect(() => {
     if (!streamUrl) {
-      setResolvedSrc("");
       lastResolvedUrl.current = null;
       return;
     }
     const decoded = decodeURIComponent(streamUrl);
     if (lastResolvedUrl.current === decoded) return;
     lastResolvedUrl.current = decoded;
-
-    // Reset resolvedSrc immediately to show the loading screen during resolution
-    setResolvedSrc("");
-    setPlayerError(null);
+    const activeStreamUrl = streamUrl;
 
     async function resolveUrl() {
-      // Strategy:
-      // 1. Direct fetch with redirect: "follow" — works for CORS-clean streams.
-      // 2. If CORS-blocked (debrid redirect chains like TorBox), fall back to
-      //    /api/resolve which follows redirects server-side and returns the final
-      //    CDN URL. The CDN itself is CORS-clean so vlc-player plays directly.
-      // 3. Last resort: hand the raw URL to the player.
-
-      // Step 1: direct (covers most streams — no server call, zero latency overhead)
+      // Step 1: direct
       const controller = new AbortController();
       try {
         const res = await fetch(decoded, {
@@ -743,33 +776,33 @@ export default function VlcPlayerScreen() {
           redirect: "follow",
           signal: controller.signal,
         });
-        setResolvedSrc(res.url || decoded);
+        setResolvedSrcState({ streamUrl: activeStreamUrl, src: res.url || decoded });
         controller.abort();
         return;
-      } catch (_directErr) {
+      } catch {
         // CORS blocked — fall through to server-side resolver
       }
 
-      // Step 2: server-side resolve (handles TorBox/debrid CORS blocks)
+      // Step 2: server-side resolve
       try {
         const resolverRes = await requestPlaybackResolution(decoded, AbortSignal.timeout(20_000));
         if (resolverRes.ok) {
           const data = await resolverRes.json();
           if (typeof data.relayUrl === "string" && data.relayUrl.startsWith("/api/streamProxy?")) {
-            setResolvedSrc(window.location.origin + data.relayUrl);
+            setResolvedSrcState({ streamUrl: activeStreamUrl, src: window.location.origin + data.relayUrl });
             return;
           }
           if (data.url && typeof data.url === "string" && data.url.startsWith("http")) {
-            setResolvedSrc(data.url);
+            setResolvedSrcState({ streamUrl: activeStreamUrl, src: data.url });
             return;
           }
         }
-      } catch (_resolverErr) {
+      } catch {
         // Resolver unavailable — fall through
       }
 
       // Step 3: last resort — hand raw URL to player
-      setResolvedSrc(decoded);
+      setResolvedSrcState({ streamUrl: activeStreamUrl, src: decoded });
     }
     resolveUrl();
   }, [streamUrl]);
@@ -795,7 +828,7 @@ export default function VlcPlayerScreen() {
             const tmdbType = isSeries ? "tv" : "movie";
             const externalIds = await fetchExternalIds(resolvedTmdbId!, tmdbType);
             if (externalIds?.imdb_id) imdbId = externalIds.imdb_id;
-          } catch (e) { }
+          } catch { /* ignore */ }
         }
 
         const baseId = imdbId || `tmdb:${movieId}`;
@@ -843,14 +876,10 @@ export default function VlcPlayerScreen() {
 
   // Load next-episode metadata from TMDB when on a TV show.
   const lastFetchedNextId = useRef<string | null>(null);
-  // Synchronous lock held from the moment playNextEpisode starts until the
-  // new episode's metadata loads. This strictly prevents chain-firing.
   const autoNextLockRef = useRef(false);
 
   useEffect(() => {
-    if (!movieId || !hasValidTmdbId) { setNextEpisode(null); return; }
-    const isSeries = mediaType === "series" || mediaType === "tv" || season;
-    if (!isSeries || !season || !episode) { setNextEpisode(null); return; }
+    if (!nextEpisodeKey) return;
 
     const fetchId = `${movieId}:${season}:${episode}`;
     if (lastFetchedNextId.current === fetchId) return;
@@ -859,20 +888,17 @@ export default function VlcPlayerScreen() {
     // Release the lock so this freshly loaded episode can fire its auto-next
     autoNextLockRef.current = false;
 
-    setShowNextEpisodeCard(false);
-    setNextSearching(false);
-    setNextCountdown(null);
-
+    const activeKey = nextEpisodeKey;
     (async () => {
       try {
         const next = await fetchNextEpisode(resolvedTmdbId!, parseInt(season!), parseInt(episode!));
-        setNextEpisode(next);
+        setNextEpisodeState({ key: activeKey, next });
       } catch (e) {
         console.error("fetchNextEpisode failed", e);
-        setNextEpisode(null);
+        setNextEpisodeState({ key: activeKey, next: null });
       }
     })();
-  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, episode]);
+  }, [nextEpisodeKey, movieId, resolvedTmdbId, season, episode]);
 
   // Fetch total seasons count for the episodes panel
   useEffect(() => {
@@ -883,144 +909,129 @@ export default function VlcPlayerScreen() {
       try {
         const details = await fetchTvDetails(resolvedTmdbId!);
         if (details?.number_of_seasons) setTotalSeasons(details.number_of_seasons);
-      } catch (_) { /* ignore */ }
+      } catch { /* ignore */ }
     })();
   }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season]);
 
   // Fetch episodes when the episodes panel is opened or season changes
   useEffect(() => {
-    if (!showEpisodesPanel || !movieId || !hasValidTmdbId) return;
-    setEpisodesLoading(true);
+    if (!episodesKey || !hasValidTmdbId || resolvedTmdbId === null) return;
+    const activeKey = episodesKey;
     (async () => {
       try {
-        const data = await fetchTvSeason(resolvedTmdbId!, episodesSeasonNum);
-        setEpisodesData(data?.episodes || []);
+        const data = await fetchTvSeason(resolvedTmdbId, episodesSeasonNum);
+        setEpisodesState({ key: activeKey, items: (data?.episodes as PlayerEpisodeItem[]) || [], loaded: true });
       } catch (e) {
         console.error("Failed to fetch season episodes", e);
-        setEpisodesData([]);
-      } finally {
-        setEpisodesLoading(false);
+        setEpisodesState({ key: activeKey, items: [], loaded: true });
       }
     })();
-  }, [showEpisodesPanel, movieId, episodesSeasonNum]);
+  }, [episodesKey, hasValidTmdbId, resolvedTmdbId, episodesSeasonNum]);
 
 
   // --------------------------------------------------------------------------------
   // 2. STABLE EVENT LISTENERS (Prevents React Re-render Loop Crashes)
   // --------------------------------------------------------------------------------
-  const onStateChangeRef = useRef<((e: any) => void) | null>(null);
-  const onTracksChangeRef = useRef<((e: any) => void) | null>(null);
+  const onStateChangeRef = useRef<((e: Event) => void) | null>(null);
+  const onTracksChangeRef = useRef<((e: Event) => void) | null>(null);
   const onTimeUpdateRef = useRef<(() => void) | null>(null);
 
   // Track state refs for deep comparison to prevent infinite loop re-renders
   const audiosCache = useRef(JSON.stringify([{ id: 0, name: "Default" }]));
   const subtitlesCache = useRef(JSON.stringify([{ id: -1, name: "None" }]));
 
-  // Assign refs DIRECTLY during render — no useEffect needed.
-  // Refs don't trigger re-renders so this is safe and avoids infinite loops.
-  onStateChangeRef.current = (e: any) => {
-    const video = videoRef.current;
-    if (!video || !resolvedSrc) return;
-    if (video.getAttribute("src") !== resolvedSrc) return;
+  useEffect(() => {
+    onStateChangeRef.current = (e: Event) => {
+      const video = videoRef.current;
+      if (!video || !resolvedSrc) return;
+      if (video.getAttribute("src") !== resolvedSrc) return;
 
-    const state = e.detail;
-    if (state === 'playing') {
-      setIsBuffering(false);
-      setIsPlaying(true);
-      setPlayerError(null);
-      // NOTE: Do NOT sync volume/muted here — doing so on every buffering→playing
-      // transition causes audio jitter. Volume is synced only on explicit user actions
-      // (togglePlay, handleVolumeChange, keyboard shortcuts).
+      const state = (e as CustomEvent<string>).detail;
+      if (state === 'playing') {
+        setIsBuffering(false);
+        setIsPlaying(true);
+        setPlayerError(null);
+        try {
+          const isSw = !!(video.player?.isSoftwareDecoding?.() || (typeof video.isSoftwareDecoding === 'function' && video.isSoftwareDecoding()));
+          setIsSoftwareDec(isSw);
+        } catch { /* ignore */ }
+      }
+      else if (state === 'paused') {
+        setIsPlaying(false);
+        setIsBuffering(false);
+      }
+      else if (state === 'buffering' || state === 'seeking' || state === 'loading') { setIsBuffering(true); }
+      else if (state === 'ready') {
+        setIsBuffering(false);
+        setPlayerError(null);
+        configureShakaPerformance(video);
+        try {
+          const isSw = !!(video.player?.isSoftwareDecoding?.() || (typeof video.isSoftwareDecoding === 'function' && video.isSoftwareDecoding()));
+          setIsSoftwareDec(isSw);
+        } catch { /* ignore */ }
+      }
+      else if (state === 'error') { setIsBuffering(false); setPlayerError("Failed to decode stream"); }
+    };
+
+    onTracksChangeRef.current = (e: Event) => {
+      const video = videoRef.current;
+      if (!video || !resolvedSrc) return;
+      if (video.getAttribute("src") !== resolvedSrc) return;
+
+      const { audio = [], subtitle = [] } = (e as CustomEvent<TracksChangeDetail>).detail ?? {};
+      if (audio.length > 0) {
+        const newAudios = audio.map((t: PlayerMediaTrack, i: number) => {
+          const parts = [t.language, t.label, t.codec ? `[${t.codec}]` : '', t.channels ? `${t.channels}ch` : ''];
+          const niceName = parts.filter(Boolean).join(' ') || `Audio ${i + 1}`;
+          return { id: t.id, name: niceName };
+        });
+        const strAudios = JSON.stringify(newAudios);
+        if (audiosCache.current !== strAudios) {
+          audiosCache.current = strAudios;
+          setAudios(newAudios);
+        }
+        const active = audio.find((t: PlayerMediaTrack) => t.active);
+        if (active && selectedAudio !== active.id) {
+          setSelectedAudio(active.id);
+        }
+      }
+      if (subtitle.length > 0) {
+        const newSubs = [{ id: -1, name: 'None' }, ...subtitle.map((t: PlayerMediaTrack, i: number) => {
+          const niceName = [t.language, t.label].filter(Boolean).join(' ') || `Subtitle ${i + 1}`;
+          return { id: t.id, name: niceName };
+        })];
+        const strSubs = JSON.stringify(newSubs);
+        if (subtitlesCache.current !== strSubs) {
+          subtitlesCache.current = strSubs;
+          setSubtitles(newSubs);
+        }
+        const active = subtitle.find((t: PlayerMediaTrack) => t.active);
+        if (active && selectedSub !== active.id) {
+          setSelectedSub(active.id);
+        }
+      }
+    };
+
+    onTimeUpdateRef.current = () => {
+      const video = videoRef.current;
+      if (!video || !resolvedSrc) return;
+      if (video.getAttribute("src") !== resolvedSrc) return;
+
+      const t = video.currentTime ?? 0;
+      if (t < 60) awaitingFreshTimeRef.current = false;
+
+      setCurrentTime(t);
+      setDuration(video.duration || 0);
+
       try {
         const isSw = !!(video.player?.isSoftwareDecoding?.() || (typeof video.isSoftwareDecoding === 'function' && video.isSoftwareDecoding()));
         setIsSoftwareDec(isSw);
-      } catch (_) { }
-    }
-    else if (state === 'paused') {
-      setIsPlaying(false);
-      setIsBuffering(false);
-    }
-    else if (state === 'buffering' || state === 'seeking' || state === 'loading') { setIsBuffering(true); }
-    else if (state === 'ready') {
-      setIsBuffering(false);
-      setPlayerError(null);
-      // Configure Shaka for hardware-accelerated, high-res playback each time
-      // the player reports ready (fires once per source load).
-      configureShakaPerformance(video);
-      try {
-        const isSw = !!(video.player?.isSoftwareDecoding?.() || (typeof video.isSoftwareDecoding === 'function' && video.isSoftwareDecoding()));
-        setIsSoftwareDec(isSw);
-      } catch (_) { }
-    }
-    else if (state === 'error') { setIsBuffering(false); setPlayerError("Failed to decode stream"); }
-  };
+      } catch { /* ignore */ }
+    };
+  });
 
-  onTracksChangeRef.current = (e: any) => {
-    const video = videoRef.current;
-    if (!video || !resolvedSrc) return;
-    if (video.getAttribute("src") !== resolvedSrc) return;
-
-    const { audio, subtitle } = e.detail;
-    if (audio?.length > 0) {
-      const newAudios = audio.map((t: any, i: number) => {
-        const parts = [t.language, t.label, t.codec ? `[${t.codec}]` : '', t.channels ? `${t.channels}ch` : ''];
-        const niceName = parts.filter(Boolean).join(' ') || `Audio ${i + 1}`;
-        return { id: t.id, name: niceName };
-      });
-      const strAudios = JSON.stringify(newAudios);
-      if (audiosCache.current !== strAudios) {
-        audiosCache.current = strAudios;
-        setAudios(newAudios);
-      }
-      const active = audio.find((t: any) => t.active);
-      if (active && selectedAudio !== active.id) {
-        setSelectedAudio(active.id);
-      }
-    }
-    if (subtitle?.length > 0) {
-      const newSubs = [{ id: -1, name: 'None' }, ...subtitle.map((t: any, i: number) => {
-        const niceName = [t.language, t.label].filter(Boolean).join(' ') || `Subtitle ${i + 1}`;
-        return { id: t.id, name: niceName };
-      })];
-      const strSubs = JSON.stringify(newSubs);
-      if (subtitlesCache.current !== strSubs) {
-        subtitlesCache.current = strSubs;
-        setSubtitles(newSubs);
-      }
-      const active = subtitle.find((t: any) => t.active);
-      if (active && selectedSub !== active.id) {
-        setSelectedSub(active.id);
-      }
-    }
-  };
-
-  onTimeUpdateRef.current = () => {
-    const video = videoRef.current;
-    if (!video || !resolvedSrc) return;
-    if (video.getAttribute("src") !== resolvedSrc) return;
-
-    const t = video.currentTime ?? 0;
-
-    // Clear the "awaiting fresh time" gate only when the NEW stream reports an
-    // early position. A navigated episode always starts near 0, so a low time
-    // means the new stream is genuinely live. A stale tick lingering from the
-    // previous episode (near its end, e.g. 21:37) must NOT clear the gate —
-    // otherwise the next-episode threshold fires immediately and shows the
-    // following episode's card while this one is still loading.
-    if (t < 60) awaitingFreshTimeRef.current = false;
-
-    setCurrentTime(t);
-    setDuration(video.duration || 0);
-
-    // Periodically sync software decoding status
-    try {
-      const isSw = !!(video.player?.isSoftwareDecoding?.() || (typeof video.isSoftwareDecoding === 'function' && video.isSoftwareDecoding()));
-      setIsSoftwareDec(isSw);
-    } catch (_) { }
-  };
-
-  const stableStateChange = useCallback((e: any) => onStateChangeRef.current?.(e), []);
-  const stableTracksChange = useCallback((e: any) => onTracksChangeRef.current?.(e), []);
+  const stableStateChange = useCallback((e: Event) => onStateChangeRef.current?.(e), []);
+  const stableTracksChange = useCallback((e: Event) => onTracksChangeRef.current?.(e), []);
   const stableTimeUpdate = useCallback(() => onTimeUpdateRef.current?.(), []);
 
   // Attach strictly once to the player element
@@ -1044,19 +1055,9 @@ export default function VlcPlayerScreen() {
     };
   }, [resolvedSrc, stableTimeUpdate, stableStateChange, stableTracksChange]);
 
-
   // --------------------------------------------------------------------------------
   // 3. UI CONTROLS & HEARTBEAT
   // --------------------------------------------------------------------------------
-
-  // Refs for tracking video state inside the heartbeat without re-running the interval
-  const isPlayingRef = useRef(isPlaying);
-  const currentTimeRef = useRef(currentTime);
-  const durationRef = useRef(duration);
-
-  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
-  useEffect(() => { currentTimeRef.current = currentTime; }, [currentTime]);
-  useEffect(() => { durationRef.current = duration; }, [duration]);
 
   // Watch Progress Hearbeat
   useEffect(() => {
@@ -1081,8 +1082,7 @@ export default function VlcPlayerScreen() {
     return () => clearInterval(interval);
   }, [movieId, mediaType, season, episode]);
 
-  // Trakt scrobbling — start when playback begins, stop on pause/unmount. Mirrors
-  // NuvioMobile's scrobble flow. Uses the TMDB id (movieId) which Trakt accepts.
+  // Trakt scrobbling — start when playback begins, stop on pause/unmount.
   const traktStartedRef = useRef(false);
   useEffect(() => {
     if (!movieId || !mediaType || !hasValidTmdbId) return;
@@ -1116,79 +1116,59 @@ export default function VlcPlayerScreen() {
         traktScrobble("pause", payload);
       }
     }
-  }, [isPlaying, movieId, mediaType, season, episode]);
+  }, [isPlaying, movieId, mediaType, season, episode, hasValidTmdbId, resolvedTmdbId]);
 
   // Skip segment — derived value, no setState needed
   const activeSkip = skipIntervals.find(i => currentTime >= i.startTime && currentTime <= i.endTime) || null;
 
-  // Ref used by the threshold/ended effects to invoke playNextEpisode without
-  // a direct lexical reference (the callback is declared further down).
-  const playNextRef = useRef<(() => void) | null>(null);
+  const hasDismissedNextCard = dismissedNextStreamUrl === streamUrl;
+  const endedOnCurrent = endedNextStreamUrl === streamUrl;
+  const outroSegment = skipIntervals.find((i) => i.type === "outro");
+  const hasValidOutro = Boolean(outroSegment && duration > 0 && outroSegment.startTime > duration * 0.5);
+  const isPastNextThreshold = Boolean(
+    nextEpisode &&
+      duration > 0 &&
+      currentTime >= 60 &&
+      (hasValidOutro && outroSegment
+        ? currentTime >= outroSegment.startTime
+        : duration - currentTime <= 30 || currentTime / duration >= 0.95),
+  );
+  const showNextEpisodeCard = Boolean(
+    nextEpisode && !hasDismissedNextCard && (isPastNextThreshold || endedOnCurrent),
+  );
 
-  // Show next-episode card when we get near the end of the current episode.
-  // Threshold: <= 30s remaining OR position >= 95% (whichever fires first).
-  // Auto-starts if autoNextEnabled is true.
+  // Auto-play next episode when we get near the end of the current episode.
   useEffect(() => {
     if (autoNextLockRef.current) return;
     if (!nextEpisode || duration <= 0) return;
-
-    // Ignore stale time from the previous episode until the new stream reports
-    // its own fresh time (cleared in onTimeUpdate). This prevents the following
-    // episode's card from flashing while the just-started episode is still loading.
     if (awaitingFreshTimeRef.current) return;
+    if (!isPastNextThreshold || hasDismissedNextCard) return;
 
-    // CRITICAL GUARD: Do not process threshold during the first 60 seconds of ANY episode.
-    // This absolutely guarantees that stale currentTime/duration from the previous
-    // episode cannot trigger a chain-fire to the next-next episode before the
-    // player state has settled.
-    if (currentTime < 60) return;
-
-    const remaining = duration - currentTime;
-    const pctPlayed = currentTime / duration;
-    const outro = skipIntervals.find((i) => i.type === "outro");
-    const hasValidOutro = outro && outro.startTime > duration * 0.5;
-    const shouldShow = hasValidOutro ? (currentTime >= outro.startTime) : (remaining <= 30 || pctPlayed >= 0.95);
-
-    if (shouldShow && !showNextEpisodeCard && !userDismissedNextCardRef.current) {
-      setShowNextEpisodeCard(true);
-      if (autoNextEnabled && nextEpisode.hasAired && !hasValidOutro) {
-        playNextRef.current?.();
-      }
-    } else if (!shouldShow && showNextEpisodeCard) {
-      const shouldHide = hasValidOutro ? (currentTime < outro.startTime) : (remaining > 60);
-      if (shouldHide) {
-        setShowNextEpisodeCard(false);
-      }
+    if (autoNextEnabled && nextEpisode.hasAired && !hasValidOutro) {
+      playNextRef.current?.();
     }
-  }, [currentTime, duration, nextEpisode, autoNextEnabled, showNextEpisodeCard, skipIntervals]);
+  }, [nextEpisode, duration, isPastNextThreshold, hasDismissedNextCard, autoNextEnabled, hasValidOutro]);
 
-  // Fallback: Show card (and auto-play) if the video ends but the threshold
-  // somehow didn't fire (e.g. user seeked past the threshold right to the end).
+  // Fallback: Show card (and auto-play) if the video ends
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
     const onEnded = () => {
       if (autoNextLockRef.current) return;
-      if (awaitingFreshTimeRef.current) return; // ignore until the new stream is live
+      if (awaitingFreshTimeRef.current) return;
       if (!nextEpisode) return;
       if (nextSearching || nextCountdown != null) return;
 
-      setShowNextEpisodeCard(true);
+      setEndedNextStreamUrl(streamUrl);
       if (autoNextEnabled && nextEpisode.hasAired) {
         setTimeout(() => { playNextRef.current?.(); }, 300);
       }
     };
     v.addEventListener("ended", onEnded);
     return () => v.removeEventListener("ended", onEnded);
-  }, [nextEpisode, autoNextEnabled, nextSearching, nextCountdown]);
+  }, [nextEpisode, autoNextEnabled, nextSearching, nextCountdown, streamUrl]);
 
   // ─── SIMPLIFIED AUTOPLAY ────────────────────────────────────────────────
-  // Rule: always play unless the user explicitly paused. We just call play()
-  // on statechange===ready. If the browser blocks unmuted autoplay we show
-  // the play button (setUserPaused(true)). That's it — no hasStarted tracking.
-  const userPausedRef = useRef(false);
-  useEffect(() => { userPausedRef.current = userPaused; }, [userPaused]);
-
   useEffect(() => {
     // Reset on new stream
     userPausedRef.current = false;
@@ -1198,35 +1178,31 @@ export default function VlcPlayerScreen() {
     const v = videoRef.current;
     if (!v) return;
 
-    let playTimeout: any = null;
+    let playTimeout: ReturnType<typeof setTimeout> | undefined;
     let autoplayTriggered = false;
 
     const triggerPlay = () => {
       if (autoplayTriggered || userPausedRef.current) return;
       autoplayTriggered = true;
 
-      clearTimeout(playTimeout);
+      if (playTimeout !== undefined) clearTimeout(playTimeout);
       playTimeout = setTimeout(() => {
         if (userPausedRef.current) return;
         const p = typeof v.play === 'function' ? v.play() : null;
         if (p && typeof p.catch === 'function') {
-          p.catch((err: any) => {
-            // Unmuted play failed. Fallback to muted autoplay!
+          p.catch(() => {
             setIsMuted(true);
             setMutedByAutoplay(true);
             if (typeof v.muted !== 'undefined') v.muted = true;
             if (v.player && typeof v.player.setMuted === 'function') v.player.setMuted(true);
             setTimeout(() => {
-              if (!userPausedRef.current) {
-                typeof v.play === 'function' && v.play();
+              if (!userPausedRef.current && typeof v.play === 'function') {
+                void v.play().catch(() => {});
               }
             }, 100);
           });
         }
 
-        // Custom player autoplay block detection: Check if the audio context is suspended.
-        // If it is suspended and the player is not muted, the browser blocked unmuted autoplay.
-        // Switch to muted autoplay so it continues playing instead of remaining stuck on black screen.
         setTimeout(() => {
           if (userPausedRef.current) return;
           const isSuspended = v.player?.audioRenderer?.audioContext?.state === "suspended";
@@ -1236,17 +1212,17 @@ export default function VlcPlayerScreen() {
             if (typeof v.muted !== 'undefined') v.muted = true;
             if (v.player && typeof v.player.setMuted === 'function') v.player.setMuted(true);
             setTimeout(() => {
-              if (!userPausedRef.current) {
-                typeof v.play === 'function' && v.play();
+              if (!userPausedRef.current && typeof v.play === 'function') {
+                void v.play().catch(() => {});
               }
             }, 100);
           }
         }, 150);
-      }, 800); // 800ms delay to let the decoder pipeline warm up fully before play
+      }, 800);
     };
 
-    const onStateChange = (e: any) => {
-      if (e.detail === 'ready' && !userPausedRef.current) {
+    const onStateChange = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === 'ready' && !userPausedRef.current) {
         triggerPlay();
       }
     };
@@ -1255,36 +1231,23 @@ export default function VlcPlayerScreen() {
         triggerPlay();
       }
     };
-    const onError = (e: any) => {
+    const onError = (e: Event) => {
+      const customEvent = e as CustomEvent<Record<string, unknown>> & { code?: unknown; message?: string };
       const errObj = v.error || (v.video && v.video.error);
-      const detail = e.detail || {};
+      const detail = (customEvent.detail || {}) as Record<string, unknown>;
 
-      // Shaka Player error fields
-      const shakaCode = detail.code || e.code || e.detail?.code;
-      const shakaCategory = detail.category || e.detail?.category;
-      const shakaSeverity = detail.severity || e.detail?.severity;
-      const shakaData = detail.data || e.detail?.data;
-      const msg = detail.message || e.message || errObj?.message || 'none';
+      const shakaCode = detail.code || customEvent.code;
+      const shakaCategory = detail.category;
+      const shakaSeverity = detail.severity;
+      const shakaData = detail.data;
+      const msg = (typeof detail.message === "string" ? detail.message : undefined) || customEvent.message || errObj?.message || 'none';
 
-      // Gather all top-level keys
-      const collected: any = {};
-      const target = e.detail || e;
-      if (target) {
-        const keys = Object.getOwnPropertyNames(target);
-        for (const key of keys) {
-          try {
-            const val = target[key];
-            if (typeof val !== 'function' && typeof val !== 'object') {
-              collected[key] = val;
-            }
-          } catch { }
-        }
-      }
+      const collected = getErrorDetailProperties(customEvent.detail ?? customEvent);
 
       const errMsg = `[Player Error]
 NativeCode: ${errObj?.code || 'none'}
 NativeMsg: ${errObj?.message || 'none'}
-ShakaCode: ${shakaCode || 'none'} (Cat: ${shakaCategory || 'none'}, Sev: ${shakaSeverity || 'none'})
+ShakaCode: ${String(shakaCode || 'none')} (Cat: ${String(shakaCategory || 'none')}, Sev: ${String(shakaSeverity || 'none')})
 Msg: ${msg}
 ShakaData: ${JSON.stringify(shakaData || [])}
 EventDump: ${JSON.stringify(collected)}`;
@@ -1296,12 +1259,12 @@ EventDump: ${JSON.stringify(collected)}`;
     v.addEventListener('canplay', onCanPlay);
     v.addEventListener('error', onError);
     return () => {
-      clearTimeout(playTimeout);
+      if (playTimeout !== undefined) clearTimeout(playTimeout);
       v.removeEventListener('statechange', onStateChange);
       v.removeEventListener('canplay', onCanPlay);
       v.removeEventListener('error', onError);
     };
-  }, [resolvedSrc]);
+  }, [resolvedSrc, setIsMuted, setMutedByAutoplay]);
 
   // Reflect playback rate on the player.
   useEffect(() => {
@@ -1311,7 +1274,7 @@ EventDump: ${JSON.stringify(collected)}`;
       v.playbackRate = playbackRate; 
       v.playbackrate = playbackRate;
       if (v.setAttribute) v.setAttribute('playbackrate', String(playbackRate));
-    } catch (_) { /* ignore */ }
+    } catch { /* ignore */ }
   }, [playbackRate, resolvedSrc]);
 
   // Synchronize volume and muted state to the player on mount/src changes
@@ -1321,37 +1284,20 @@ EventDump: ${JSON.stringify(collected)}`;
     try {
       if (typeof v.volume !== 'undefined') v.volume = volume;
       if (typeof v.muted !== 'undefined') v.muted = isMuted;
-    } catch (_) { }
+    } catch { /* ignore */ }
   }, [volume, isMuted, resolvedSrc]);
 
-  // Clear stale state IMMEDIATELY when the requested stream URL changes.
-  // This prevents the threshold effect from accidentally chain-firing if the
-  // previous episode's currentTime lingers while the new metadata loads.
+  // Reset non-state refs when the requested stream URL changes.
   useEffect(() => {
-    setCurrentTime(0);
-    setDuration(0);
-    setIsPlaying(false);
-    setUserPaused(false);
-    setShowNextEpisodeCard(false);
-    userDismissedNextCardRef.current = false;
-    // Reset subtitle timing offset — a new episode/file has its own sync.
-    setSubtitleDelayState(0);
     subtitleDelayRef.current = 0;
   }, [streamUrl]);
 
-  // Close any open menu when the controls auto-hide.
-  useEffect(() => {
-    if (!showControls && openMenu !== null) setOpenMenu(null);
-  }, [showControls, openMenu]);
-
   // Track fullscreen state changes so the toggle button reflects the truth.
-  // We must listen to both the standard event and the webkit-prefixed event
-  // because Safari/iPadOS only fires webkitfullscreenchange.
   useEffect(() => {
     const onFs = () =>
       setIsFullscreen(
         Boolean(document.fullscreenElement) ||
-        Boolean((document as any).webkitFullscreenElement)
+        Boolean((document as DocumentWithWebkitFullscreen).webkitFullscreenElement)
       );
     document.addEventListener("fullscreenchange", onFs);
     document.addEventListener("webkitfullscreenchange", onFs);
@@ -1363,7 +1309,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
   // Persist auto-next-episode preference.
   useEffect(() => {
-    try { localStorage.setItem("nuvio.autoNextEpisode", String(autoNextEnabled)); } catch (_) { /* ignore */ }
+    try { localStorage.setItem("nuvio.autoNextEpisode", String(autoNextEnabled)); } catch { /* ignore */ }
   }, [autoNextEnabled]);
 
   // Controls UI visibility
@@ -1374,22 +1320,20 @@ EventDump: ${JSON.stringify(collected)}`;
       // Don't auto-hide while a menu (subtitle/audio/speed) is open
       if (isPlaying && !openMenu) setShowControls(false);
     }, 3000);
-  }, [isPlaying, openMenu]);
+  }, [isPlaying, openMenu, setShowControls]);
 
-  useEffect(() => { if (!isPlaying) setShowControls(true); }, [isPlaying]);
-
-  const togglePlay = () => {
+  const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    if (!userPaused) { // user thinks it is playing or trying to play, so they want to pause
+    if (!userPaused) {
       if (typeof video.pause === 'function') video.pause();
       setUserPaused(true);
-    } else { // user thinks it is paused, so they want to play
+    } else {
       if (typeof video.play === 'function') video.play();
       setUserPaused(false);
     }
-  };
+  }, [userPaused, setUserPaused]);
 
   const handleUnmute = useCallback(() => {
     setMutedByAutoplay(false);
@@ -1428,14 +1372,6 @@ EventDump: ${JSON.stringify(collected)}`;
     }
   };
 
-  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-    const video = videoRef.current;
-    if (!video || !duration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = (e.clientX - rect.left) / rect.width;
-    video.currentTime = ratio * duration;
-  };
-
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseFloat(e.target.value);
     setVolume(val);
@@ -1447,7 +1383,7 @@ EventDump: ${JSON.stringify(collected)}`;
   };
 
   // -- Next episode autoplay flow ---------------------------------------------
-  const playNextEpisode = useCallback(async () => {
+  const playNextEpisode = async () => {
     if (autoNextLockRef.current) return;
     if (!nextEpisode || !movieId || !mediaType) return;
     if (!nextEpisode.hasAired) return;
@@ -1459,44 +1395,36 @@ EventDump: ${JSON.stringify(collected)}`;
     setNextSearching(true);
     setNextCountdown(null);
     try {
-      // Resolve IMDb id (most addons want ttXXXXXX)
       let baseId = `tmdb:${movieId}`;
       try {
-        if (movieId!.startsWith("tt")) {
+        if (movieId.startsWith("tt")) {
           baseId = movieId;
         } else if (hasValidTmdbId) {
           const ids = await fetchExternalIds(resolvedTmdbId!, "tv");
           if (ids?.imdb_id) baseId = ids.imdb_id;
         }
-      } catch (_) { /* fall back to tmdb id */ }
+      } catch { /* fall back to tmdb id */ }
 
       const videoId = `${baseId}:${nextEpisode.season}:${nextEpisode.episode}`;
-      // Prefer the same addon the current episode is playing from. The addon
-      // manifest URL is tracked in sessionStorage (not the route) so we never
-      // pollute the addon URL with custom query params.
       const preferredAddon = typeof window !== "undefined"
         ? sessionStorage.getItem("nuvio.currentAddonUrl")
         : null;
       const stream = await autoResolveFirstStream("series", videoId, 12000, preferredAddon);
 
       if (!stream || !stream.url) {
-        // Auto-resolve failed — surface the picker. Release the lock so the
-        // user can still trigger manual playback later.
         autoNextLockRef.current = false;
         setNextSearching(false);
-        setShowNextEpisodeCard(false);
+        setDismissedNextStreamUrl(streamUrlRef.current);
         setShowStreamPicker(true);
         return;
       }
 
       setNextSearching(false);
 
-      // Remember the addon the next episode resolved from for the episode after.
       if (typeof window !== "undefined" && stream.addonUrl) {
         try { sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl); } catch { /* ok */ }
       }
 
-      // 3-second countdown then navigate.
       for (let i = 3; i >= 1; i -= 1) {
         setNextCountdown(i);
         await new Promise((r) => setTimeout(r, 1000));
@@ -1512,85 +1440,62 @@ EventDump: ${JSON.stringify(collected)}`;
       setNextSearching(false);
       setNextCountdown(null);
     }
-  }, [movieId, mediaType, nextEpisode, nextSearching, nextCountdown, router]);
+  };
 
   // Play a specific episode from the episodes panel
-  const playEpisode = useCallback(async (targetSeason: number, targetEpisode: number) => {
+  const playEpisode = (targetSeason: number, targetEpisode: number) => {
     if (!movieId || !mediaType) return;
-    // Don't replay the current episode
     if (season && episode && parseInt(season) === targetSeason && parseInt(episode) === targetEpisode) return;
 
     setShowEpisodesPanel(false);
-
-    // Instead of resolving immediately or changing the URL params (which breaks highlights
-    // if the user backs out), we set target season/episode in state and open the stream picker.
     setStreamPickerSeason(targetSeason);
     setStreamPickerEpisode(targetEpisode);
     setShowStreamPicker(true);
-  }, [movieId, mediaType, season, episode]);
+  };
 
   // Keep the ref used by the threshold/ended effects in sync.
   useEffect(() => {
     playNextRef.current = () => { void playNextEpisode(); };
-  }, [playNextEpisode]);
+  });
 
-  // Fullscreen toggle — comprehensive cross-browser implementation for desktop,
-  // iPadOS Safari, and Brave/Chrome on iPad.
-  //
-  // Strategy:
-  //   1. Standard Fullscreen API  — Chrome/Edge/Firefox desktop & some iPad browsers
-  //   2. webkit-prefixed API on the container element — Safari/Chrome iPadOS
-  //   3. webkitEnterFullscreen on the <video> element directly — last resort for
-  //      older WebKit builds. This is the ONLY element webkitEnterFullscreen works
-  //      on; calling it on documentElement throws in Brave (the bug in the screenshot).
   const toggleFullscreen = useCallback(() => {
     try {
+      const docWithWebkit = document as DocumentWithWebkitFullscreen;
       const isInFullscreen =
         !!document.fullscreenElement ||
-        !!(document as any).webkitFullscreenElement;
+        !!docWithWebkit.webkitFullscreenElement;
 
       if (isInFullscreen) {
-        // ── Exit fullscreen ────────────────────────────────────────────────
         if (typeof document.exitFullscreen === 'function') {
           document.exitFullscreen().catch(() => { });
-        } else if (typeof (document as any).webkitExitFullscreen === 'function') {
-          (document as any).webkitExitFullscreen();
-        } else if (typeof (document as any).webkitCancelFullScreen === 'function') {
-          (document as any).webkitCancelFullScreen();
+        } else if (typeof docWithWebkit.webkitExitFullscreen === 'function') {
+          docWithWebkit.webkitExitFullscreen();
+        } else if (typeof docWithWebkit.webkitCancelFullScreen === 'function') {
+          docWithWebkit.webkitCancelFullScreen();
         }
       } else {
-        // ── Enter fullscreen ───────────────────────────────────────────────
-        // Prefer our container element; fall back to documentElement; then video.
-        const el: any = containerRef.current ?? document.documentElement;
+        const el = (containerRef.current ?? document.documentElement) as ElementWithWebkitFullscreen;
 
         if (typeof el.requestFullscreen === 'function') {
-          // Standard API (Chrome, Firefox, Edge, Brave)
-          el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-            // Brave sometimes rejects on first gesture — silently ignore
-          });
+          el.requestFullscreen({ navigationUI: 'hide' }).catch(() => { });
         } else if (typeof el.webkitRequestFullscreen === 'function') {
-          // WebKit-prefixed (Safari on macOS/iPadOS)
           el.webkitRequestFullscreen();
         } else {
-          // Absolute last resort: use webkitEnterFullscreen on the raw <video>
-          // element (works in some older WebKit). Only valid on HTMLVideoElement.
-          const innerVideo = videoRef.current?.shadowRoot?.querySelector('video')
-            ?? videoRef.current;
+          const innerVideo = (videoRef.current?.shadowRoot?.querySelector('video')
+            ?? videoRef.current) as ElementWithWebkitFullscreen | null;
           if (innerVideo && typeof innerVideo.webkitEnterFullscreen === 'function') {
             innerVideo.webkitEnterFullscreen();
           }
         }
       }
-    } catch (e) {
-      // Swallow silently — errors here are almost always permission/gesture
-      // timing issues that resolve on the next user interaction.
+    } catch {
+      // Swallow silently
     }
   }, []);
 
   // Keyboard shortcuts (YouTube-style)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Ignore when the user is typing in an input
       const tgt = e.target as HTMLElement | null;
       if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable)) return;
 
@@ -1672,7 +1577,7 @@ EventDump: ${JSON.stringify(collected)}`;
         case "N":
           if (nextEpisode && !nextSearching) {
             e.preventDefault();
-            playNextEpisode();
+            playNextRef.current?.();
           }
           break;
         default:
@@ -1681,7 +1586,7 @@ EventDump: ${JSON.stringify(collected)}`;
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [duration, isMuted, volume, togglePlay, toggleFullscreen, resetControlsTimeout, nextEpisode, nextSearching, playNextEpisode]);
+  }, [duration, isMuted, volume, togglePlay, toggleFullscreen, resetControlsTimeout, nextEpisode, nextSearching]);
 
   const externalMediaMeta = useMemo<ExternalPlayerMediaMeta>(() => {
     let title = "Stream";
@@ -1705,7 +1610,7 @@ EventDump: ${JSON.stringify(collected)}`;
     if (!bestUrl && streamUrl) {
       try {
         bestUrl = extractDirectStreamUrl(decodeURIComponent(streamUrl));
-      } catch (_) {
+      } catch {
         bestUrl = extractDirectStreamUrl(streamUrl);
       }
     }
@@ -1719,28 +1624,24 @@ EventDump: ${JSON.stringify(collected)}`;
     };
   }, [resolvedSrc, streamUrl, currentTime, duration, activeExternalSub, addonSubtitles, season, episode, resolvedTmdbId]);
 
-  const handleOpenExternally = useCallback(
-    (forceModal: boolean = false) => {
-      if (!externalMediaMeta.url) return;
-      const defaultPlayer = getDefaultExternalPlayer();
+  const handleOpenExternally = (forceModal: boolean = false) => {
+    if (!externalMediaMeta.url) return;
+    const defaultPlayer = getDefaultExternalPlayer();
 
-      if (forceModal || defaultPlayer === "chooser") {
-        setShowExternalPlayer(true);
-        return;
-      }
+    if (forceModal || defaultPlayer === "chooser") {
+      setShowExternalPlayer(true);
+      return;
+    }
 
-      // Pause web player to stop background network buffering
-      if (videoRef.current && typeof videoRef.current.pause === "function") {
-        videoRef.current.pause();
-        setUserPaused(true);
-      }
+    if (videoRef.current && typeof videoRef.current.pause === "function") {
+      videoRef.current.pause();
+      setUserPaused(true);
+    }
 
-      launchExternalPlayer(defaultPlayer, externalMediaMeta);
-    },
-    [externalMediaMeta]
-  );
+    launchExternalPlayer(defaultPlayer, externalMediaMeta);
+  };
 
-  // Pause playback and halt active network buffering when tab is hidden (switched tabs / minimized)
+  // Pause playback and halt active network buffering when tab is hidden
   const wasPlayingBeforeHiddenRef = useRef(false);
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -1777,7 +1678,7 @@ EventDump: ${JSON.stringify(collected)}`;
           if (typeof video.unload === "function") video.unload();
           else if (typeof video.destroy === "function") video.destroy();
           if (typeof video.load === "function") video.load();
-        } catch (_) {}
+        } catch { /* ignore */ }
       }
     };
   }, []);
@@ -1791,7 +1692,7 @@ EventDump: ${JSON.stringify(collected)}`;
         const player = video.player;
         if (player) {
           if (typeof player.isNativeAudioActive === 'function' && player.isNativeAudioActive()) {
-            player.useMuxedAudio();
+            player.useMuxedAudio?.();
           }
           if (typeof player.selectAudioTrack === 'function') {
             player.selectAudioTrack(numId);
@@ -1800,12 +1701,11 @@ EventDump: ${JSON.stringify(collected)}`;
           video.selectAudioTrack(numId);
         }
 
-        // Corrective seek/flush to apply track changes immediately in WASM mode
         if (typeof video.currentTime === 'number') {
           const curr = video.currentTime;
           video.currentTime = curr;
         }
-      } catch (_) {
+      } catch {
         // Silently fail track switch
       }
     }
@@ -1814,17 +1714,16 @@ EventDump: ${JSON.stringify(collected)}`;
 
   const handleSubtitleChange = (id: number) => {
     setSelectedSub(id);
-    setActiveExternalSub(null); // Clear external subtitle selection
-    setExternalSubCues([]);     // Clear custom overlay cues
+    setActiveExternalSub(null);
+    setExternalSubCues([]);
     const moviEl = videoRef.current;
     if (moviEl) {
-      // Clean any previously injected sidecar <track> children from <vlc-player>
       const existing = moviEl.querySelectorAll('track.addon-sub');
-      existing.forEach((t: any) => {
-        if (t.src && t.src.startsWith('blob:')) URL.revokeObjectURL(t.src);
-        t.remove();
+      existing.forEach((t) => {
+        const track = t as HTMLTrackElement;
+        if (track.src && track.src.startsWith('blob:')) URL.revokeObjectURL(track.src);
+        track.remove();
       });
-      // Deactivate external subtitle lang on the element
       if (typeof moviEl.selectSubtitleLang === 'function') {
         moviEl.selectSubtitleLang(null).catch(() => { });
       }
@@ -1833,31 +1732,27 @@ EventDump: ${JSON.stringify(collected)}`;
       try {
         const internalPlayer = moviEl.player;
         if (numId === null) {
-          // Turn off built-in subs
           if (internalPlayer && typeof internalPlayer.selectSubtitleTrack === 'function') {
             internalPlayer.selectSubtitleTrack(null);
           }
         } else {
-          // Select built-in sub by numeric track id
           if (internalPlayer && typeof internalPlayer.selectSubtitleTrack === 'function') {
             internalPlayer.selectSubtitleTrack(numId);
           }
         }
-        // Corrective seek/flush to apply track changes immediately
         if (typeof moviEl.currentTime === 'number') {
           moviEl.currentTime = moviEl.currentTime;
         }
-      } catch (_) {
+      } catch {
         // Silently fail track switch
       }
     }
     setOpenMenu(null);
   };
 
-  const loadExternalSubtitle = async (id: string, url: string, name: string) => {
+  const loadExternalSubtitle = async (id: string, url: string) => {
     try {
       setOpenMenu(null);
-      // Disable any active built-in subtitle first
       const moviEl = videoRef.current;
       if (moviEl?.player && typeof moviEl.player.selectSubtitleTrack === 'function') {
         try { moviEl.player.selectSubtitleTrack(null); } catch { }
@@ -1865,15 +1760,14 @@ EventDump: ${JSON.stringify(collected)}`;
       const res = await fetch(url);
       const text = await res.text();
       const cues = parseSubtitleText(text);
-      // Revoke previous blob if any
       if (lastAddonSubBlobUrl.current) {
         try { URL.revokeObjectURL(lastAddonSubBlobUrl.current); } catch { }
         lastAddonSubBlobUrl.current = null;
       }
-      setSelectedSub(-1);       // Reset built-in selection to "Off"
+      setSelectedSub(-1);
       setExternalSubCues(cues);
       setActiveExternalSub(id);
-    } catch (_) {
+    } catch {
       // Silently fail external subtitle load
     }
   };
@@ -1905,7 +1799,7 @@ EventDump: ${JSON.stringify(collected)}`;
       <VlcPlayerWrapper
         key="movi-wrapper"
         resolvedSrc={resolvedSrc}
-        onInit={useCallback((p: any) => {
+        onInit={useCallback((p: MoviPlayerElement) => {
           videoRef.current = p;
           // Apply persisted subtitle style immediately after player element is created
           applySubtitleStyleToPlayer(p, subtitleStyleRef.current);
@@ -1921,7 +1815,7 @@ EventDump: ${JSON.stringify(collected)}`;
       {/* External subtitle overlay — rendered by our own parser, works with any player */}
       {activeSubCue && (
         <div
-          className="absolute bottom-[88px] left-0 right-0 flex justify-center z-30 pointer-events-none px-8"
+          className="absolute bottom-22 left-0 right-0 flex justify-center z-30 pointer-events-none px-8"
           style={{ userSelect: 'none' }}
         >
           <div
@@ -1996,12 +1890,12 @@ EventDump: ${JSON.stringify(collected)}`;
 
       {/* Next Episode card (right) */}
       {nextEpisode && showNextEpisodeCard && (
-        <div className="absolute bottom-28 right-8 z-50 pointer-events-auto animate-[slide-in_260ms_ease-out] w-[292px] max-w-[80vw]">
+        <div className="absolute bottom-28 right-8 z-50 pointer-events-auto animate-[slide-in_260ms_ease-out] w-73 max-w-[80vw]">
           <div className="bg-[#191919]/90 backdrop-blur-md border border-white/10 rounded-2xl p-2.5 flex items-center gap-2 shadow-2xl">
             <button
               onClick={() => nextEpisode.hasAired && playNextEpisode()}
               disabled={!nextEpisode.hasAired || nextSearching}
-              className="w-[78px] h-[44px] rounded-lg overflow-hidden bg-black/60 flex-shrink-0 relative disabled:opacity-60"
+              className="w-19.5 h-11 rounded-lg overflow-hidden bg-black/60 shrink-0 relative disabled:opacity-60"
               title="Play next episode"
             >
               {nextEpisode.thumbnail ? (
@@ -2010,7 +1904,7 @@ EventDump: ${JSON.stringify(collected)}`;
               ) : (
                 <div className="w-full h-full bg-white/5" />
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
+              <div className="absolute inset-0 bg-linear-to-t from-black/40 to-transparent" />
             </button>
             <div className="flex-1 min-w-0">
               <p className="text-white/80 text-[10px] font-medium uppercase tracking-wide leading-tight">Next Episode</p>
@@ -2028,7 +1922,7 @@ EventDump: ${JSON.stringify(collected)}`;
               </p>
             </div>
             <button
-              onClick={() => { setShowNextEpisodeCard(false); userDismissedNextCardRef.current = true; }}
+              onClick={() => { setDismissedNextStreamUrl(streamUrl); }}
               className="text-white/50 hover:text-white text-xs px-1.5"
               title="Dismiss"
             >
@@ -2042,7 +1936,7 @@ EventDump: ${JSON.stringify(collected)}`;
       <div className={`absolute inset-0 transition-opacity duration-300 pointer-events-none z-20 flex flex-col justify-between ${showControls ? "opacity-100" : "opacity-0"}`}>
 
         {/* Top Bar */}
-        <div className="bg-gradient-to-b from-black/80 to-transparent p-6 flex items-center pointer-events-auto">
+        <div className="bg-linear-to-b from-black/80 to-transparent p-6 flex items-center pointer-events-auto">
           <button onClick={() => { window.location.href = referrerUrl; }} className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/80 border border-white/20 flex items-center justify-center text-white transition-all mr-4">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" /></svg>
           </button>
@@ -2053,7 +1947,7 @@ EventDump: ${JSON.stringify(collected)}`;
         </div>
 
         {/* Bottom Bar */}
-        <div className="bg-gradient-to-t from-black/90 via-black/50 to-transparent p-6 pointer-events-auto">
+        <div className="bg-linear-to-t from-black/90 via-black/50 to-transparent p-6 pointer-events-auto">
           {/* Progress / Seek */}
           {(() => {
             const displayProgress = isDraggingProgress ? dragProgress : progress;
@@ -2132,7 +2026,7 @@ EventDump: ${JSON.stringify(collected)}`;
                   Subtitles
                 </button>
                 {openMenu === "sub" && (
-                  <div className="absolute bottom-full right-0 mb-2 bg-[#1e1e1e] border border-white/10 rounded-xl overflow-hidden shadow-2xl min-w-[280px] max-h-[420px] flex flex-col z-50">
+                  <div className="absolute bottom-full right-0 mb-2 bg-[#1e1e1e] border border-white/10 rounded-xl overflow-hidden shadow-2xl min-w-70 max-h-105 flex flex-col z-50">
                     {/* Tab Selector */}
                     <div className="flex border-b border-white/10 bg-black/20">
                       <button
@@ -2150,7 +2044,7 @@ EventDump: ${JSON.stringify(collected)}`;
                     </div>
 
                     {subActiveTab === "style" ? (
-                      <div className="p-4 flex flex-col gap-4 overflow-y-auto max-h-[380px] text-white text-xs select-none">
+                      <div className="p-4 flex flex-col gap-4 overflow-y-auto max-h-95 text-white text-xs select-none">
 
                         {/* Text Color */}
                         <div className="flex flex-col gap-2">
@@ -2332,7 +2226,7 @@ EventDump: ${JSON.stringify(collected)}`;
                             onClick={() => handleSubtitleChange(-1)}
                             className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm transition-colors border-b border-white/5 ${selectedSub === -1 && !activeExternalSub ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                           >
-                            <span className={`w-2 h-2 rounded-full flex-shrink-0 ${selectedSub === -1 && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${selectedSub === -1 && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
                             Off
                           </button>
 
@@ -2346,7 +2240,7 @@ EventDump: ${JSON.stringify(collected)}`;
                                   onClick={() => handleSubtitleChange(s.id)}
                                   className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm transition-colors border-b border-white/5 ${selectedSub === s.id && !activeExternalSub ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                                 >
-                                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${selectedSub === s.id && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${selectedSub === s.id && !activeExternalSub ? "bg-white" : "bg-white/20"}`} />
                                   {s.name}
                                 </button>
                               ))}
@@ -2360,10 +2254,10 @@ EventDump: ${JSON.stringify(collected)}`;
                               {addonSubtitles.map(s => (
                                 <button
                                   key={s.id}
-                                  onClick={() => loadExternalSubtitle(s.id, s.url, s.name)}
+                                  onClick={() => loadExternalSubtitle(s.id, s.url)}
                                   className={`flex items-center gap-3 w-full text-left px-4 py-3 text-sm truncate transition-colors border-b border-white/5 ${activeExternalSub === s.id ? "bg-white/10 text-white font-bold" : "text-[#bbb] hover:bg-white/5 hover:text-white"}`}
                                 >
-                                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${activeExternalSub === s.id ? "bg-[#a78bfa]" : "bg-white/20"}`} />
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${activeExternalSub === s.id ? "bg-[#a78bfa]" : "bg-white/20"}`} />
                                   <span className="truncate">{s.name}</span>
                                 </button>
                               ))}
@@ -2496,7 +2390,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
       {/* Episodes Panel */}
       {showEpisodesPanel && (
-        <div className="absolute inset-0 z-[60] flex items-center justify-end bg-black/50" onClick={() => setShowEpisodesPanel(false)}>
+        <div className="absolute inset-0 z-60 flex items-center justify-end bg-black/50" onClick={() => setShowEpisodesPanel(false)}>
           <div className="h-full w-full max-w-sm bg-[#141414]/95 backdrop-blur-md border-l border-white/10 flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
             {/* Header */}
             <div className="flex items-center justify-between p-4 border-b border-white/10">
@@ -2530,7 +2424,7 @@ EventDump: ${JSON.stringify(collected)}`;
               ) : episodesData.length === 0 ? (
                 <p className="text-white/50 text-sm text-center py-8">No episodes found</p>
               ) : (
-                episodesData.map((ep: any) => {
+                episodesData.map((ep: PlayerEpisodeItem) => {
                   const isCurrent = season && episode && parseInt(season) === episodesSeasonNum && parseInt(episode) === ep.episode_number;
                   return (
                     <button
@@ -2538,7 +2432,7 @@ EventDump: ${JSON.stringify(collected)}`;
                       onClick={() => playEpisode(episodesSeasonNum, ep.episode_number)}
                       className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors border-b border-white/5 ${isCurrent ? "bg-white/10" : "hover:bg-white/5"}`}
                     >
-                      <span className={`text-xs font-bold mt-0.5 w-6 text-center flex-shrink-0 ${isCurrent ? "text-white" : "text-white/50"}`}>
+                      <span className={`text-xs font-bold mt-0.5 w-6 text-center shrink-0 ${isCurrent ? "text-white" : "text-white/50"}`}>
                         {ep.episode_number}
                       </span>
                       <div className="flex-1 min-w-0">
@@ -2550,7 +2444,7 @@ EventDump: ${JSON.stringify(collected)}`;
                         )}
                       </div>
                       {isCurrent && (
-                        <span className="text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded font-bold uppercase flex-shrink-0 mt-0.5">Now</span>
+                        <span className="text-[10px] bg-white/20 text-white px-1.5 py-0.5 rounded font-bold uppercase shrink-0 mt-0.5">Now</span>
                       )}
                     </button>
                   );
@@ -2609,10 +2503,10 @@ EventDump: ${JSON.stringify(collected)}`;
       )}
       {/* Hardware Acceleration Warning Modal */}
       {showHwWarningModal && (
-        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm" onClick={() => setShowHwWarningModal(false)}>
+        <div className="absolute inset-0 z-70 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm" onClick={() => setShowHwWarningModal(false)}>
           <div className="bg-[#181818] border border-white/10 rounded-2xl shadow-2xl w-full max-w-md p-6 text-left" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-3 mb-4 text-amber-400">
-              <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 flex-shrink-0">
+              <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 shrink-0">
                 <path fillRule="evenodd" d="M9.401 3.003c1.155-2 4.043-2 5.197 0l7.355 12.748c1.154 2-.29 4.5-2.599 4.5H4.645c-2.309 0-3.752-2.5-2.598-4.5L9.4 3.003zM12 8.25a.75.75 0 01.75.75v3.75a.75.75 0 01-1.5 0V9a.75.75 0 01.75-.75zm0 8.25a.75.75 0 100-1.5.75.75 0 000 1.5z" clipRule="evenodd" />
               </svg>
               <h2 className="text-white font-bold text-lg">Software Decoding Active</h2>
@@ -2626,14 +2520,14 @@ EventDump: ${JSON.stringify(collected)}`;
               <div className="bg-white/5 border border-white/5 rounded-xl p-3.5">
                 <h4 className="text-white font-semibold text-xs uppercase tracking-wider mb-1">1. Enable Hardware Acceleration</h4>
                 <p className="text-white/60 text-xs leading-relaxed">
-                  Go to your browser settings, search for <strong className="text-white/90">"hardware acceleration"</strong> or <strong className="text-white/90">"graphics acceleration"</strong>, and make sure it is turned ON. Restart your browser.
+                  Go to your browser settings, search for <strong className="text-white/90">&quot;hardware acceleration&quot;</strong> or <strong className="text-white/90">&quot;graphics acceleration&quot;</strong>, and make sure it is turned ON. Restart your browser.
                 </p>
               </div>
 
               <div className="bg-white/5 border border-white/5 rounded-xl p-3.5">
                 <h4 className="text-white font-semibold text-xs uppercase tracking-wider mb-1">2. Install HEVC Video Extensions (Windows)</h4>
                 <p className="text-white/60 text-xs leading-relaxed">
-                  Chromium-based browsers (Chrome/Edge) on Windows require the system codec to decode HEVC hardware. Search the Microsoft Store for <strong className="text-white/90">"HEVC Video Extensions"</strong> to install it.
+                  Chromium-based browsers (Chrome/Edge) on Windows require the system codec to decode HEVC hardware. Search the Microsoft Store for <strong className="text-white/90">&quot;HEVC Video Extensions&quot;</strong> to install it.
                 </p>
               </div>
             </div>
