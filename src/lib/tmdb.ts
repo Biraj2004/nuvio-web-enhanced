@@ -88,8 +88,13 @@ const resolvePromises = new Map<string, Promise<TMDBMovie | null>>();
 export const resolveStremioIdToMovie = async (
   rawId: string,
   fallbackType?: string,
+  fallbackMeta?: { name?: string; year?: string },
 ): Promise<TMDBMovie | null> => {
-  const cacheKey = `${rawId.trim()}_${fallbackType || "any"}`;
+  const normalizedType =
+    fallbackType === "series" || fallbackType === "tv" || fallbackType === "anime.series"
+      ? "tv"
+      : "movie";
+  const cacheKey = `${rawId.trim()}_${normalizedType}`;
   if (resolvePromises.has(cacheKey)) {
     return resolvePromises.get(cacheKey)!;
   }
@@ -101,28 +106,48 @@ export const resolveStremioIdToMovie = async (
       const tmdbMatch = id.match(/(?:tmdb|movie|series):(\d+)/i);
       if (tmdbMatch || /^\d+$/.test(id)) {
         const tmdbId = parseInt(tmdbMatch ? tmdbMatch[1] : id, 10);
-        const type = fallbackType === "series" || fallbackType === "tv" ? "tv" : "movie";
-        return await fetchTmdbAsMovie(tmdbId, type);
+        return await fetchTmdbAsMovie(tmdbId, normalizedType);
       }
 
-      // IMDb id form: ttXXXXX â†’ /find
+      // IMDb id form: ttXXXXX -> /find
       const imdbMatch = id.match(/tt\d+/);
       if (imdbMatch) {
         const res = await tmdb.get(`/find/${imdbMatch[0]}?api_key=${TMDB_API_KEY}&external_source=imdb_id`);
         const movie = res.data?.movie_results?.[0];
         const tv = res.data?.tv_results?.[0];
-        const chosen = (fallbackType === "series" || fallbackType === "tv") ? (tv || movie) : (movie || tv);
-        if (!chosen) return null;
-        return { ...chosen, media_type: chosen === tv ? "tv" : "movie" } as TMDBMovie;
+        const chosen = normalizedType === "tv" ? (tv || movie) : (movie || tv);
+        if (chosen) {
+          return { ...chosen, media_type: chosen === tv ? "tv" : "movie" } as TMDBMovie;
+        }
       }
+
+      // TVDB id form: tvdb:12345 -> /find
+      const tvdbMatch = id.match(/tvdb:(\d+)/i);
+      if (tvdbMatch) {
+        const res = await tmdb.get(`/find/${tvdbMatch[1]}?api_key=${TMDB_API_KEY}&external_source=tvdb_id`);
+        const tv = res.data?.tv_results?.[0];
+        const movie = res.data?.movie_results?.[0];
+        const chosen = normalizedType === "tv" ? (tv || movie) : (movie || tv);
+        if (chosen) {
+          return { ...chosen, media_type: chosen === tv ? "tv" : "movie" } as TMDBMovie;
+        }
+      }
+
+      // Fallback by title/year for catalog IDs like mal:..., kitsu:..., anilist:...
+      if (fallbackMeta?.name) {
+        const byPreferredType = await searchTmdb(fallbackMeta.name, fallbackMeta.year, normalizedType);
+        if (byPreferredType) return byPreferredType;
+        const altType = normalizedType === "tv" ? "movie" : "tv";
+        return await searchTmdb(fallbackMeta.name, fallbackMeta.year, altType);
+      }
+
       return null;
     } catch {
+      if (fallbackMeta?.name) {
+        return await searchTmdb(fallbackMeta.name, fallbackMeta.year, normalizedType).catch(() => null);
+      }
       return null;
     } finally {
-      // Keep it in cache for a while, or just delete it so it can be re-fetched later if needed?
-      // Since it's just deduping concurrent calls, deleting it is fine.
-      // But keeping it slightly longer might act as an in-memory cache for the session.
-      // We'll just delete the promise after a short delay to allow subsequent synchronous misses to use it.
       setTimeout(() => resolvePromises.delete(cacheKey), 5000);
     }
   })();

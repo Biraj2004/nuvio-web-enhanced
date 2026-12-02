@@ -15,12 +15,66 @@ export interface CatalogMeta {
   posterShape?: string;
   background?: string;
   description?: string;
+  releaseInfo?: string;
 }
 
 function baseFromManifest(manifestUrl: string): { base: string; query: string } {
   const base = manifestUrl.split("/manifest.json")[0];
   const query = manifestUrl.includes("?") ? "?" + manifestUrl.split("?")[1] : "";
   return { base, query };
+}
+
+interface RawCatalogMeta {
+  id?: unknown;
+  type?: unknown;
+  name?: unknown;
+  title?: unknown;
+  poster?: string;
+  posterShape?: string;
+  background?: string;
+  description?: string;
+  releaseInfo?: unknown;
+}
+
+function normalizeCatalogMetas(metas: unknown, fallbackType: string): CatalogMeta[] {
+  if (!Array.isArray(metas)) return [];
+  return metas
+    .filter((entry): entry is RawCatalogMeta => {
+      if (typeof entry !== "object" || entry === null) return false;
+      const item = entry as RawCatalogMeta;
+      return Boolean(item.id && (item.name || item.title));
+    })
+    .map((m) => ({
+      id: String(m.id),
+      type: String(m.type || fallbackType),
+      name: String(m.name || m.title || ""),
+      poster: m.poster,
+      posterShape: m.posterShape,
+      background: m.background,
+      description: m.description,
+      releaseInfo: m.releaseInfo ? String(m.releaseInfo) : undefined,
+    }));
+}
+
+export async function searchCollectionCatalog(
+  manifestUrl: string,
+  type: string,
+  catalogId: string,
+  searchQuery: string,
+  signal?: AbortSignal,
+): Promise<CatalogMeta[]> {
+  try {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return [];
+    const { base, query } = baseFromManifest(manifestUrl);
+    const url = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}/search=${encodeURIComponent(trimmed)}.json${query}`;
+    const res = await fetch(url, { signal });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return normalizeCatalogMetas(data?.metas, type);
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchCollectionCatalog(
@@ -46,16 +100,7 @@ export async function fetchCollectionCatalog(
     const res = await fetch(url);
     if (!res.ok) return [];
     const data = await res.json();
-    if (!data || !Array.isArray(data.metas)) return [];
-    return data.metas.map((m: any) => ({
-      id: m.id,
-      type: m.type || type,
-      name: m.name || m.title || "",
-      poster: m.poster,
-      posterShape: m.posterShape,
-      background: m.background,
-      description: m.description,
-    }));
+    return normalizeCatalogMetas(data?.metas, type);
   } catch {
     return [];
   }
