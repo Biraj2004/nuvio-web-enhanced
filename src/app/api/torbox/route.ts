@@ -38,8 +38,10 @@ export async function GET(req: NextRequest) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "TorBox request failed";
     console.error("Torbox proxy error:", error);
-    return NextResponse.json({ success: false, detail: message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, detail: "TorBox request failed" },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
+    );
   }
 }

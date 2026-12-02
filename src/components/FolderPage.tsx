@@ -7,6 +7,8 @@ import { fetchTmdbCollectionSourcePage, fetchTmdbCollectionSource, resolveStremi
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import MovieModal from "@/components/MovieModal";
+import MediaPosterCard from "@/components/MediaPosterCard";
+import { extractYear } from "@/lib/searchUtils";
 import { getDynamicSystemCollections } from "@/lib/defaultCollections";
 
 // â”€â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -178,11 +180,12 @@ function FolderHeader({
       />
 
       {/* Row 1: Top Nav (Back Button, Mini Title/Logo, Collection Title) */}
-      <div className="absolute top-0 left-0 right-0 h-14 flex items-center justify-between px-5 z-10">
+      <div className="absolute top-0 left-0 right-0 h-14 flex items-center justify-between px-5 sm:px-8 z-10">
         <div className="flex items-center gap-3 min-w-0">
           <button
+            type="button"
             onClick={() => { router.push("/dashboard"); }}
-            className="folder-back-btn flex items-center gap-2 text-white font-medium text-xs px-3 py-1.5 bg-black/35 hover:bg-white/12 border border-white/12 rounded-full transition-all cursor-pointer"
+            className="folder-back-btn flex items-center gap-2 text-white font-medium text-xs px-3 py-1.5 bg-black/35 hover:bg-white/12 border border-white/12 rounded-full transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
             style={{
               backdropFilter: "blur(12px)",
               WebkitBackdropFilter: "blur(12px)",
@@ -229,7 +232,7 @@ function FolderHeader({
 
       {/* Large Folder Identity (fades out as we scroll) */}
       <div 
-        className="absolute left-5 right-5 z-10 flex items-end gap-4 pointer-events-none"
+        className="absolute left-5 right-5 sm:left-8 sm:right-8 z-10 flex items-end gap-4 pointer-events-none"
         style={{
           bottom: "64px", // sits right above the tabs
           opacity: Math.max(0, 1 - progress * 1.8),
@@ -260,36 +263,38 @@ function FolderHeader({
       {/* Row 2: Tab buttons container (positioned at bottom of the header) */}
       <div 
         ref={tabContainerRef} 
-        className="absolute bottom-0 left-0 right-0 flex gap-1 overflow-x-auto hide-scrollbar px-5 py-2 z-10"
+        className="absolute bottom-0 left-0 right-0 flex items-center gap-2 overflow-x-auto hide-scrollbar px-5 sm:px-8 py-2 z-10"
         style={{
           height: "48px",
         }}
       >
         {/* All tab */}
         <button
+          type="button"
           data-tab={ALL_TAB}
           onClick={() => handleTabClick(ALL_TAB)}
-          className="shrink-0 px-4 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap"
-          style={{
-            background: activeTabIdx === ALL_TAB ? "#fff" : "transparent",
-            color: activeTabIdx === ALL_TAB ? "#000" : "rgba(255,255,255,0.55)",
-            transition: "background 0.2s ease, color 0.2s ease",
-          }}
+          aria-pressed={activeTabIdx === ALL_TAB}
+          className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border focus-visible:outline-2 focus-visible:outline-white ${
+            activeTabIdx === ALL_TAB
+              ? "bg-white text-black border-white"
+              : "bg-white/5 hover:bg-white/10 text-white/65 hover:text-white border-white/5"
+          }`}
         >
           All
         </button>
 
         {!isAddonFolder && sources.map((source, idx) => (
           <button
+            type="button"
             key={idx}
             data-tab={idx}
             onClick={() => handleTabClick(idx)}
-            className="shrink-0 px-4 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap"
-            style={{
-              background: activeTabIdx === idx ? "#fff" : "transparent",
-              color: activeTabIdx === idx ? "#000" : "rgba(255,255,255,0.55)",
-              transition: "background 0.2s ease, color 0.2s ease",
-            }}
+            aria-pressed={activeTabIdx === idx}
+            className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer border focus-visible:outline-2 focus-visible:outline-white ${
+              activeTabIdx === idx
+                ? "bg-white text-black border-white"
+                : "bg-white/5 hover:bg-white/10 text-white/65 hover:text-white border-white/5"
+            }`}
           >
             {(source as any).title || `Source ${idx + 1}`}
           </button>
@@ -737,6 +742,11 @@ export default function FolderPage() {
   const hasMore =
     currentTabState.loaded &&
     currentTabState.page < currentTabState.totalPages;
+  const shape = folder?.tileShape || "poster";
+  const landscape = shape === "landscape" || shape === "wide";
+  const gridClass = landscape
+    ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
+    : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4";
 
   if (!mounted || !folder) {
     return (
@@ -768,13 +778,17 @@ export default function FolderPage() {
         tabContainerRef={tabContainerRef}
       />
 
-      {/* â”€â”€ Content grid â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
-      <div className="flex-1 px-5 py-6">
+      {/* ── Content grid ─────────────────────────────────────────────────── */}
+      <div className="flex-1 px-5 sm:px-8 py-6">
         {(currentLoading || (currentLoadingMore && currentMetas.length === 0)) ? (
-          /* Skeleton grid */
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-4">
+          /* Skeleton grid matching Home & Library */
+          <div className={gridClass}>
             {Array.from({ length: 24 }).map((_, i) => (
-              <div key={i} className="aspect-[2/3] rounded-xl bg-white/5 animate-pulse" />
+              <div key={i} className="w-full">
+                <div className={`animate-pulse rounded-xl bg-white/5 ${landscape ? "aspect-video" : "aspect-2/3"}`} />
+                <div className="mt-2 h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
+                <div className="mt-1 h-3 w-1/3 rounded bg-white/5 animate-pulse" />
+              </div>
             ))}
           </div>
         ) : currentMetas.length === 0 ? (
@@ -787,53 +801,18 @@ export default function FolderPage() {
             <p className="text-white/50 font-semibold">No content available for this tab</p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-4">
-            {currentMetas.map((meta) => (
-              <div
-                key={meta.id}
+          <div key={activeTabIdx} className={`${gridClass} motion-safe:animate-[stream-results-in_180ms_ease-out_both]`}>
+            {currentMetas.map((meta, idx) => (
+              <MediaPosterCard
+                key={`${meta.id}-${idx}`}
+                title={meta.name}
+                subtitle={extractYear(meta.releaseInfo)}
+                posterUrl={meta.poster ? normalizeGithubUrl(meta.poster) : null}
+                variant={landscape ? "landscape" : "poster"}
+                fullWidth
+                resolving={resolvingId === meta.id}
                 onClick={() => handleCardClick(meta)}
-                className="group cursor-pointer"
-              >
-                <div
-                  className="aspect-[2/3] rounded-xl overflow-hidden relative shadow-lg bg-[#1a1a1a]"
-                  style={{ transition: "transform 0.25s ease, box-shadow 0.25s ease" }}
-                  onMouseEnter={(e) => {
-                    (e.currentTarget as HTMLElement).style.transform = "scale(1.05)";
-                    (e.currentTarget as HTMLElement).style.boxShadow = "0 20px 40px rgba(0,0,0,0.7)";
-                  }}
-                  onMouseLeave={(e) => {
-                    (e.currentTarget as HTMLElement).style.transform = "scale(1)";
-                    (e.currentTarget as HTMLElement).style.boxShadow = "";
-                  }}
-                >
-                  {meta.poster ? (
-                    <img
-                      src={normalizeGithubUrl(meta.poster)}
-                      alt={meta.name}
-                      className="w-full h-full object-cover transition-opacity duration-700 opacity-0"
-                      loading="lazy"
-                      decoding="async"
-                      onLoad={(e) => (e.currentTarget.style.opacity = '1')}
-                      ref={(img) => { if (img?.complete) { img.style.transition = 'none'; img.style.opacity = '1'; } }}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center p-3 text-center">
-                      <p className="text-white/40 text-xs font-semibold">{meta.name}</p>
-                    </div>
-                  )}
-
-                  {/* Hover overlay */}
-                  <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end p-3 bg-gradient-to-t from-black/80 via-transparent to-transparent">
-                    <p className="text-white text-xs font-semibold line-clamp-2">{meta.name}</p>
-                  </div>
-
-                  {resolvingId === meta.id && (
-                    <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                      <div className="w-7 h-7 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                    </div>
-                  )}
-                </div>
-              </div>
+              />
             ))}
           </div>
         )}
