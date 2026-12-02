@@ -1,6 +1,6 @@
 # Nuvio CORS Unlocker
 
-Version 1.1.2 is an optional Manifest V3 Chromium companion extension for [Nuvio Web Enhanced](../README.md) that enables direct, zero-relay media playback in supported desktop browsers.
+Version 1.2.0 is an optional Manifest V3 Chromium companion extension for [Nuvio Web Enhanced](../README.md) that enables direct, zero-relay media playback in supported desktop browsers.
 
 - **Pre-built ZIP Releases:** [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)
 - **Main Project Documentation:** [README.md](../README.md)
