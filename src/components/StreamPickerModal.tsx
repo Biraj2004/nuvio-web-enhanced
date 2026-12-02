@@ -15,7 +15,12 @@ import { executeScraper } from "@/lib/pluginRuntime";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useProfiles } from "@/lib/useProfiles";
-import { orderStreamAddons, settleStreamSource, type StreamSource } from "@/lib/streamPickerState";
+import {
+  getVisibleStreamSources,
+  orderStreamAddons,
+  settleStreamSource,
+  type StreamSource,
+} from "@/lib/streamPickerState";
 
 interface StreamPickerModalProps {
   tmdbId: number | string;
@@ -73,7 +78,11 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
     }).catch(() => {});
 
     const finish = (id: string, streams: StreamItem[] | null) => {
-      if (!signal.aborted) setSources((current) => settleStreamSource(current, id, streams));
+      if (signal.aborted) return;
+      setSources((current) => settleStreamSource(current, id, streams));
+      if (!streams || streams.length === 0) {
+        setSelectedSourceId((currentId) => (currentId === id ? null : currentId));
+      }
     };
     const register = (items: Array<{ id: string; name: string }>, prepend = false) => {
       const pending = items.map((item): StreamSource => ({ ...item, status: "loading", streams: [] }));
@@ -176,12 +185,13 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
   }, [activeProfileId, tmdbId, isSeries, season, episode, streamProxyEnabled, profilesLoading]);
 
   const listedSources = loadingAddons ? [] : sources;
-  const selectedSource = listedSources.find((source) => source.id === selectedSourceId);
-  const visibleSources = selectedSource ? [selectedSource] : listedSources;
+  const tabSources = getVisibleStreamSources(listedSources);
+  const selectedSource = tabSources.find((source) => source.id === selectedSourceId) ?? null;
+  const visibleSources = selectedSource ? [selectedSource] : tabSources;
   const pending = visibleSources.filter((source) => source.status === "loading").length;
   const discovering = !selectedSource && (loadingAddons || loadingPlugins);
   const loading = discovering || pending > 0;
-  const failed = visibleSources.filter((source) => source.status === "failed").length;
+  const failed = listedSources.filter((source) => source.status === "failed").length;
   const streamCount = visibleSources.reduce((count, source) => count + source.streams.length, 0);
   const hasStreams = streamCount > 0;
   const chooseSource = (sourceId: string | null) => {
@@ -191,7 +201,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
 
   const modalContent = (
     <div
-      className="modal-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4 overscroll-contain"
+      className="modal-backdrop fixed inset-0 z-60 flex items-center justify-center p-4 overscroll-contain"
       style={{ background: "rgba(0,0,0,0.85)", overscrollBehavior: "contain" }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
@@ -201,12 +211,12 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
         aria-modal="true"
         aria-labelledby="stream-picker-title"
         tabIndex={-1}
-        className="slide-up relative bg-[#1a1a1a] rounded-2xl overflow-hidden w-full max-w-xl max-h-[85dvh] flex flex-col shadow-2xl border border-white/10 overscroll-contain"
+        className="slide-up relative bg-[#1a1a1a] rounded-2xl overflow-hidden w-full max-w-xl h-[min(40rem,85dvh)] flex flex-col shadow-2xl border border-white/10 overscroll-contain"
         style={{ overscrollBehavior: "contain" }}
       >
         
         {/* Header */}
-        <div className="p-5 border-b border-white/10 flex justify-between items-center">
+        <div className="shrink-0 p-5 border-b border-white/10 flex justify-between items-center">
           <div>
             <h2 id="stream-picker-title" className="text-xl font-bold text-white line-clamp-1">{movieData ? movieData.title || movieData.name : "Select Stream"}</h2>
             <p className="text-[#888] text-sm mt-1">
@@ -228,7 +238,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
         </div>
 
         <div className="shrink-0 border-b border-white/10 px-4 sm:px-5">
-          <div role="group" aria-label="Stream add-ons" className="-mx-1 flex gap-2 overflow-x-auto px-1 py-2 [scrollbar-color:#595959_transparent] [scrollbar-width:thin]">
+          <div role="group" aria-label="Stream add-ons" className="-mx-1 flex gap-2 overflow-x-auto px-1 py-2.5 [scrollbar-color:#595959_transparent] [scrollbar-width:thin]">
             <button
               type="button"
               aria-pressed={!selectedSource}
@@ -237,34 +247,34 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
             >
               <span>All</span>
             </button>
-            {listedSources.map((source) => (
+            {tabSources.map((source) => (
               <button
                 key={source.id}
                 type="button"
-                aria-pressed={source.id === selectedSourceId}
-                title={source.status === "loading" ? `Searching ${source.name}` : source.status === "failed" ? `${source.name} could not be reached` : source.name}
+                aria-pressed={source.id === selectedSource?.id}
+                title={source.status === "loading" ? `Searching ${source.name}` : source.name}
                 onClick={() => chooseSource(source.id)}
-                className={`nuvio-press shrink-0 max-w-[15rem] rounded-full px-4 min-h-10 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white ${source.id === selectedSourceId ? "bg-white text-black focus-visible:outline-black" : "bg-white/10 text-white/75 hover:bg-white/15"}`}
+                className={`nuvio-press shrink-0 max-w-60 rounded-full px-4 min-h-10 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white ${source.id === selectedSource?.id ? "bg-white text-black focus-visible:outline-black" : "bg-white/10 text-white/75 hover:bg-white/15"}`}
               >
                 <span className="flex items-center gap-2">
                   <span className="truncate">{source.name}</span>
-                  <span
-                    aria-hidden="true"
-                    className={`size-3 shrink-0 rounded-full ${source.status === "loading"
-                      ? "border border-current/25 border-t-current motion-safe:animate-spin"
-                      : source.status === "failed" ? "scale-50 bg-red-400" : "invisible"}`}
-                  />
+                  {source.status === "loading" && (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block size-3 shrink-0 rounded-full border-2 border-current/30 border-t-current motion-safe:animate-spin"
+                    />
+                  )}
                 </span>
               </button>
             ))}
           </div>
           <p role="status" className="flex min-h-8 items-center gap-2 pb-2 text-xs text-white/65">
-            {loading && <span aria-hidden="true" className="size-3 shrink-0 rounded-full border border-white/25 border-t-white motion-safe:animate-spin" />}
+            {loading && <span aria-hidden="true" className="inline-block size-3 shrink-0 rounded-full border-2 border-white/25 border-t-white motion-safe:animate-spin" />}
             {!selectedSource && loadingAddons ? "Loading your add-ons…"
               : pending ? (selectedSource ? `Searching ${selectedSource.name}…` : `Searching ${pending} ${pending === 1 ? "source" : "sources"}…`)
               : discovering ? "Loading plugins…"
-              : failed ? `${failed} ${failed === 1 ? "source" : "sources"} couldn’t be reached`
-              : hasStreams ? `${streamCount} ${streamCount === 1 ? "stream" : "streams"}` : ""}
+              : hasStreams ? `${streamCount} ${streamCount === 1 ? "stream" : "streams"}${!selectedSource && failed ? ` · ${failed} unavailable` : ""}`
+              : failed ? `${failed} ${failed === 1 ? "source" : "sources"} couldn’t be reached` : ""}
           </p>
         </div>
 
@@ -274,22 +284,21 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
           )}
           {loading && !hasStreams ? (
             <div aria-hidden="true" className="space-y-3">
-              {[0, 1].map((row) => (
-                <div key={row} className="h-[4.5rem] rounded-xl border border-white/5 bg-white/[0.035] px-4 py-4">
-                  <div className="h-3 w-3/5 rounded bg-white/12 motion-safe:animate-pulse" />
-                  <div className="mt-3 h-2.5 w-2/5 rounded bg-white/7 motion-safe:animate-pulse" />
+              {[0, 1, 2, 3].map((row) => (
+                <div key={row} className="h-26 rounded-xl border border-white/5 bg-white/[0.035] px-4 py-4 flex flex-col justify-center">
+                  <div className="h-3.5 w-3/5 rounded bg-white/12 motion-safe:animate-pulse" />
+                  <div className="mt-3 h-3 w-4/5 rounded bg-white/7 motion-safe:animate-pulse" />
                 </div>
               ))}
             </div>
           ) : !hasStreams ? (
-            <div className="px-4 py-8 text-center">
+            <div className="flex min-h-full flex-col items-center justify-center px-4 py-8 text-center">
               <p className="font-semibold text-white">
-                {selectedSource?.status === "failed" ? "Add-on unavailable"
-                  : sources.length === 0 && errors.length === 0 ? "No streaming add-ons" : "No streams found"}
+                {sources.length === 0 && errors.length === 0 ? "No streaming add-ons" : "No streams found"}
               </p>
               <p className="mt-1 text-sm text-white/65">
-                {selectedSource?.status === "failed" ? "Choose another source or reopen the picker to retry."
-                  : sources.length === 0 ? "Check your installed add-ons in Settings."
+                {sources.length === 0
+                  ? "Check your installed add-ons in Settings."
                   : "No playable streams were returned for this selection."}
               </p>
             </div>
@@ -301,21 +310,21 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
                   {source.streams.map((stream, idx) => (
                     <div
                       key={idx}
-                      className="w-full bg-[#222] hover:bg-[#333] border border-white/5 rounded-xl flex transition-colors group overflow-hidden"
+                      className="w-full h-26 bg-[#222] hover:bg-[#333] border border-white/5 rounded-xl flex items-stretch transition-colors group overflow-hidden"
                     >
                       <button
                         onClick={() => onPlayStream(stream)}
-                        className="flex-1 min-w-0 p-4 text-left"
+                        className="flex-1 min-w-0 px-4 py-3 flex flex-col justify-center text-left overflow-hidden"
                       >
-                        <span className="text-white font-semibold text-sm line-clamp-2 break-words">
+                        <span className="text-white font-semibold text-sm leading-5 line-clamp-2 break-words">
                           {stream.title || stream.name || "Unknown Stream"}
                         </span>
                         {stream.description && (
-                          <p className="mt-1 text-white/65 text-xs line-clamp-2 break-words">{stream.description}</p>
+                          <p className="mt-1 text-white/65 text-xs leading-4 line-clamp-2 break-words">{stream.description}</p>
                         )}
                       </button>
                       {stream.url && !stream.url.startsWith("intent:") && (
-                        <div className="flex flex-col border-l border-white/5 flex-shrink-0 w-12">
+                        <div className="flex flex-col border-l border-white/5 shrink-0 w-12">
                           <button
                             title="Copy link"
                             onClick={(e) => {

@@ -16,3 +16,49 @@ export function settleStreamSource(sources: StreamSource[], id: string, streams:
     ? { ...source, status: streams === null ? "failed" : streams.length ? "ready" : "empty", streams: streams ?? [] }
     : source);
 }
+
+/** Keep sources that are still searching or returned at least one stream. */
+export function getVisibleStreamSources(sources: StreamSource[]): StreamSource[] {
+  return sources.filter((source) => source.status === "loading" || source.streams.length > 0);
+}
+
+export interface StreamAddonDescriptor {
+  url: string;
+  name: string;
+  manifest?: { resources?: unknown[] } | null;
+}
+
+function isLikelySubtitleAddon(addon: StreamAddonDescriptor): boolean {
+  const str = (addon.name + " " + addon.url).toLowerCase();
+  return str.includes("subtitle") || str.includes("opensubtitles");
+}
+
+function isLikelyMetaAddon(addon: StreamAddonDescriptor): boolean {
+  const resources = addon.manifest?.resources;
+  if (Array.isArray(resources) && resources.length > 0) {
+    const hasStream = resources.some(
+      (resource) =>
+        resource === "stream" ||
+        (typeof resource === "object" && resource !== null && (resource as { name?: unknown }).name === "stream"),
+    );
+    if (!hasStream) return true;
+  }
+
+  const str = (addon.name + " " + addon.url).toLowerCase();
+  return (
+    str.includes("cinemeta") ||
+    str.includes("tmdb") ||
+    str.includes("cyberflix") ||
+    str.includes("seriesgraph") ||
+    str.includes("rpdb") ||
+    str.includes("mdblist") ||
+    str.includes("aiometadata") ||
+    str.includes("aio-metadata") ||
+    /\baio[\s_-]?meta(data)?\b/.test(str) ||
+    /\bmetadata\b/.test(str)
+  );
+}
+
+export function canRequestAddonStreams(addon: StreamAddonDescriptor): boolean {
+  return !isLikelySubtitleAddon(addon) && !isLikelyMetaAddon(addon);
+}

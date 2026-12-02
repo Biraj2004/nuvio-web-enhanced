@@ -1,5 +1,8 @@
 import { fetchAddons } from "./addons";
+import { canRequestAddonStreams, type StreamAddonDescriptor } from "./streamPickerState";
 import { supabase } from "./supabase";
+
+export { canRequestAddonStreams };
 
 export const createAddonClient = () => supabase;
 
@@ -64,23 +67,13 @@ export function isSupportedStream(s: StreamItem): boolean {
 }
 
 
-function isLikelySubtitleAddon(addon: NuvioAddon): boolean {
-  const str = (addon.name + " " + addon.url).toLowerCase();
-  return str.includes("subtitle") || str.includes("opensubtitles");
-}
-
-function isLikelyMetaAddon(addon: NuvioAddon): boolean {
-  const str = (addon.name + " " + addon.url).toLowerCase();
-  return str.includes("cinemeta") || str.includes("tmdb") || str.includes("cyberflix") || str.includes("seriesgraph") || str.includes("rpdb") || str.includes("mdblist");
+function isLikelyMetaAddon(addon: StreamAddonDescriptor): boolean {
+  return !canRequestAddonStreams(addon) && !/subtitle|opensubtitles/i.test(addon.name + " " + addon.url);
 }
 
 function isLikelyStreamAddon(addon: NuvioAddon): boolean {
   const str = (addon.name + " " + addon.url).toLowerCase();
   return str.includes("torrentio") || str.includes("comet") || str.includes("jacketio") || str.includes("mediafusion") || str.includes("aiostreams") || str.includes("annatar") || str.includes("knightcrawler") || str.includes("stremify") || str.includes("peerflix");
-}
-
-export function canRequestAddonStreams(addon: NuvioAddon) {
-  return !isLikelySubtitleAddon(addon) && !isLikelyMetaAddon(addon);
 }
 
 export async function fetchStreamsFromAddon(

@@ -23,13 +23,15 @@
   border-radius: max(0px, calc(var(--nuvio-outer-radius) - var(--nuvio-inset)));
 }
 
-.nuvio-press > span {
-  display: inline-block;
-  transition: transform 200ms var(--nuvio-press-release);
-}
-.nuvio-press:not(:disabled):is(:active, [data-key-pressed="true"]) > span {
-  transform: scale(.98);
-  transition-duration: 90ms;
+@layer components {
+  .nuvio-press > span {
+    display: inline-block;
+    transition: transform 200ms var(--nuvio-press-release);
+  }
+  .nuvio-press:not(:disabled):is(:active, [data-key-pressed="true"]) > span {
+    transform: scale(.98);
+    transition-duration: 90ms;
+  }
 }
 
 .nuvio-sidebar {
