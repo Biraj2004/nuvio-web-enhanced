@@ -37,22 +37,7 @@ export function autoDetectCategory(
     movie.media_type === "tv" ||
     movie.media_type === "series" ||
     (!movie.title && !!movie.name);
-  const lang = (movie.original_language || "").toLowerCase();
-  const genres = movie.genre_ids || [];
-
-  const isAnimation = genres.includes(16);
-
-  if (isAnimation && (lang === "ja" || lang === "japanese")) {
-    return "anime";
-  }
-
-  const fullText = `${movie.title || ""} ${movie.name || ""} ${movie.overview || ""}`.toLowerCase();
-  if (isAnimation && (fullText.includes("anime") || fullText.includes("manga"))) {
-    return "anime";
-  }
-
-  if (isTv) return "series";
-  return "movie";
+  return isTv ? "series" : "movie";
 }
 
 /**
@@ -273,7 +258,7 @@ function fromRemote(row: RemoteRow, previous: LibraryItem[]): LibraryItem {
     remoteContentType: row.content_type,
     title: row.name || "Untitled",
     type,
-    category: row.content_type === "anime" ? "anime" : type,
+    category: type,
     posterPath: row.poster,
     backdropPath: row.background,
     overview: row.description,

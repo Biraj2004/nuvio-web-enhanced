@@ -378,7 +378,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
                       </svg>
                       <span className="text-white font-semibold">In Library</span>
                       <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-white/15 text-orange-300">
-                        {libraryCat}
+                        {libraryCat === "series" ? "Series" : "Movie"}
                       </span>
                     </>
                   ) : (
@@ -421,7 +421,6 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
                   {[
                     { id: "movie", label: "Movie", desc: "Feature film" },
                     { id: "series", label: "TV Series", desc: "Episodic show" },
-                    { id: "anime", label: "Anime", desc: "Japanese animation" },
                   ].map((c) => (
                     <button
                       key={c.id}

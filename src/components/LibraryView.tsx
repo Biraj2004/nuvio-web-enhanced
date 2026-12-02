@@ -8,7 +8,6 @@ import {
   getLibraryStatus,
   pullLibraryItems,
   removeFromLibrary,
-  updateLibraryCategory,
   addToLibrary,
   isInLibrary,
   deduplicateLibraryItems,
@@ -19,7 +18,7 @@ import TorboxLibrary from "./TorboxLibrary";
 import { useAuth } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
 import { useDialogFocus } from "@/lib/useDialogFocus";
-import { libraryIdentity } from "@/lib/libraryState";
+import { libraryIdentity, libraryMediaType } from "@/lib/libraryState";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 
 export default function LibraryView() {
@@ -33,8 +32,8 @@ export default function LibraryView() {
   // Top level tabs: "saved" (Nuvio Saved Library) vs "cloud" (TorBox Cloud)
   const [primaryTab, setPrimaryTab] = useState<"saved" | "cloud">("saved");
 
-  // Category sub-filter inside Saved tab
-  const [activeCategory, setActiveCategory] = useState<"all" | LibraryCategory>("all");
+  // Category sub-filter inside Saved tab (Movies and TV Series only, matching Nuvio)
+  const [activeCategory, setActiveCategory] = useState<"movie" | "series">("movie");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"recent" | "title" | "rating" | "year">("recent");
 
@@ -81,22 +80,22 @@ export default function LibraryView() {
     return () => window.removeEventListener("nuvio:library-updated", update);
   }, [activeProfileId]);
 
-  // Counts
-  const counts = useMemo(() => {
-    return {
-      all: items.length,
-      movie: items.filter((i) => i.category === "movie").length,
-      series: items.filter((i) => i.category === "series").length,
-      anime: items.filter((i) => i.category === "anime").length,
-    };
-  }, [items]);
+  const dedupedItems = useMemo(() => deduplicateLibraryItems(items), [items]);
 
-  // Filtered and sorted items with guaranteed deduplication
-  const displayedItems = useMemo(() => {
-    let list = deduplicateLibraryItems(items);
-    if (activeCategory !== "all") {
-      list = list.filter((i) => i.category === activeCategory);
+  // Counts grouped strictly by Movie vs TV Series (folding any legacy "anime" override back by media type)
+  const counts = useMemo(() => {
+    let movie = 0;
+    let series = 0;
+    for (const item of dedupedItems) {
+      if (libraryMediaType(item.type) === "series") series++;
+      else movie++;
     }
+    return { saved: dedupedItems.length, movie, series };
+  }, [dedupedItems]);
+
+  // Filtered and sorted items
+  const displayedItems = useMemo(() => {
+    let list = dedupedItems.filter((item) => libraryMediaType(item.type) === activeCategory);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       list = list.filter((i) => i.title.toLowerCase().includes(q));
@@ -112,7 +111,7 @@ export default function LibraryView() {
       }
       return 0;
     });
-  }, [items, activeCategory, searchQuery, sortBy]);
+  }, [dedupedItems, activeCategory, searchQuery, sortBy]);
 
   // Search TMDB for "+ Add to Library"
   useEffect(() => {
@@ -192,39 +191,12 @@ export default function LibraryView() {
     }
   };
 
-  const handleChangeCategory = async (
-    e: React.MouseEvent,
-    id: string | number,
-    cat: LibraryCategory,
-    type: LibraryItem["type"],
-  ) => {
-    e.stopPropagation();
-    try {
-      await updateLibraryCategory(id, cat, type);
-      setSaveError("");
-    } catch {
-      setSaveError("Could not save this category on this device.");
-    }
-  };
-
   const handleQuickAdd = async (m: TMDBMovie, cat: LibraryCategory) => {
     try {
       await addToLibrary(m, cat);
       setSaveError("");
     } catch {
       setSaveError("Could not save this title on this device.");
-    }
-  };
-
-  const getCategoryBadge = (cat: LibraryCategory) => {
-    switch (cat) {
-      case "anime":
-        return { label: "Anime", bg: "bg-pink-500/15 text-pink-400 border-pink-500/30" };
-      case "series":
-        return { label: "Series", bg: "bg-purple-500/15 text-purple-400 border-purple-500/30" };
-      case "movie":
-      default:
-        return { label: "Movie", bg: "bg-blue-500/15 text-blue-400 border-blue-500/30" };
     }
   };
 
@@ -246,7 +218,7 @@ export default function LibraryView() {
             </span>
           </div>
           <p className="text-[#888] text-sm mt-1">
-            Your saved movies, series, anime, and connected cloud storage.
+            Your saved movies, TV series, and connected cloud storage.
           </p>
         </div>
 
@@ -308,7 +280,7 @@ export default function LibraryView() {
               primaryTab === "saved" ? "bg-black/10 text-black" : "bg-white/10 text-white/60"
             }`}
           >
-            {counts.all}
+            {counts.saved}
           </span>
         </button>
 
@@ -337,13 +309,11 @@ export default function LibraryView() {
         <>
           {/* Category filter sub-bar & Search/Sort */}
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4 mb-6">
-            {/* Category pills */}
+            {/* Category pills (Movies & TV Series only) */}
             <div className="flex flex-wrap items-center gap-2">
               {[
-                { id: "all", label: "All Items", count: counts.all },
                 { id: "movie", label: "Movies", count: counts.movie },
                 { id: "series", label: "TV Series", count: counts.series },
-                { id: "anime", label: "Anime", count: counts.anime },
               ].map((tab) => {
                 const isActive = activeCategory === tab.id;
                 return (
@@ -351,7 +321,7 @@ export default function LibraryView() {
                     key={tab.id}
                     onClick={() => setActiveCategory(tab.id as typeof activeCategory)}
                     aria-pressed={isActive}
-                    className={`flex items-center gap-2 min-h-11 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    className={`flex items-center gap-2 min-h-11 px-4 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                       isActive
                         ? "bg-white/20 text-white border border-white/30"
                         : "bg-white/5 hover:bg-white/10 text-white/60 hover:text-white border border-white/5"
@@ -387,7 +357,7 @@ export default function LibraryView() {
                   aria-label="Search saved titles"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={`Search saved ${activeCategory === "all" ? "media" : activeCategory}...`}
+                  placeholder={`Search saved ${activeCategory === "series" ? "TV series" : "movies"}...`}
                   className="w-full bg-[#1a1a1a] border border-white/10 rounded-xl pl-9 pr-3 min-h-11 text-xs text-white placeholder-[#aaa] focus:border-white/30 transition-colors"
                 />
               </div>
@@ -429,7 +399,6 @@ export default function LibraryView() {
             /* Populated Cards Grid */
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
               {displayedItems.map((item) => {
-                const badge = getCategoryBadge(item.category);
                 const rawPoster = item.posterPath || item.backdropPath;
                 const imgSrc = rawPoster?.startsWith("http")
                   ? rawPoster
@@ -443,141 +412,91 @@ export default function LibraryView() {
                 return (
                   <div
                     key={libraryIdentity(item)}
-                    onClick={() => handleCardClick(item)}
-                    className="group relative bg-[#181818] border border-white/5 hover:border-white/20 rounded-2xl overflow-hidden cursor-pointer transition-all duration-300  flex flex-col"
+                    className="group/card relative flex flex-col justify-start"
                   >
-                    <button type="button" aria-label={`View details for ${item.title}`} onClick={(event) => { event.stopPropagation(); handleCardClick(item); }} className="absolute inset-0 z-10 rounded-2xl" />
-                    {/* Poster container */}
-                    <div className="aspect-[2/3] w-full relative bg-[#222] overflow-hidden">
-                      {imgSrc && !failedPosters[String(item.id)] ? (
-                        <img
-                          src={imgSrc}
-                          alt={item.title}
-                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          onError={() => setFailedPosters((prev) => ({ ...prev, [String(item.id)]: true }))}
-                        />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center text-[#888] text-xs bg-gradient-to-br from-[#202020] to-[#121212]">
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth={1.5}
-                            className="w-8 h-8 mb-2 opacity-50"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z"
-                            />
-                          </svg>
-                          <span className="font-semibold text-white/90 line-clamp-2">{item.title}</span>
+                    <button
+                      type="button"
+                      aria-label={`View details for ${item.title}`}
+                      onClick={() => handleCardClick(item)}
+                      className="flex flex-col justify-start items-stretch text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white rounded-xl w-full"
+                    >
+                      {/* Clean artwork-first poster */}
+                      <div className="aspect-2/3 w-full shrink-0 relative bg-[#1e1e1e] rounded-xl overflow-hidden border border-white/5 group-hover/card:border-white/25 group-focus-within/card:border-white/40 transition-all duration-200 group-hover/card:scale-[1.02]">
+                        {imgSrc && !failedPosters[String(item.id)] ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={imgSrc}
+                            alt={item.title}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            onError={() => setFailedPosters((prev) => ({ ...prev, [String(item.id)]: true }))}
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center text-[#888] text-xs bg-linear-to-br from-[#232323] to-[#141414]">
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth={1.5}
+                              className="w-7 h-7 mb-2 opacity-45 shrink-0"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z"
+                              />
+                            </svg>
+                            <span className="font-semibold text-white/85 line-clamp-2">{item.title}</span>
+                          </div>
+                        )}
+
+                        {/* Hover / focus play affordance */}
+                        <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 transition-opacity flex items-center justify-center z-10 pointer-events-none">
+                          <div aria-hidden="true" className="w-11 h-11 rounded-full bg-white text-black flex items-center justify-center shadow-2xl">
+                            <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5 translate-x-0.5">
+                              <path d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
+                            </svg>
+                          </div>
                         </div>
-                      )}
+                      </div>
 
-                      {/* Top Badges */}
-                      <div className="absolute top-2 left-2 right-2 flex items-center justify-between z-10 pointer-events-none">
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border backdrop-blur-md ${badge.bg}`}
-                        >
-                          {badge.label}
-                        </span>
-
-                        {item.rating && item.rating > 0 && (
-                          <span className="flex items-center gap-1 text-[11px] font-bold text-yellow-400 bg-black/70 backdrop-blur-md px-1.5 py-0.5 rounded-md border border-white/10">
-                            ★ {item.rating.toFixed(1)}
+                      {/* Metadata text below poster */}
+                      <p className="mt-2 text-white text-sm font-semibold line-clamp-1 group-hover/card:text-white/90">
+                        {item.title}
+                      </p>
+                      <div className="flex items-center justify-between text-xs text-[#888] mt-0.5 min-h-4 gap-2">
+                        <span>{year || "\u00A0"}</span>
+                        {item.syncedWithCloud !== false ? (
+                          <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-medium shrink-0" title="Synced with your Nuvio Cloud Account">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-3 h-3">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M12 16.5V9.75m0 0l3 3m-3-3l-3 3M6.75 19.5a4.5 4.5 0 01-1.41-8.775 5.25 5.25 0 0110.233-2.33 3 3 0 013.758 3.848A3.752 3.752 0 0118 19.5H6.75z" />
+                            </svg>
+                            <span>Cloud</span>
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-amber-400/90 font-medium shrink-0" title="Saved locally on Web">
+                            Web
                           </span>
                         )}
                       </div>
+                    </button>
 
-                      {/* Hover Overlay with Play Button & Remove */}
-                      <div className="pointer-events-none absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity nuvio-poster-actions flex flex-col items-center justify-center p-3 z-20">
-                        <div aria-hidden="true" className="w-12 h-12 rounded-full bg-white text-black flex items-center justify-center shadow-2xl">
-                          <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6 translate-x-0.5">
-                            <path d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
-                          </svg>
-                        </div>
-
-                        {/* Quick category changer & delete */}
-                        <div className="pointer-events-auto absolute bottom-2 inset-x-2 flex flex-wrap items-center justify-center gap-1 rounded-xl border border-white/20 bg-black/85 p-1">
-                          <button
-                            onClick={(e) => handleChangeCategory(e, item.id, "movie", item.type)}
-                            className={`text-[10px] font-bold px-2 py-1 rounded-lg transition-colors ${
-                              item.category === "movie"
-                                ? "bg-blue-500 text-white"
-                                : "text-[#aaa] hover:text-white"
-                            }`}
-                            title="Set as Movie"
-                            aria-pressed={item.category === "movie"}
-                          >
-                            Movie
-                          </button>
-                          <button
-                            onClick={(e) => handleChangeCategory(e, item.id, "series", item.type)}
-                            className={`text-[10px] font-bold px-2 py-1 rounded-lg transition-colors ${
-                              item.category === "series"
-                                ? "bg-purple-500 text-white"
-                                : "text-[#aaa] hover:text-white"
-                            }`}
-                            title="Set as TV Series"
-                            aria-pressed={item.category === "series"}
-                          >
-                            Series
-                          </button>
-                          <button
-                            onClick={(e) => handleChangeCategory(e, item.id, "anime", item.type)}
-                            className={`text-[10px] font-bold px-2 py-1 rounded-lg transition-colors ${
-                              item.category === "anime"
-                                ? "bg-pink-500 text-white"
-                                : "text-[#aaa] hover:text-white"
-                            }`}
-                            title="Set as Anime"
-                            aria-pressed={item.category === "anime"}
-                          >
-                            Anime
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setItemToDelete(item);
-                            }}
-                            className="text-[#aaa] hover:text-red-400 p-1 transition-colors"
-                            title="Remove from library"
-                          >
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-3.5 h-3.5">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                            </svg>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Metadata text */}
-                    <div className="p-3 flex-1 flex flex-col justify-between">
-                      <p className="text-white text-xs font-bold line-clamp-1 group-hover:text-orange-400 transition-colors">
-                        {item.title}
-                      </p>
-                      <div className="flex items-center justify-between text-[11px] text-[#777] mt-1">
-                        <span>{year || "—"}</span>
-                        <div className="flex items-center gap-1.5">
-                          {item.syncedWithCloud !== false ? (
-                            <span className="flex items-center gap-0.5 text-[10px] text-emerald-400 font-medium" title="Synced with your Nuvio Cloud Account">
-                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-3 h-3">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 16.5V9.75m0 0l3 3m-3-3l-3 3M6.75 19.5a4.5 4.5 0 01-1.41-8.775 5.25 5.25 0 0110.233-2.33 3 3 0 013.758 3.848A3.752 3.752 0 0118 19.5H6.75z" />
-                              </svg>
-                              <span>Cloud</span>
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-amber-400/90 font-medium" title="Saved locally on Web">
-                              Web
-                            </span>
-                          )}
-                          <span className="capitalize text-[#555]">· {item.type}</span>
-                        </div>
-                      </div>
-                    </div>
+                    {/* Tasteful top-right remove button on hover/focus/touch */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setItemToDelete(item);
+                      }}
+                      aria-label={`Remove ${item.title} from library`}
+                      title="Remove from library"
+                      className="nuvio-library-remove absolute top-2 right-2 z-20 size-8 rounded-full bg-black/75 hover:bg-red-600 text-white/80 hover:text-white border border-white/15 backdrop-blur-md flex items-center justify-center opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 transition-all shadow-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-3.5 h-3.5">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                      </svg>
+                    </button>
                   </div>
                 );
               })}
@@ -597,14 +516,12 @@ export default function LibraryView() {
               <h3 className="text-white font-bold text-lg mb-1">
                 {searchQuery
                   ? "No matching titles found"
-                  : activeCategory !== "all"
-                  ? `No ${activeCategory === "movie" ? "movies" : activeCategory === "series" ? "TV series" : "anime"} saved yet`
-                  : "Your library is empty"}
+                  : `No ${activeCategory === "series" ? "TV series" : "movies"} saved yet`}
               </h3>
               <p className="text-[#888] text-xs max-w-sm mx-auto mb-6">
                 {searchQuery
-                  ? "Try searching for a different movie, series, or anime."
-                  : "Save movies, series, and anime you want to watch. Sign in to sync new saves with your other devices."}
+                  ? `Try searching for a different ${activeCategory === "series" ? "TV series" : "movie"}.`
+                  : "Save movies and TV series you want to watch. Sign in to sync new saves with your other devices."}
               </p>
               <div className="flex items-center justify-center">
                 <button
@@ -643,7 +560,7 @@ export default function LibraryView() {
             <div className="p-5 border-b border-white/10 flex items-center justify-between">
               <div>
                 <h2 id="library-add-title" className="text-white font-bold text-lg">Add to Library</h2>
-                <p className="text-[#888] text-xs">Search TMDB to add movies, TV shows, or anime.</p>
+                <p className="text-[#888] text-xs">Search TMDB to add movies or TV series.</p>
               </div>
               <button
                 onClick={() => setShowAddModal(false)}
@@ -733,21 +650,12 @@ export default function LibraryView() {
                           <span>Saved</span>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            onClick={() => handleQuickAdd(m, isTv ? "series" : "movie")}
-                            className="bg-white hover:bg-gray-200 text-black font-bold text-xs px-3 py-1.5 rounded-xl transition-all cursor-pointer"
-                          >
-                            + {isTv ? "Series" : "Movie"}
-                          </button>
-                          <button
-                            onClick={() => handleQuickAdd(m, "anime")}
-                            className="bg-pink-500/20 hover:bg-pink-500/30 text-pink-300 border border-pink-500/40 font-bold text-xs px-2.5 py-1.5 rounded-xl transition-all cursor-pointer"
-                            title="Add as Anime"
-                          >
-                            + Anime
-                          </button>
-                        </div>
+                        <button
+                          onClick={() => handleQuickAdd(m, isTv ? "series" : "movie")}
+                          className="shrink-0 bg-white hover:bg-gray-200 text-black font-bold text-xs px-3 py-1.5 rounded-xl transition-all cursor-pointer"
+                        >
+                          + {isTv ? "Series" : "Movie"}
+                        </button>
                       )}
                     </div>
                   );
@@ -779,7 +687,7 @@ export default function LibraryView() {
             aria-modal="true"
             aria-labelledby="library-remove-title"
             tabIndex={-1}
-            className="bg-[#18181b] border border-white/15 rounded-3xl w-full max-w-md p-6 shadow-2xl relative overscroll-contain"
+            className="bg-[#18181b] border border-white/15 rounded-3xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 shadow-2xl relative overscroll-contain"
             style={{ overscrollBehavior: "contain" }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -812,7 +720,7 @@ export default function LibraryView() {
                 <p className="text-white font-bold text-sm truncate">{itemToDelete.title}</p>
                 <div className="flex items-center gap-2 mt-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-white/80">
-                    {itemToDelete.category}
+                    {libraryMediaType(itemToDelete.type) === "series" ? "TV Series" : "Movie"}
                   </span>
                   <span className="text-xs text-[#888]">{itemToDelete.releaseDate ? itemToDelete.releaseDate.slice(0, 4) : "—"}</span>
                 </div>
