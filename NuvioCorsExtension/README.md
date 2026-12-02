@@ -7,6 +7,7 @@
 - **Playback & Relay Architecture:** [docs/PLAYBACK_COMPATIBILITY.md](../docs/PLAYBACK_COMPATIBILITY.md)
 - **Deployment & Custom Domains:** [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md)
 - **Security Policy:** [SECURITY.md](../SECURITY.md)
+- **Add-ons after sign-out:** The extension does not load the account or add-on list. Nuvio Web loads signed-in and guest add-ons from separate [account and profile caches](../docs/LIBRARY_SYNC.md#recovering-older-local-data).
 
 ---
 
@@ -36,7 +37,7 @@ In-browser players in Nuvio Web (`movi-player` WASM, `shaka-player`, `hls.js`, a
 2. **Broken Seeking, Duration, and Container Probing:** Even when raw bytes start downloading, players require HTTP `206 Partial Content` headers (`Content-Range`, `Accept-Ranges`) and `Content-Disposition` exposed via `Access-Control-Expose-Headers`. Without them, scrubbing/seeking fails, total duration cannot be resolved, and MKV/MP4/HLS/DASH initialization stalls.
 3. **Cross-Origin Isolation (`COEP` / `CORP`) Rejections:** Nuvio Web enables cross-origin isolation (`coi-serviceworker.js`) so multi-threaded WASM decoding works cleanly. Inside an isolated tab, browsers block cross-origin responses that do not explicitly opt in with `Cross-Origin-Resource-Policy: cross-origin`.
 4. **Preflight & Redirect Chains (`OPTIONS` / `Location`):** Players sending custom `Range` headers trigger CORS `OPTIONS` preflight requests, and ticket endpoints use HTTP `302`/`307` `Location` redirects. Missing `OPTIONS` or `Location` exposure breaks resolution before a single frame decodes.
-5. **Cross-OS, Safari & Security Relay Boundaries:** Apple browsers (**Safari on iOS, iPadOS, and macOS**) do not run Chromium MV3 extensions, HTTPS pages block plaintext `http://` add-on sources as mixed content, and some upstream TorBox CDN responses still embed the user's account token. For all of those cases, Nuvio automatically unwraps redirects on the server (`/api/resolve`) and streams cleanly via the same-origin media relay (`/api/streamProxy`, emitting `Cross-Origin-Resource-Policy: cross-origin` without exposing account tokens to browser JavaScript). With `Nuvio CORS Unlocker` enabled on supported desktop Chromium browsers, direct non-sensitive CDN streams bypass the server relay and stream at full CDN speed from your own IP.
+5. **Safari and protected playback:** Safari uses the web app's [playback compatibility paths](../docs/PLAYBACK_COMPATIBILITY.md). The resolver can unwrap HTTP add-on redirects to HTTPS, and the relay uses browser-bound encrypted tickets for TorBox links containing account tokens. On supported desktop Chromium browsers, the extension still supports direct playback of separately signed CDN URLs.
 
 ---
 

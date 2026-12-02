@@ -4,10 +4,39 @@ Nuvio is a dark, artwork-led media library. The dashboard puts film and series a
 
 ## Visual language
 
-- Use the charcoal shells and surfaces in `src/app/globals.css`, near-white text for titles and primary actions, and muted grey for supporting text. Keep the warm accent for branding, focus, and selected emphasis. Reserve green for acknowledged cloud state and red for a specific error or destructive action.
 - Use the existing system font stack, with a clear page heading and shorter line lengths for explanations. Keep media badges secondary to titles and control labels.
 - Use 12 px for controls, 16 px for cards, and 24 px for large dialog panels. When edges are deliberately concentric, subtract the actual padding and border from the outer radius. The Add to Library result row uses a 16 px outer radius and an 11 px inset for its thumbnail. Use circles and pills for their own visual roles.
 - Keep buttons' layout and focus rings in place. The shared press treatment compresses the inner content to 98% over 90 ms and releases over 200 ms. Native keyboard activation drives the same action. Reduced motion disables the scale and uses tonal feedback.
+
+## Color and theme
+
+Nuvio uses a dark color scheme with neutral charcoal behind artwork. This section records the role of each color. The root tokens in [globals.css](src/app/globals.css) hold the implementation values.
+
+| Role | Color and use |
+| --- | --- |
+| Canvas and elevation | `--nuvio-bg` (`#111111`) for the shell, `--nuvio-bg-card` (`#1A1A1A`) for cards, and `--nuvio-bg-elevated` (`#222222`) for raised controls. Use low-opacity white for separators on charcoal. |
+| Text and primary actions | `--nuvio-text` (`#F5F5F5`) for titles and readable foregrounds. Use `--nuvio-text-muted` (`#999999`) for secondary text. Use a near-white fill with dark ink for primary actions such as Play and Add to Library. |
+| Brand and focus | `--nuvio-accent` (`#E50914`) is the brand red. `--nuvio-focus` (`#FFB878`) is the warm focus outline and can highlight a reversible action. Pair it with `--nuvio-on-warm` (`#2B190F`) when it becomes a fill. Existing warm selection treatments, such as In Library, indicate selection. |
+| Close title details | The white × sits on a 60% black scrim with a 20% white border. Pointer hover uses an opaque fill that mixes brand red and black equally in Oklab, with a 70% brand-red border. Keyboard focus uses the shared warm outline. |
+| Close stream picker | The white × sits on a 5% white fill with a transparent border. Pointer hover adds a 20% brand-red fill and a 30% brand-red border over the dialog surface. Keyboard focus uses the shared warm outline. |
+| Watch history | `--nuvio-watched` (`#B9D9FF`) is the watched fill and the partial-state icon and border. `--nuvio-watched-hover` (`#93BEF5`) deepens the fill on interaction. Use `--nuvio-on-watched` (`#10263D`) on both blue fills. |
+| Sync and warnings | Emerald indicates acknowledged cloud state. Amber is used for pending sync, retry, or device-only context where applicable. Always show a text label that identifies the actual state. Yellow ratings encode a score and stay visually attached to the rating. |
+| Errors and destructive actions | Red text carries actionable errors. Use `--nuvio-danger` for a destructive confirmation and `--nuvio-danger-hover` for its hover and the poster trash hover. These use the established Tailwind red 700 and 600 values. `--nuvio-on-danger` is white. |
+
+### Library and watched actions
+
+| State | Watched tick on posters and in Details |
+| --- | --- |
+| Ready to mark | Near-white check on a dark circular button. Poster controls use a dark scrim over artwork. |
+| Hover or keyboard focus before marking | Peach fill with dark ink. Keyboard focus also keeps the outline. |
+| Partially watched | Powder-blue border and minus on charcoal, with a label describing the action for remaining aired episodes. |
+| Watched | Solid powder-blue circle with a dark check. The completed mark stays visible on the poster at rest and uses the stronger blue on hover or keyboard focus. |
+| Loading or unavailable | Keep the current fill and withhold the hover color while an operation is busy. Use a spinner for active work and reduced opacity for a disabled control. |
+| Confirm removal of watched status | The tick keeps its watched cue until confirmation. The separate destructive confirmation button uses the red action treatment. |
+
+The watched action sits top-left on the poster and the trash action sits top-right. Poster actions share the same size and inset. Retain accessible action names, the partial minus icon, and the focus outline so state and intent remain discernible across input modes. In forced-colors mode, use the system highlight pair for the watched state.
+
+When changing a color role, update its token and this guide together. Record the normal, hover, focus, selected, and disabled treatments that apply, including the foreground on each colored fill. Check contrast over charcoal and representative light and dark artwork. A canvas color change also needs to be reflected in the browser theme color in `src/app/layout.tsx` and the PWA manifests in `public/`.
 
 ## Layout and interaction
 

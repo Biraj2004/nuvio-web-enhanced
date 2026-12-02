@@ -15,6 +15,7 @@ import { executeScraper } from "@/lib/pluginRuntime";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useProfiles } from "@/lib/useProfiles";
+import { useAuth } from "@/lib/useAuth";
 import StreamLinkActions from "./StreamLinkActions";
 import {
   getVisibleStreamSources,
@@ -37,6 +38,8 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
   const panel = useDialogFocus(true, onClose);
   const resultsPanel = useRef<HTMLDivElement>(null);
   const { activeProfileId, loading: profilesLoading } = useProfiles();
+  const { user, loading: authLoading } = useAuth();
+  const owner = user?.id;
   const [sources, setSources] = useState<StreamSource[]>([]);
   const [loadingAddons, setLoadingAddons] = useState(true);
   const [loadingPlugins, setLoadingPlugins] = useState(false);
@@ -48,7 +51,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
   const isSeries = mediaType === "tv" || mediaType === "series" || !!season;
 
   useEffect(() => {
-    if (profilesLoading) return;
+    if (profilesLoading || authLoading) return;
     const controller = new AbortController();
     const { signal } = controller;
     const pluginsEnabled = getPluginsEnabledGlobal();
@@ -150,7 +153,8 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
             const usesTmdb = ["anikototv", "hianime", "animepahe", "allanime", "anikoto"].includes(scraper.id);
             const results = await executeScraper(
               repo.url, scraper.filename, usesTmdb ? String(tmdbId) : imdb ?? String(tmdbId),
-              type, safeSeason, safeEpisode, scraper.id, loadScraperSettings(scraper.id),
+              type, safeSeason, safeEpisode, scraper.id, loadScraperSettings(repo.url, scraper.id),
+              `${owner ?? "guest"}:${activeProfileId}`,
             );
             return results.map((result): StreamItem => {
               const title = result.title || result.name || `Stream from ${scraper.name}`;
@@ -184,7 +188,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
     void loadAddons();
     if (pluginsEnabled) void loadPlugins();
     return () => controller.abort();
-  }, [activeProfileId, tmdbId, isSeries, season, episode, streamProxyEnabled, profilesLoading]);
+  }, [activeProfileId, tmdbId, isSeries, season, episode, streamProxyEnabled, profilesLoading, authLoading, owner]);
 
   const listedSources = loadingAddons ? [] : sources;
   const tabSources = getVisibleStreamSources(listedSources);
@@ -232,7 +236,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
             type="button"
             onClick={onClose}
             aria-label="Close stream picker"
-            className="size-11 shrink-0 bg-white/5 hover:bg-white/10 rounded-full flex items-center justify-center text-white transition-colors"
+            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent bg-white/5 text-white transition-colors hover:border-(--nuvio-accent)/30 hover:bg-(--nuvio-accent)/20 motion-reduce:transition-none"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />

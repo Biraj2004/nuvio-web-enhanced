@@ -78,8 +78,8 @@ export const fetchNextEpisode = async (
   return null;
 };
 
-export const fetchExternalIds = async (id: number | string, type: "movie" | "tv") => {
-  const res = await tmdb.get(`/${type}/${id}/external_ids?api_key=${TMDB_API_KEY}`);
+export const fetchExternalIds = async (id: number | string, type: "movie" | "tv", timeout?: number) => {
+  const res = await tmdb.get(`/${type}/${id}/external_ids?api_key=${TMDB_API_KEY}`, { timeout });
   return res.data;
 };
 

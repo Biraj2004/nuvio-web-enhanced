@@ -1,5 +1,7 @@
 "use client";
 
+import { playerRoute } from "@/lib/playerRoute";
+
 import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -106,7 +108,7 @@ export default function Dashboard() {
                 if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
                 else sessionStorage.removeItem("nuvio.currentAddonUrl");
               } catch { /* ok */ }
-              window.location.href = route;
+              window.location.href = playerRoute(route);
             }}
           />
         )}

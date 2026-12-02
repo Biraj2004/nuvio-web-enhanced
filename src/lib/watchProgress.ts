@@ -2,9 +2,13 @@ import { supabase } from "./supabase";
 import { handleInvalidTokenError } from "./useAuth";
 import { getActiveProfileId } from "./profiles";
 import { getLocalPlaybackSettings } from "./playbackSettings";
+import { getLibraryScope } from "./library";
+import { editWatched, isResumeHidden } from "./watchedHistory";
+import { deviceStorageKey } from "./deviceStorage";
 
 export interface WatchProgress {
   id: string;        // IMDb ID (tt-prefixed) if available, otherwise TMDB ID
+  tmdbId?: number | string;
   type: string;      // "movie" | "tv" | "series"
   title: string;     // Show/movie title from TMDB
   poster: string;    // Backdrop or poster URL from TMDB
@@ -17,9 +21,27 @@ export interface WatchProgress {
   updatedAt: number;
 }
 
-const STORAGE_KEY_PREFIX = "nuvio_watch_progress_";
-function getProfileStorageKey() {
-  return `${STORAGE_KEY_PREFIX}${getActiveProfileId()}`;
+const completedPlayback = new Set<string>();
+
+export function recoverLegacyWatchProgress() {
+  const scope = getLibraryScope();
+  const profileId = getActiveProfileId();
+  const key = deviceStorageKey("nuvio_watch_progress", scope, profileId);
+  if (!key) return false;
+  const legacyKey = `nuvio_watch_progress_${profileId}`;
+  const legacy: unknown = JSON.parse(localStorage.getItem(legacyKey) || "null");
+  if (!Array.isArray(legacy) || !legacy.length) return false;
+  const history = [...getWatchProgress(), ...legacy].filter((item): item is WatchProgress =>
+    item && typeof item.id === "string" && typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt));
+  const unique = new Map<string, WatchProgress>();
+  for (const item of history.sort((a, b) => b.updatedAt - a.updatedAt)) {
+    const identity = JSON.stringify([item.type === "movie", item.id, item.season, item.episode]);
+    if (!unique.has(identity)) unique.set(identity, item);
+  }
+  localStorage.setItem(key, JSON.stringify([...unique.values()].slice(0, 30)));
+  localStorage.removeItem(legacyKey);
+  window.dispatchEvent(new Event("nuvio:watch-progress-updated"));
+  return true;
 }
 
 export async function saveWatchProgress(progress: WatchProgress) {
@@ -33,14 +55,29 @@ export async function saveWatchProgress(progress: WatchProgress) {
   }
   
   const percent = progress.duration > 0 ? (progress.currentTime / progress.duration) : 0;
-  const profileKey = getProfileStorageKey();
+  const profileId = getActiveProfileId();
+  const scope = getLibraryScope();
+  const profileKey = deviceStorageKey("nuvio_watch_progress", scope, profileId);
+  if (!profileKey) return;
+  const isTv = progress.type === "tv" || progress.type === "series";
+  const contentType = isTv ? "series" : "movie";
+  const contentId = String(progress.id);
+  const coordinates = progress.season != null && progress.episode != null
+    ? [{ season: progress.season, episode: progress.episode }] : [];
+  const complete = percent >= 0.95;
+  const completionKey = JSON.stringify([scope, contentType, contentId, progress.season, progress.episode]);
+  if (!complete) completedPlayback.delete(completionKey);
+  else if (completedPlayback.has(completionKey)) return;
 
   // 1. Save locally for instantaneous UI updates
   try {
     const existingStr = localStorage.getItem(profileKey);
     let allProgress: WatchProgress[] = existingStr ? JSON.parse(existingStr) : [];
     
-    allProgress = allProgress.filter(p => String(p.id) !== String(progress.id));
+    allProgress = allProgress.filter(p => {
+      if (String(p.id) !== contentId || (p.type !== "movie") !== isTv) return true;
+      return complete && isTv && (p.season !== progress.season || p.episode !== progress.episode);
+    });
     
     if (percent < 0.95 && progress.currentTime > 5) {
       allProgress.unshift(progress);
@@ -59,19 +96,14 @@ export async function saveWatchProgress(progress: WatchProgress) {
 
   // 2. Sync cross-platform via NuvioDesktop Supabase RPC Architecture
   try {
+    if (complete && scope && (!isTv || coordinates.length)) {
+      await editWatched(scope, { content_type: contentType, ids: [contentId, progress.tmdbId] },
+        progress.title || "", "add", coordinates, progress.updatedAt, true);
+      completedPlayback.add(completionKey);
+    }
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return; 
-
-    const profileIdStr = localStorage.getItem("nuvio_active_profile_id") || "1";
-    const profileId = parseInt(profileIdStr, 10);
-
-    // --- Mobile/Desktop compatibility ---
-    // content_type: mobile uses "series" for TV shows, not "tv"
-    const isTv = progress.type === "tv" || progress.type === "series";
-    const contentType = isTv ? "series" : "movie";
-
-    // content_id: use as-is (should be IMDb ID when player passes one)
-    const contentId = String(progress.id);
+    if (!session || !scope || getLibraryScope() !== scope ||
+      scope !== `${session.user.id}:${profileId}`) return;
 
     // video_id: mobile uses Stremio-style "{id}:{season}:{episode}" for TV.
     // This is what mobile keys its local metadata cache on for thumbnails.
@@ -87,34 +119,23 @@ export async function saveWatchProgress(progress: WatchProgress) {
       content_id: contentId,
       content_type: contentType,
       video_id: videoId,
-      season: progress.season || null,
-      episode: progress.episode || null,
+      season: progress.season ?? null,
+      episode: progress.episode ?? null,
       position: Math.floor(progress.currentTime * 1000), // Mobile/Desktop expect ms
       duration: Math.floor(progress.duration * 1000),
       last_watched: progress.updatedAt,
       progress_key: progressKey
     };
 
-    if (percent >= 0.95) {
-      // Mark as fully watched — matches NuvioMobile's SupabaseWatchedSyncAdapter contract.
+    if (complete) {
+      if (isTv && !coordinates.length) return;
+      // Natural playback completion retains the existing resume cleanup.
       const { error: delErr } = await supabase.rpc("sync_delete_watch_progress", {
         p_profile_id: profileId,
         p_keys: [progressKey]
       });
       if (delErr) handleInvalidTokenError(delErr);
 
-      const { error: pushErr } = await supabase.rpc("sync_push_watched_items", {
-        p_profile_id: profileId,
-        p_items: [{
-           content_id: contentId,
-           content_type: contentType,
-           title: progress.title || "",
-           season: progress.season ?? null,
-           episode: progress.episode ?? null,
-           watched_at: Date.now()
-        }]
-      });
-      if (pushErr) handleInvalidTokenError(pushErr);
     } else {
       // Push in-progress entry.
       const { error: pushErr } = await supabase.rpc("sync_push_watch_progress", {
@@ -132,7 +153,8 @@ export async function saveWatchProgress(progress: WatchProgress) {
 export function getWatchProgress(): WatchProgress[] {
   if (typeof window === "undefined") return [];
   try {
-    const existingStr = localStorage.getItem(getProfileStorageKey());
+    const key = deviceStorageKey("nuvio_watch_progress", getLibraryScope(), getActiveProfileId());
+    const existingStr = key ? localStorage.getItem(key) : null;
     return existingStr ? JSON.parse(existingStr) : [];
   } catch (e) {
     return [];
@@ -141,12 +163,11 @@ export function getWatchProgress(): WatchProgress[] {
 
 export async function syncWatchProgressFromCloud() {
   if (typeof window === "undefined") return;
+  const scope = getLibraryScope();
+  const profileId = getActiveProfileId();
   try {
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    
-    const profileIdStr = localStorage.getItem("nuvio_active_profile_id") || "1";
-    const profileId = parseInt(profileIdStr, 10);
+    if (!session || scope !== `${session.user.id}:${profileId}`) return;
 
     const { data, error } = await supabase.rpc("sync_pull_watch_progress", {
       p_profile_id: profileId,
@@ -157,10 +178,12 @@ export async function syncWatchProgressFromCloud() {
       handleInvalidTokenError(error);
       return;
     }
+    if (getLibraryScope() !== scope) return;
     if (!data) return [];
 
     // Cache the raw desktop RPC records so we can check them instantly on playback
-    localStorage.setItem(`nuvio_cloud_progress_${profileId}`, JSON.stringify(data));
+    localStorage.setItem(`nuvio_cloud_progress_${scope}`, JSON.stringify(data));
+    window.dispatchEvent(new Event("nuvio:watch-progress-updated"));
     return data;
   } catch (e) {
     console.error("Error pulling cloud progress", e);
@@ -184,9 +207,7 @@ export function getResumeTime(id: string, type: string, season?: number, episode
   console.log("[getResumeTime] Local found:", localFound);
 
   try {
-    const profileIdStr = localStorage.getItem("nuvio_active_profile_id") || "1";
-    const profileId = parseInt(profileIdStr, 10);
-    const cloudStr = localStorage.getItem(`nuvio_cloud_progress_${profileId}`);
+    const cloudStr = localStorage.getItem(`nuvio_cloud_progress_${getLibraryScope()}`);
     console.log("[getResumeTime] Cloud string from localStorage exists:", !!cloudStr);
     if (cloudStr) {
       const cloudData = JSON.parse(cloudStr);
@@ -220,7 +241,7 @@ export function getResumeTime(id: string, type: string, season?: number, episode
         // Use cloud time if it's more recent than local time
         if (!localFound || cloudFound.last_watched > localFound.updatedAt) {
           console.log("[getResumeTime] Returning cloud time");
-          return cloudTimeSecs;
+          return isResumeHidden(id, type, cloudFound.last_watched, season, episode, imdbId) ? 0 : cloudTimeSecs;
         }
       }
     }
@@ -228,5 +249,6 @@ export function getResumeTime(id: string, type: string, season?: number, episode
     console.error("[getResumeTime] Error parsing/matching cloud progress", e);
   }
 
-  return localFound ? localFound.currentTime : 0;
+  return localFound && !isResumeHidden(id, type, localFound.updatedAt, season, episode, imdbId)
+    ? localFound.currentTime : 0;
 }

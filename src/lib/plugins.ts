@@ -1,5 +1,7 @@
 import { supabase } from "./supabase";
 import { getActiveProfileId } from "./profiles";
+import { deviceStorageKey, readDeviceList } from "./deviceStorage";
+import { getLibraryScope } from "./library";
 
 /**
  * Plugin management — a Plugin is a REPOSITORY of scrapers. Its manifest lists
@@ -9,7 +11,7 @@ import { getActiveProfileId } from "./profiles";
  * Storage:
  *  - Supabase table `plugins` (profile_id, url, name, enabled, sort_order)
  *  - RPC `sync_push_plugins` { p_profile_id, p_plugins: [{ url, name, enabled, sort_order }] }
- *  - Local cache `nuvio_plugin_repos`.
+ *  - Local cache scoped to account and profile.
  *
  * Mirrors NuvioMobile PluginManifest / PluginManifestScraper.
  */
@@ -51,78 +53,73 @@ export interface PluginRepository {
 
 const LOCAL_KEY = "nuvio_plugin_repos";
 
-function readLocal(): PluginRepository[] {
-  if (typeof window === "undefined") return [];
+function readLocal(key: string): PluginRepository[] {
   try {
-    const raw = localStorage.getItem(LOCAL_KEY);
-    return raw ? (JSON.parse(raw) as PluginRepository[]) : [];
+    return readDeviceList<PluginRepository>(localStorage, key) ?? [];
   } catch {
     return [];
   }
 }
 
-function writeLocal(repos: PluginRepository[]) {
+function writeLocal(key: string, repos: PluginRepository[]) {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(repos));
+    localStorage.setItem(key, JSON.stringify(repos));
   } catch { /* ignore */ }
 }
 
 export async function fetchPluginManifest(url: string): Promise<PluginManifest | null> {
+  const target = url.trim();
   try {
-    let res = await fetch(url.trim());
-    if (!res.ok) {
-      // Try using the CORS bypass proxy
-      const proxyRes = await fetch("/api/proxy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: url.trim(), method: "GET" })
-      });
-      if (proxyRes.ok) {
-        res = proxyRes;
-      }
+    const response = await fetch(target, { credentials: "omit", signal: AbortSignal.timeout(12_000) });
+    if (response.ok) {
+      const manifest = await response.json();
+      if (Array.isArray(manifest?.scrapers)) return manifest;
     }
-    const data = await res.json();
-    if (!data || !Array.isArray(data.scrapers)) return null;
-    return data as PluginManifest;
-  } catch {
-    // Fallback: try proxy directly if fetch raises network error (like CORS)
-    try {
-      const proxyRes = await fetch("/api/proxy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: url.trim(), method: "GET" })
-      });
-      if (proxyRes.ok) {
-        const data = await proxyRes.json();
-        if (data && Array.isArray(data.scrapers)) {
-          return data as PluginManifest;
-        }
-      }
-    } catch (e) {
-      console.error("Failed to fetch plugin manifest via proxy", e);
+  } catch { /* Try the optional local compatibility proxy. */ }
+  try {
+    const response = await fetch("/api/proxy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: target, method: "GET" }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.ok) {
+      const result = await response.json();
+      const manifest = result.ok && typeof result.body === "string" ? JSON.parse(result.body) : null;
+      if (Array.isArray(manifest?.scrapers)) return manifest;
     }
-    return null;
-  }
+  } catch { /* The manifest is unavailable. */ }
+  return null;
 }
 
 /** Load plugin repositories for the active profile (Supabase first, then local). */
 export async function fetchPlugins(): Promise<PluginRepository[]> {
   const profileId = getActiveProfileId();
+  const { data: { session } } = await supabase.auth.getSession();
+  const scope = `${session?.user.id ?? "guest"}:${profileId}`;
+  const key = deviceStorageKey(LOCAL_KEY, scope, profileId)!;
+  const current = () => getLibraryScope() === null || getLibraryScope() === scope;
+  if (!current()) return [];
   try {
-    const { data: { session } } = await supabase.auth.getSession();
     if (session) {
       const { data, error } = await supabase
         .from("plugins")
         .select("url, name, enabled, sort_order")
+        .eq("user_id", session.user.id)
         .eq("profile_id", profileId)
         .order("sort_order", { ascending: true });
-      if (!error && data && data.length > 0) {
+      if (!current()) return [];
+      if (!error && data) {
         // Merge cloud rows with any locally-cached manifest details.
-        const local = readLocal();
-        const repos = (data as any[]).map((row, i) => {
+        const local = readLocal(key);
+        const repos = await Promise.all(data.map(async (row, i) => {
           const cached = local.find((r) => r.url === row.url);
           const isRepoEnabled = row.enabled !== false;
+          if (isRepoEnabled && !cached?.scrapers.length) {
+            const manifest = await fetchPluginManifest(row.url);
+            if (manifest) return repoFromManifest(row.url, manifest, row.sort_order ?? i, cached);
+          }
           return {
             url: row.url,
             name: row.name || cached?.name || row.url,
@@ -137,23 +134,26 @@ export async function fetchPlugins(): Promise<PluginRepository[]> {
               enabled: isRepoEnabled ? s.enabled : false,
             })),
           } as PluginRepository;
-        });
-        writeLocal(repos);
+        }));
+        if (!current()) return [];
+        writeLocal(key, repos);
         return repos;
       }
     }
   } catch (e) {
     console.error("fetchPlugins supabase error", e);
   }
-  return readLocal();
+  return current() ? readLocal(key) : [];
 }
 
-export async function pushPlugins(repos: PluginRepository[]): Promise<boolean> {
-  writeLocal(repos);
+export async function pushPlugins(repos: PluginRepository[], scope = getLibraryScope()): Promise<boolean> {
+  const profileId = getActiveProfileId();
+  const key = deviceStorageKey(LOCAL_KEY, scope, profileId);
+  if (!key || getLibraryScope() !== scope) return false;
+  writeLocal(key, repos);
   try {
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return false;
-    const profileId = getActiveProfileId();
+    if (!session || scope !== `${session.user.id}:${profileId}` || getLibraryScope() !== scope) return false;
 
     const payload = repos.map((r, index) => ({
       user_id: session.user.id,
@@ -169,7 +169,10 @@ export async function pushPlugins(repos: PluginRepository[]): Promise<boolean> {
     const { error: deleteError } = await supabase
       .from("plugins")
       .delete()
+      .eq("user_id", session.user.id)
       .eq("profile_id", profileId);
+
+    if (getLibraryScope() !== scope) return false;
 
     if (!deleteError) {
       if (payload.length > 0) {
@@ -195,6 +198,7 @@ export async function pushPlugins(repos: PluginRepository[]): Promise<boolean> {
       enabled: r.enabled !== false,
       sort_order: index,
     }));
+    if (getLibraryScope() !== scope) return false;
     const { error: rpcError } = await supabase.rpc("sync_push_plugins", {
       p_profile_id: profileId,
       p_plugins: rpcPayload,
@@ -239,17 +243,19 @@ function repoFromManifest(
 }
 
 export async function addPluginRepo(rawUrl: string, existing: PluginRepository[]): Promise<{ ok: boolean; repo?: PluginRepository; error?: string }> {
+  const scope = getLibraryScope();
   const url = rawUrl.trim();
   if (existing.some((r) => r.url === url)) {
     return { ok: false, error: "Repository already installed." };
   }
   const manifest = await fetchPluginManifest(url);
+  if (getLibraryScope() !== scope) return { ok: false, error: "The active profile changed. Try again." };
   if (!manifest) {
     return { ok: false, error: "Invalid plugin repository. Manifest must list a `scrapers` array." };
   }
   const repo = repoFromManifest(url, manifest, existing.length);
   const next = [...existing, repo];
-  await pushPlugins(next);
+  await pushPlugins(next, scope);
   return { ok: true, repo };
 }
 
@@ -279,6 +285,7 @@ export async function togglePluginRepo(url: string, existing: PluginRepository[]
 }
 
 export async function refreshPluginRepo(url: string, existing: PluginRepository[]): Promise<PluginRepository[]> {
+  const scope = getLibraryScope();
   const manifest = await fetchPluginManifest(url);
   const existingRepo = existing.find((r) => r.url === url);
   const next = existing.map((r) =>
@@ -286,7 +293,7 @@ export async function refreshPluginRepo(url: string, existing: PluginRepository[
       ? (manifest ? repoFromManifest(url, manifest, r.sort_order, existingRepo) : { ...r, errorMessage: "Failed to refresh repository" })
       : r
   );
-  await pushPlugins(next);
+  await pushPlugins(next, scope);
   return next;
 }
 
@@ -305,7 +312,8 @@ export async function toggleScraper(
     }
     return r;
   });
-  writeLocal(next);
+  const key = deviceStorageKey(LOCAL_KEY, getLibraryScope(), getActiveProfileId());
+  if (key) writeLocal(key, next);
   return next;
 }
 
@@ -331,20 +339,22 @@ export function setGroupPluginsByRepo(enabled: boolean): void {
   localStorage.setItem("nuvio_group_plugins_by_repo", enabled ? "true" : "false");
 }
 
-export function loadScraperSettings(scraperId: string): any {
+export function loadScraperSettings(repoUrl: string, scraperId: string): any {
   if (typeof window === "undefined") return {};
   try {
-    const raw = localStorage.getItem(`nuvio_scraper_settings_${scraperId}`);
+    const key = deviceStorageKey(`nuvio_scraper_settings:${JSON.stringify([repoUrl, scraperId])}`, getLibraryScope(), getActiveProfileId());
+    const raw = key ? localStorage.getItem(key) : null;
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
   }
 }
 
-export function saveScraperSettings(scraperId: string, settings: any): void {
+export function saveScraperSettings(repoUrl: string, scraperId: string, settings: any): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(`nuvio_scraper_settings_${scraperId}`, JSON.stringify(settings));
+    const key = deviceStorageKey(`nuvio_scraper_settings:${JSON.stringify([repoUrl, scraperId])}`, getLibraryScope(), getActiveProfileId());
+    if (key) localStorage.setItem(key, JSON.stringify(settings));
   } catch { /* ignore */ }
 }
 

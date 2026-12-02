@@ -24,13 +24,15 @@ test("the extension's manifest references files included in the source package",
 test("compatibility routes require opt-in and matching loopback browser origins", () => {
   const original = process.env.NUVIO_LOCAL_COMPATIBILITY;
   const local = new Request("http://localhost:3000", {
-    headers: { host: "localhost:3000", origin: "http://localhost:3000" },
+    headers: { host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "same-origin" },
   });
   try {
     delete process.env.NUVIO_LOCAL_COMPATIBILITY;
     assert.equal(allowsLocalCompatibilityRequest(local), false);
     process.env.NUVIO_LOCAL_COMPATIBILITY = "true";
     assert.equal(allowsLocalCompatibilityRequest(local), true);
+    const forwarded = new Request(local, { headers: { ...Object.fromEntries(local.headers), "x-forwarded-for": "203.0.113.10" } });
+    assert.equal(allowsLocalCompatibilityRequest(forwarded), false);
     assert.equal(allowsLocalCompatibilityRequest(new Request("https://example.org", {
       headers: { host: "example.org", origin: "https://example.org" },
     })), false);

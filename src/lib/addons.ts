@@ -1,5 +1,7 @@
 import { supabase } from "./supabase";
 import { getActiveProfileId } from "./profiles";
+import { getLibraryScope } from "./library";
+import { deviceStorageKey, readDeviceList } from "./deviceStorage";
 
 /**
  * Addon management — an Addon is a SINGLE Stremio addon (one manifest.json).
@@ -8,7 +10,7 @@ import { getActiveProfileId } from "./profiles";
  * Storage:
  *  - Supabase table `addons` (profile_id, url, name, enabled, sort_order)
  *  - RPC `sync_push_addons` { p_profile_id, p_addons: [{ url, name, enabled, sort_order }] }
- *  - Local cache `nuvio_addons` for instant load / offline.
+ *  - Local cache scoped to the account and profile for offline use.
  */
 
 export interface ManagedAddon {
@@ -98,69 +100,77 @@ export async function fetchAddonManifest(url: string): Promise<AddonManifest | n
   return promise;
 }
 
-function readLocal(): ManagedAddon[] | null {
-  if (typeof window === "undefined") return null;
+function readLocal(key: string): ManagedAddon[] | null {
   try {
-    const raw = localStorage.getItem(LOCAL_KEY);
-    return raw ? (JSON.parse(raw) as ManagedAddon[]) : null;
+    return readDeviceList<ManagedAddon>(localStorage, key);
   } catch {
     return null;
   }
 }
 
-function writeLocal(addons: ManagedAddon[]) {
+function writeLocal(key: string, addons: ManagedAddon[]) {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(addons));
+    localStorage.setItem(key, JSON.stringify(addons));
   } catch { /* ignore */ }
 }
 
-const activeFetches = new Map<number, Promise<ManagedAddon[]>>();
+const activeFetches = new Map<string, Promise<ManagedAddon[]>>();
 
 /** Load addons for the active profile (Supabase first, then local cache, then defaults). */
 export async function fetchAddons(profileId = getActiveProfileId()): Promise<ManagedAddon[]> {
-  const activeFetch = activeFetches.get(profileId);
+  const { data: { session } } = await supabase.auth.getSession();
+  const owner = session?.user.id ?? "guest";
+  const key = deviceStorageKey(LOCAL_KEY, `${owner}:${profileId}`, profileId)!;
+  const current = () => {
+    const scope = getLibraryScope();
+    return scope === null || scope === `${owner}:${getActiveProfileId()}`;
+  };
+  if (!current()) return DEFAULT_ADDONS;
+  const activeFetch = activeFetches.get(key);
   if (activeFetch) return activeFetch;
   const request = (async () => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
       if (session) {
-        const { data, error } = await supabase
-          .from("addons")
-          .select("url, name, enabled, sort_order")
-          .eq("profile_id", profileId)
-          .order("sort_order", { ascending: true });
-        if (!error && data && data.length > 0) {
+        const query = () => supabase.from("addons").select("url, name, enabled, sort_order")
+          .eq("profile_id", profileId).order("sort_order", { ascending: true });
+        const filtered = await query().eq("user_id", owner);
+        const { data, error } = filtered.error?.code === "42703" && current() ? await query() : filtered;
+        if (!current()) return DEFAULT_ADDONS;
+        if (!error && data) {
+          if (!data.length && readLocal(key) === null) return DEFAULT_ADDONS;
           const addons = (data as any[]).map((a, i) => ({
             url: a.url,
             name: a.name || a.url,
             enabled: a.enabled !== false,
             sort_order: a.sort_order ?? i,
           }));
-          if (getActiveProfileId() === profileId) writeLocal(addons);
+          writeLocal(key, addons);
           return addons;
         }
       }
     } catch (e) {
       console.error("fetchAddons supabase error", e);
     }
-    return readLocal() ?? DEFAULT_ADDONS;
+    return current() ? (readLocal(key) ?? DEFAULT_ADDONS) : DEFAULT_ADDONS;
   })();
 
-  activeFetches.set(profileId, request);
+  activeFetches.set(key, request);
   try {
     return await request;
   } finally {
-    activeFetches.delete(profileId);
+    activeFetches.delete(key);
   }
 }
 
-export async function pushAddons(addons: ManagedAddon[]): Promise<boolean> {
-  writeLocal(addons);
+export async function pushAddons(addons: ManagedAddon[], scope = getLibraryScope()): Promise<boolean> {
+  const profileId = getActiveProfileId();
+  const key = deviceStorageKey(LOCAL_KEY, scope, profileId);
+  if (!key || getLibraryScope() !== scope) return false;
+  writeLocal(key, addons);
   try {
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return false;
-    const profileId = getActiveProfileId();
+    if (!session || scope !== `${session.user.id}:${profileId}` || getLibraryScope() !== scope) return false;
     const payload = addons
       .filter((a, i, arr) => arr.findIndex((x) => x.url === a.url) === i)
       .map((a, index) => ({
@@ -185,6 +195,7 @@ export async function pushAddons(addons: ManagedAddon[]): Promise<boolean> {
 }
 
 export async function addAddon(rawUrl: string, existing: ManagedAddon[]): Promise<{ ok: boolean; addon?: ManagedAddon; error?: string }> {
+  const scope = getLibraryScope();
   const url = normalizeManifestUrl(rawUrl);
   if (existing.some((a) => a.url === url)) {
     return { ok: false, error: "Addon already installed." };
@@ -192,6 +203,7 @@ export async function addAddon(rawUrl: string, existing: ManagedAddon[]): Promis
   // Always bust the cache on install so a previous failed attempt doesn't block
   clearManifestCache(url);
   const manifest = await fetchAddonManifest(url);
+  if (getLibraryScope() !== scope) return { ok: false, error: "The active profile changed. Try again." };
   if (!manifest) {
     return { ok: false, error: "Could not load addon manifest. Check the URL." };
   }
@@ -203,7 +215,7 @@ export async function addAddon(rawUrl: string, existing: ManagedAddon[]): Promis
     manifest,
   };
   const next = [...existing, addon];
-  await pushAddons(next);
+  await pushAddons(next, scope);
   return { ok: true, addon };
 }
 

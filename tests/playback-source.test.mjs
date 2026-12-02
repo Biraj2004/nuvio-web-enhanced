@@ -45,9 +45,11 @@ test("CORS-blocked and HTTP addon stream URLs resolve via /api/resolve without f
   const httpAddon = "http://hdhub.thevolecitor.qzz.io/tb/play?id=1";
   const resolvedCdn = "https://nexus-081.indi.tb-cdn.pw/dld/video.mkv?token=signed";
   const calls = [];
-  t.mock.method(globalThis, "fetch", async (url) => {
+  t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push(String(url));
-    if (String(url).startsWith("/api/resolve?")) {
+    if (url === "/api/resolve") {
+      assert.equal(init.method, "POST");
+      assert.deepEqual(JSON.parse(init.body), { url: httpAddon, playback: true });
       return Response.json({ url: resolvedCdn });
     }
     return new Response(null, { status: 206, headers: featureFilm });
@@ -59,14 +61,17 @@ test("CORS-blocked and HTTP addon stream URLs resolve via /api/resolve without f
     signal: new AbortController().signal,
   });
   assert.equal(selected, resolvedCdn);
-  assert.ok(calls.some((u) => u.startsWith("/api/resolve?")));
+  assert.ok(calls.includes("/api/resolve"));
 });
 
-test("relayRequired routes playback through /api/streamProxy without exposing resolved token URLs", async (t) => {
-  const addonUrl = "https://torrentio.strem.fun/resolve/torbox/opaque";
-  t.mock.method(globalThis, "fetch", async (url) => {
-    if (String(url).startsWith("/api/resolve?")) {
-      return Response.json({ url: null, relayRequired: true });
+test("TorBox playback sends the account token only in the resolver body and uses the encrypted relay URL", async (t) => {
+  const addonUrl = "https://api.torbox.app/v1/api/torrents/requestdl?token=account-secret";
+  const relayUrl = "/api/streamProxy?id=opaque&ticket=encrypted";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/resolve") {
+      assert.equal(init.method, "POST");
+      assert.deepEqual(JSON.parse(init.body), { url: addonUrl, playback: true });
+      return Response.json({ url: null, relayUrl });
     }
     return new Response(null, { status: 0 });
   });
@@ -76,7 +81,7 @@ test("relayRequired routes playback through /api/streamProxy without exposing re
     preferRelay: false,
     signal: new AbortController().signal,
   });
-  assert.equal(selected, "/api/streamProxy?" + new URLSearchParams({ url: addonUrl }).toString());
+  assert.equal(selected, relayUrl);
 
   await assert.rejects(selectPlaybackSource(addonUrl, {
     relayEnabled: false,
@@ -88,7 +93,7 @@ test("relayRequired routes playback through /api/streamProxy without exposing re
 test("CORS-blocked non-native stream surfaces provider HTTP error instead of decode failure", async (t) => {
   const addonUrl = "https://torrentio.strem.fun/resolve/torbox/broken";
   t.mock.method(globalThis, "fetch", async (url) => {
-    if (String(url).startsWith("/api/resolve?")) {
+    if (url === "/api/resolve") {
       return Response.json({ error: "Media source could not be resolved." }, { status: 502 });
     }
     throw new TypeError("Failed to fetch");

@@ -6,9 +6,6 @@ const nextConfig: NextConfig = {
       ignore: [/^\/player(?:\?|$)/, /^\/api\/(?:resolve|streamProxy|streamProbe)(?:\?|$)/, /^\/trakt\/callback(?:\?|$)/],
     },
   },
-  experimental: {
-    viewTransition: true,
-  },
   async headers() {
     return [
       {

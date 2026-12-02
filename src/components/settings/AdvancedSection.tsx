@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { Database } from "lucide-react";
 import {
   getDatabaseStats,
   exportLocalBackup,
@@ -8,6 +9,8 @@ import {
   resetWebSettingsAndLocalDB,
 } from "@/lib/db";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
+import { getActiveProfileId } from "@/lib/profiles";
+import { recoverLegacyWatchProgress } from "@/lib/watchProgress";
 
 export default function AdvancedSection() {
   const [stats, setStats] = useState({
@@ -20,6 +23,7 @@ export default function AdvancedSection() {
   const [loadingStats, setLoadingStats] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [hasLegacyProgress, setHasLegacyProgress] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Two-step confirmation modal for resetting local database & web preferences
@@ -33,6 +37,7 @@ export default function AdvancedSection() {
     try {
       const res = await getDatabaseStats();
       setStats(res);
+      setHasLegacyProgress(Boolean(localStorage.getItem(`nuvio_watch_progress_${getActiveProfileId()}`)));
     } finally {
       setLoadingStats(false);
     }
@@ -227,6 +232,26 @@ export default function AdvancedSection() {
             </label>
           </div>
 
+          {hasLegacyProgress && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/5 bg-white/5 p-4">
+              <div>
+                <p className="text-sm font-semibold text-white">Older local playback progress</p>
+                <p className="mt-1 text-xs text-(--nuvio-text-muted)">Recover positions saved on this device before they were tied to an account.</p>
+              </div>
+              <button type="button" className="cursor-pointer rounded-xl bg-white/10 px-4 py-2.5 text-sm text-white hover:bg-white/15" onClick={async () => {
+                if (!window.confirm("Recover older playback progress into this profile? Continue only if that history belongs to you.")) return;
+                try {
+                  const recovered = recoverLegacyWatchProgress();
+                  setStatusMessage(recovered ? { type: "success", text: "Playback progress recovered for this profile." }
+                    : { type: "error", text: "No older progress was available for this profile." });
+                  await loadStats();
+                } catch {
+                  setStatusMessage({ type: "error", text: "Could not recover older playback progress." });
+                }
+              }}>Recover progress</button>
+            </div>
+          )}
+
           {/* Reset Database Card with Two-Step Trigger */}
           <div className="pt-4 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -253,11 +278,9 @@ export default function AdvancedSection() {
         </div>
 
         {/* Footer info badge */}
-        <div className="mt-6 pt-4 border-t border-white/5 flex items-center justify-between text-[11px] text-[#666]">
-          <div className="flex items-center gap-1.5">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-3.5 h-3.5">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75m-2.48 7.425A9 9 0 1121 12a8.966 8.966 0 01-2.48 6.175z" />
-            </svg>
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-white/5 pt-4 text-[11px] text-(--nuvio-text-muted)">
+          <div className="flex min-w-0 items-start gap-1.5">
+            <Database aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
             <span>Storage engine: IndexedDB (Dexie.js) + Supabase Cloud Sync</span>
           </div>
           <span>Zero cloud tracking</span>

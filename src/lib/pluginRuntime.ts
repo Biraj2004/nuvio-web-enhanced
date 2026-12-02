@@ -1,5 +1,3 @@
-import CryptoJS from "crypto-js";
-
 // Memory cache for scraper JS codes to avoid fetching multiple times
 const scraperCodeCache: Record<string, string> = {};
 
@@ -165,8 +163,6 @@ interface Cookie {
   expires?: number;
 }
 
-const cookieJar: Cookie[] = [];
-
 function getDomainFromUrl(urlStr: string): string {
   try {
     const url = new URL(urlStr);
@@ -214,13 +210,13 @@ function parseSetCookie(cookieStr: string, defaultDomain: string): Cookie | null
   return { name, value, domain, path, expires };
 }
 
-function storeCookies(url: string, setCookies: string[]) {
+function storeCookies(cookieJar: Cookie[], url: string, setCookies: string[]) {
   const defaultDomain = getDomainFromUrl(url);
   if (!defaultDomain) return;
 
   for (const cookieStr of setCookies) {
     const cookie = parseSetCookie(cookieStr, defaultDomain);
-    if (!cookie) continue;
+    if (!cookie || (cookie.domain !== defaultDomain && !defaultDomain.endsWith("." + cookie.domain))) continue;
 
     const index = cookieJar.findIndex(
       (c) => c.name === cookie.name && c.domain === cookie.domain && c.path === cookie.path
@@ -232,7 +228,7 @@ function storeCookies(url: string, setCookies: string[]) {
   }
 }
 
-function getCookiesForUrl(urlStr: string): string {
+function getCookiesForUrl(cookieJar: Cookie[], urlStr: string): string {
   const domain = getDomainFromUrl(urlStr);
   if (!domain) return "";
 
@@ -266,6 +262,7 @@ interface PendingRequest {
   method: string;
   headers: Record<string, string>;
   body: string;
+  cookies: Cookie[];
   resolve: (value: any) => void;
   reject: (reason: any) => void;
 }
@@ -274,7 +271,7 @@ let _batchQueue: PendingRequest[] = [];
 let _batchScheduled = false;
 let _batchIdCounter = 0;
 
-function buildFetchResponse(parsed: any, url: string) {
+function buildFetchResponse(parsed: any, url: string, cookies: Cookie[]) {
   const responseHeaders = new Headers();
   if (parsed.headers) {
     Object.entries(parsed.headers).forEach(([k, v]) => {
@@ -282,7 +279,7 @@ function buildFetchResponse(parsed: any, url: string) {
     });
   }
   if (parsed.setCookies && Array.isArray(parsed.setCookies)) {
-    storeCookies(url, parsed.setCookies);
+    storeCookies(cookies, parsed.url || url, parsed.setCookies);
   }
   return {
     ok: parsed.ok,
@@ -300,10 +297,16 @@ function buildFetchResponse(parsed: any, url: string) {
 }
 
 async function flushBatch() {
-  const batch = _batchQueue;
+  const requests = _batchQueue;
   _batchQueue = [];
   _batchScheduled = false;
 
+  for (let offset = 0; offset < requests.length; offset += 32) {
+    void sendBatch(requests.slice(offset, offset + 32));
+  }
+}
+
+async function sendBatch(batch: PendingRequest[]) {
   if (batch.length === 0) return;
 
   try {
@@ -341,7 +344,7 @@ async function flushBatch() {
         pending.reject(new Error(parsed.error));
         return;
       }
-      pending.resolve(buildFetchResponse(parsed, pending.url));
+      pending.resolve(buildFetchResponse(parsed, pending.url, pending.cookies));
     });
   } catch (err) {
     batch.forEach((p) => p.reject(err));
@@ -349,16 +352,9 @@ async function flushBatch() {
 }
 
 // Polyfilled fetch that coalesces all scraper HTTP requests into bulk proxy calls
-const customFetch = (url: string, options: any = {}): Promise<any> => {
-  const lowerUrl = url.toLowerCase();
-  const shouldProxy =
-    !url.startsWith("/") &&
-    !lowerUrl.includes("localhost") &&
-    !lowerUrl.includes("127.0.0.1") &&
-    !lowerUrl.includes("api.themoviedb.org") &&
-    !lowerUrl.includes("api.trakt.tv");
-
-  if (!shouldProxy) {
+const customFetch = (url: string, options: any = {}, cookies: Cookie[] = []): Promise<any> => {
+  const hostname = new URL(url).hostname;
+  if (hostname === "api.themoviedb.org" || hostname === "api.trakt.tv") {
     return window.fetch(url, options);
   }
 
@@ -366,7 +362,7 @@ const customFetch = (url: string, options: any = {}): Promise<any> => {
   const incomingHeaders = options.headers || {};
 
   // Attach cookies from our client-side cookie jar
-  const cookieHeader = getCookiesForUrl(url);
+  const cookieHeader = getCookiesForUrl(cookies, url);
   const headers = { ...incomingHeaders };
   if (cookieHeader) {
     headers["Cookie"] = cookieHeader;
@@ -376,7 +372,7 @@ const customFetch = (url: string, options: any = {}): Promise<any> => {
 
   return new Promise((resolve, reject) => {
     const id = String(++_batchIdCounter);
-    _batchQueue.push({ id, url, method, headers, body, resolve, reject });
+    _batchQueue.push({ id, url, method, headers, body, cookies, resolve, reject });
 
     if (!_batchScheduled) {
       _batchScheduled = true;
@@ -388,57 +384,27 @@ const customFetch = (url: string, options: any = {}): Promise<any> => {
 };
 
 
-// Require polyfill to return cheerio and CryptoJS
-const customRequire = (moduleName: string) => {
-  if (
-    moduleName === "cheerio" ||
-    moduleName === "cheerio-without-node-native" ||
-    moduleName === "react-native-cheerio"
-  ) {
-    return cheerioPolyfill;
-  }
-  if (moduleName === "crypto-js") {
-    return CryptoJS;
-  }
-  throw new Error(`Module '${moduleName}' is not available in scraper sandbox`);
-};
-
 // Load the scraper JS code
 async function loadScraperCode(url: string): Promise<string | null> {
   if (scraperCodeCache[url]) {
     return scraperCodeCache[url];
   }
   try {
-    const res = await fetch(url);
-    if (!res.ok) {
-      // Try proxying if direct raw download fails
-      const proxyRes = await customFetch(url);
-      const code = await proxyRes.text();
-      if (code) {
-        scraperCodeCache[url] = code;
-        return code;
-      }
-      return null;
+    const response = await fetch(url, { credentials: "omit", signal: AbortSignal.timeout(12_000) });
+    if (response.ok) {
+      const code = await response.text();
+      if (code.length && code.length <= 1_048_576) return (scraperCodeCache[url] = code);
     }
-    const code = await res.text();
-    scraperCodeCache[url] = code;
-    return code;
-  } catch (err) {
-    console.error("Failed to load scraper code from:", url, err);
-    return null;
-  }
+  } catch { /* Try the optional local compatibility proxy. */ }
+  try {
+    const response = await customFetch(url);
+    if (response.ok) {
+      const code = await response.text();
+      if (code.length && code.length <= 1_048_576) return (scraperCodeCache[url] = code);
+    }
+  } catch { /* The scraper code is unavailable. */ }
+  return null;
 }
-
-/**
- * Executes a scraper plugin.
- *
- * Primary path: POST the scraper code + params to /api/scraperRun where Node.js
- * runs it server-side. All HTTP requests the scraper makes are performed directly
- * from the server (no browser→proxy round trips = zero /api/proxy calls).
- *
- * Fallback path: if the server route is unavailable, run the scraper in the
- * browser sandbox (original behaviour).
- */
 
 // In-flight deduplication: concurrent calls with the same params share one Promise.
 // Result cache: repeat calls within CACHE_TTL (e.g. StrictMode remounts, multiple modal
@@ -455,9 +421,10 @@ export function executeScraper(
   season?: number,
   episode?: number,
   scraperId?: string,
-  settings?: any
+  settings?: unknown,
+  cacheScope?: string,
 ): Promise<any[]> {
-  const dedupKey = `${scraperId}:${manifestUrl}:${tmdbId}:${mediaType}:${season ?? ""}:${episode ?? ""}`;
+  const dedupKey = JSON.stringify([cacheScope, scraperId, manifestUrl, tmdbId, mediaType, season, episode, settings]);
 
   // Return cached result if still fresh
   const cached = _scraperResultCache.get(dedupKey);
@@ -501,175 +468,85 @@ async function _executeScraperInner(
     throw new Error(`Failed to load code for scraper: ${scraperId || filename}`);
   }
 
-  // ── Server-side execution (primary) ───────────────────────────────────────
-  try {
-    const res = await fetch("/api/scraperRun", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, tmdbId, mediaType, season, episode, scraperId, settings }),
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.results)) {
-        return data.results;
-      }
-      if (data.error) {
-        console.warn(`[scraperRun] Server error for ${scraperId}, falling back:`, data.error);
-      }
-    }
-  } catch (serverErr) {
-    console.warn(`[scraperRun] Server route unavailable for ${scraperId}, falling back:`, serverErr);
-  }
-
-  // ── Browser sandbox fallback ───────────────────────────────────────────────
-  return runScraperInBrowser(code, tmdbId, mediaType, season, episode, scraperId, settings);
+  return (await runIsolatedScraper("getStreams", code, scraperId, settings, [tmdbId, mediaType, season, episode])) ?? [];
 }
 
-async function runScraperInBrowser(
+function runIsolatedScraper(
+  entry: "getStreams" | "getSettingsLayout",
   code: string,
-  tmdbId: string,
-  mediaType: string,
-  season?: number,
-  episode?: number,
   scraperId?: string,
-  settings?: any
-): Promise<any[]> {
-  // Create sandbox global state
-  const sandboxGlobals: any = {
-    CryptoJS,
-    cheerio: cheerioPolyfill,
-    require: customRequire,
-    console: {
-      log: (...args: any[]) => console.log(`[Scraper: ${scraperId || "Plugin"}]`, ...args),
-      error: (...args: any[]) => console.error(`[Scraper: ${scraperId || "Plugin"}]`, ...args),
-      warn: (...args: any[]) => console.warn(`[Scraper: ${scraperId || "Plugin"}]`, ...args),
-    },
-    fetch: customFetch,
-    SCRAPER_ID: scraperId || "",
-    SCRAPER_SETTINGS: settings || {},
-  };
-
-  if (typeof window !== "undefined") {
-    sandboxGlobals.URL = window.URL;
-    sandboxGlobals.URLSearchParams = window.URLSearchParams;
-    sandboxGlobals.AbortController = window.AbortController;
-    sandboxGlobals.AbortSignal = window.AbortSignal;
-    sandboxGlobals.atob = window.atob;
-    sandboxGlobals.btoa = window.btoa;
-    sandboxGlobals.TextEncoder = window.TextEncoder;
-    sandboxGlobals.TextDecoder = window.TextDecoder;
-  }
-
-  // Bind references to globalThis, global, self, and window within the sandbox
-  sandboxGlobals.globalThis = sandboxGlobals;
-  sandboxGlobals.global = sandboxGlobals;
-  sandboxGlobals.window = sandboxGlobals;
-  sandboxGlobals.self = sandboxGlobals;
-
-  // We wrap the code in a Function and call it with the sandboxGlobals as the context 'this'
-  const keys = Object.keys(sandboxGlobals);
-  const values = Object.values(sandboxGlobals);
-
-  const wrapperCode = `
-    const { ${keys.join(", ")} } = this;
-    var module = { exports: {} };
-    var exports = module.exports;
-    
-    (function() {
-      ${code}
-    })();
-    
-    var getStreams = module.exports.getStreams || globalThis.getStreams;
-    if (!getStreams) {
-      throw new Error("getStreams function not found");
-    }
-    return getStreams(tmdbId, mediaType, season, episode);
-  `;
-
-  try {
-    const fn = new Function("tmdbId", "mediaType", "season", "episode", wrapperCode);
-    const results = await fn.call(sandboxGlobals, tmdbId, mediaType, season, episode);
-    return Array.isArray(results) ? results : [];
-  } catch (err: any) {
-    console.error(`Error running scraper ${scraperId || "unknown"}:`, err);
-    return [];
-  }
+  settings?: unknown,
+  params: unknown[] = [],
+): Promise<any[] | null> {
+  return new Promise((resolve) => {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.title = "Scraper runtime";
+    frame.sandbox.add("allow-scripts");
+    frame.src = "/api/pluginSandbox";
+    const channel = new MessageChannel();
+    const signal = new AbortController();
+    let requests = 0;
+    const cookies: Cookie[] = [];
+    const finish = (result: any[] | null) => {
+      window.clearTimeout(timeout);
+      signal.abort();
+      channel.port1.close();
+      frame.remove();
+      resolve(result);
+    };
+    const timeout = window.setTimeout(() => finish(null), 30_000);
+    channel.port1.onmessage = async ({ data }) => {
+      if (data?.type === "result") {
+        finish(Array.isArray(data.result) ? data.result : null);
+        return;
+      }
+      if (data?.type !== "fetch" || !Number.isSafeInteger(data.id)) return;
+      try {
+        if (++requests > 512 || typeof data.url !== "string" || data.url.length > 8192 ||
+          (data.body != null && (typeof data.body !== "string" || data.body.length > 1_048_576))) {
+          throw new Error("Invalid scraper request");
+        }
+        const url = new URL(data.url);
+        if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.port ||
+          url.origin === location.origin || !/^[a-z][a-z0-9.-]*\.[a-z]{2,}$/i.test(url.hostname) ||
+          /(?:^|\.)(?:localhost|local|internal)$/i.test(url.hostname)) throw new Error("Invalid scraper URL");
+        const method = typeof data.method === "string" ? data.method.toUpperCase() : "GET";
+        if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(method)) throw new Error("Invalid method");
+        const headers = Object.fromEntries(new Headers(data.headers));
+        const options = { method, headers, body: data.body, signal: signal.signal,
+          credentials: "omit", redirect: "error" } as const;
+        const response = await customFetch(url.href, options, cookies).catch(() => fetch(url.href, options));
+        const body = await response.text();
+        if (body.length > 8_388_608) throw new Error("Scraper response exceeded the size limit");
+        if (signal.signal.aborted) return;
+        channel.port1.postMessage({ id: data.id, response: {
+          body, headers: [...response.headers], status: response.status, statusText: response.statusText,
+          ok: response.ok, url: response.url,
+        } });
+      } catch {
+        if (!signal.signal.aborted) channel.port1.postMessage({ id: data.id });
+      }
+    };
+    frame.addEventListener("load", () => {
+      frame.contentWindow?.postMessage({
+        type: "nuvio-scraper", entry, code, scraperId, settings, params,
+        cheerioLoad: cheerioPolyfill.load.toString(),
+      }, "*", [channel.port2]);
+    }, { once: true });
+    document.body.append(frame);
+  });
 }
 
 export async function executeGetSettingsLayout(
   manifestUrl: string,
   filename: string,
-  scraperId?: string
+  scraperId?: string,
 ): Promise<any[] | null> {
   const baseUrl = manifestUrl.split("?")[0].split("/manifest.json")[0];
   const codeUrl = filename.startsWith("http://") || filename.startsWith("https://")
     ? filename
     : `${baseUrl}/${filename.replace(/^\//, "")}`;
-
   const code = await loadScraperCode(codeUrl);
-  if (!code) {
-    return null;
-  }
-
-  // Create sandbox global state
-  const sandboxGlobals: any = {
-    CryptoJS,
-    cheerio: cheerioPolyfill,
-    require: customRequire,
-    console: {
-      log: (...args: any[]) => console.log(`[ScraperLayout: ${scraperId || "Plugin"}]`, ...args),
-      error: (...args: any[]) => console.error(`[ScraperLayout: ${scraperId || "Plugin"}]`, ...args),
-      warn: (...args: any[]) => console.warn(`[ScraperLayout: ${scraperId || "Plugin"}]`, ...args),
-    },
-    fetch: customFetch,
-    SCRAPER_ID: scraperId || "",
-    SCRAPER_SETTINGS: {},
-  };
-
-  if (typeof window !== "undefined") {
-    sandboxGlobals.URL = window.URL;
-    sandboxGlobals.URLSearchParams = window.URLSearchParams;
-    sandboxGlobals.AbortController = window.AbortController;
-    sandboxGlobals.AbortSignal = window.AbortSignal;
-    sandboxGlobals.atob = window.atob;
-    sandboxGlobals.btoa = window.btoa;
-    sandboxGlobals.TextEncoder = window.TextEncoder;
-    sandboxGlobals.TextDecoder = window.TextDecoder;
-  }
-
-  // Bind references to globalThis, global, self, and window within the sandbox
-  sandboxGlobals.globalThis = sandboxGlobals;
-  sandboxGlobals.global = sandboxGlobals;
-  sandboxGlobals.window = sandboxGlobals;
-  sandboxGlobals.self = sandboxGlobals;
-
-  // We wrap the code in a Function and call it with the sandboxGlobals as the context 'this'
-  const keys = Object.keys(sandboxGlobals);
-
-  const wrapperCode = `
-    const { ${keys.join(", ")} } = this;
-    var module = { exports: {} };
-    var exports = module.exports;
-    
-    (function() {
-      ${code}
-    })();
-    
-    var getSettingsLayout = module.exports.getSettingsLayout || globalThis.getSettingsLayout;
-    if (!getSettingsLayout) {
-      return null;
-    }
-    return getSettingsLayout();
-  `;
-
-  try {
-    const fn = new Function(wrapperCode);
-    const results = await fn.call(sandboxGlobals);
-    return Array.isArray(results) ? results : null;
-  } catch (err: any) {
-    console.error(`Error getting settings layout for ${scraperId || filename}:`, err);
-    return null;
-  }
+  return code ? runIsolatedScraper("getSettingsLayout", code, scraperId) : null;
 }
-

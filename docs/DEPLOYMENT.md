@@ -14,7 +14,7 @@ Related guides: [README](../README.md) · [Playback compatibility](PLAYBACK_COMP
 | `NEXT_PUBLIC_TRAKT_CLIENT_ID`, `NEXT_PUBLIC_TRAKT_REDIRECT_URI`, and `TRAKT_CLIENT_SECRET` | Optional Trakt OAuth. Register the exact `/trakt/callback` URL. Keep the secret server-side. |
 | `NEXT_PUBLIC_STREAM_PROXY` and `NUVIO_MEDIA_HOSTS` | Browser media relay and extra approved HTTPS hosts. See [playback compatibility](PLAYBACK_COMPATIBILITY.md). |
 | `NUVIO_NATIVE_HANDOFF` | Optional Windows desktop launcher on a server bound to loopback. |
-| `NUVIO_LOCAL_COMPATIBILITY` | Optional generic proxies and server-side plugin execution for a trusted local server. Leave disabled on public deployments. |
+| `NUVIO_LOCAL_COMPATIBILITY` | Optional public-destination HTTP proxy for legacy scrapers on a loopback-bound server. Leave disabled on public deployments. |
 
 Variables prefixed with `NEXT_PUBLIC_` are visible in the browser and require a rebuild when changed. If a prior deployment used the legacy public Trakt secret variable, rotate that secret in Trakt and configure the replacement only as `TRAKT_CLIENT_SECRET`.
 
@@ -45,8 +45,12 @@ Set the production variables before building. Use HTTPS in production. A static 
 
 ## Trusted localhost integrations
 
-For the Windows launcher, set `NUVIO_NATIVE_HANDOFF=true` and run `npm run dev -- --hostname 127.0.0.1`. Open the app using that loopback address. The local launcher uses installed mpv or VLC and their existing configuration. If you use Trakt on this origin, register the exact loopback callback address in Trakt.
+For the Windows launcher, set `NUVIO_NATIVE_HANDOFF=true` and run `npx next dev --hostname 127.0.0.1`. Open the app using that loopback address. The local launcher uses installed mpv or VLC and their existing configuration. If you use Trakt on this origin, register the exact loopback callback address in Trakt.
 
-Legacy plugins that need server-side execution or generic cross-origin fetching may need `NUVIO_LOCAL_COMPATIBILITY=true` on the same loopback-bound server. Install plugins you trust. The flag enables `/api/proxy`, `/api/proxyBulk`, and `/api/scraperRun` for matching loopback browser origins. These routes are separate from the host-checked media relay. Keep the local server off public networks.
+Scrapers run in a browser sandbox. Legacy scrapers that need cross-origin HTTP requests can use `/api/proxy` and `/api/proxyBulk` with `NUVIO_LOCAL_COMPATIBILITY=true`. Keep the listener bound to loopback and avoid forwarding these routes through a reverse proxy. The HTTP checks supplement listener binding. The proxy limits request sizes, validates public destinations through DNS, and requires HTTPS for redirects. The server-side scraper executor was removed.
+
+## Public media limits
+
+The app caps concurrent playback resolutions at 32 and relay requests at 48 per running instance. It returns HTTP 429 with `Retry-After` when those limits are reached. The media relay continues to support byte-range playback. On a public deployment, apply edge request limits and an aggregate egress budget for `/api/resolve` and `/api/streamProxy`. Set thresholds using normal seek and HLS segment traffic so viewers behind a shared IP can still play streams. Exclude resolver bodies, cookies, and signed URLs from request logging.
 
 When reporting a problem, include the app, browser, and OS version, the feature affected, and reproducible steps. Redact authorization headers, tokens, account identifiers, signed stream URLs, and add-on configuration URLs.

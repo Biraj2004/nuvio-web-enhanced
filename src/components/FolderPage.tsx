@@ -1,5 +1,7 @@
 "use client";
 
+import { playerRoute } from "@/lib/playerRoute";
+
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { pullCollections, loadLocalCollections, Collection, CollectionFolder, CollectionSource, normalizeGithubUrl } from "@/lib/collections";
@@ -853,7 +855,7 @@ export default function FolderPage() {
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ok */ }
-            window.location.href = route;
+            window.location.href = playerRoute(route);
           }}
         />
       )}

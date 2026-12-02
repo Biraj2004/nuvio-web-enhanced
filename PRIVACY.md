@@ -10,7 +10,8 @@ Nuvio Web Enhanced is a web-based media library and player interface. This polic
 The application uses browser storage (`IndexedDB`, `localStorage`, and `sessionStorage`) to provide fast, offline-resilient functionality on your device:
 
 - **Saved Library & Sync Queue:** Guest library items, local category overrides, last acknowledged cloud snapshots, and pending account-sync operations are stored per profile in browser `IndexedDB`.
-- **Player & App Preferences:** Selected player engine, `movi-player` core source, subtitle appearance and timing delay, playback settings, active profile state, and temporary current add-on playback context.
+- **Player & App Preferences:** Selected player engine, `movi-player` core source, subtitle appearance and timing delay, playback settings, active profile state, and temporary current add-on playback context. Player navigation normally stores the source URL and provider headers in the current tab for up to 12 hours. If tab storage is unavailable, the player uses a URL fragment, which the browser does not send with the page request.
+- **Resume positions and provider connections:** Resume positions are scoped to the Nuvio account and profile. TorBox and Trakt connections are scoped to the account on this browser. See [recovery for older local data](docs/LIBRARY_SYNC.md#recovering-older-local-data).
 - **Session Control:** You can remove all locally stored data at any time by clearing site storage in your browser settings.
 
 ## 2. Account & Sync Data (Optional Supabase Backend)
@@ -26,7 +27,7 @@ When served from Vercel (including `https://nuvio-web-enhanced-rho.vercel.app/`)
 
 ## 4. Media Relay & Server Route Handling
 
-- **Media Relay (`/api/streamProxy`, `/api/streamProbe`):** When enabled, media requests to approved HTTPS hosts are relayed without persistent storage or caching (`Cache-Control: no-store`). Sensitive credential headers are stripped rather than forwarded by the relay.
+- **Media Relay (`/api/resolve`, `/api/streamProxy`, `/api/streamProbe`):** When enabled, media requests to approved HTTPS hosts are relayed without persistent server storage. Responses use `Cache-Control: no-store`. The resolver sends provider links in POST bodies. A TorBox link containing an account token stays encrypted in the relay URL and can only be opened with the browser's `HttpOnly` relay cookie. The relay strips app credential headers before forwarding media requests.
 - **Trakt OAuth (`/api/trakt/oauth`):** If configured and initiated by you, authorization codes are exchanged server-side with Trakt (`api.trakt.tv`) using `Cache-Control: no-store`. Tokens are returned to your session and not persisted in application logs.
 - **TorBox Proxy (`/api/torbox`):** Proxies requests solely to `api.torbox.app/v1/api/` on your behalf when you supply your TorBox credentials in-app; tokens are not stored in browser-exposed server environment files.
 

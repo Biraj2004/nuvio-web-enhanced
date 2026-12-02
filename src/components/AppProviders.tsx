@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { liveQuery } from "dexie";
 import { db } from "@/lib/db";
 import { getLibraryScope, observeLibrarySnapshot, pullLibraryItems, setLibraryOwner } from "@/lib/library";
+import { observeWatchedSnapshot, syncWatchedHistory } from "@/lib/watchedHistory";
 
 function LibrarySync() {
   const { user, loading } = useAuth();
@@ -19,25 +20,36 @@ function LibrarySync() {
     setLibraryOwner(userId);
     const scope = getLibraryScope();
     if (!scope || !db) return;
-    const { librarySnapshots } = db;
+    const { librarySnapshots, watchedSnapshots } = db;
     const subscription = liveQuery(() => librarySnapshots.get(scope)).subscribe({
       next: (snapshot) => observeLibrarySnapshot(snapshot, scope),
       error: () => observeLibrarySnapshot({
         scope, base: [], local: [], pending: [], categories: {}, failed: true,
       }, scope),
     });
+    const watched = liveQuery(() => watchedSnapshots.get(scope)).subscribe({
+      next: (snapshot) => observeWatchedSnapshot(snapshot, scope),
+      error: () => observeWatchedSnapshot({
+        scope, base: [], pending: [], failed: true,
+      }, scope),
+    });
     const refresh = () => {
       if (!document.hidden && getLibraryScope() === scope) {
         void pullLibraryItems().catch(() => { /* persistent storage is unavailable */ });
+        void syncWatchedHistory().catch(() => { /* persistent storage is unavailable */ });
       }
     };
     refresh();
     window.addEventListener("focus", refresh);
     window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
-    const interval = pathname === "/library" ? window.setInterval(refresh, 30_000) : undefined;
+    const interval = window.setInterval(() => {
+      if (pathname !== "/player") refresh();
+      else if (!document.hidden && getLibraryScope() === scope) void syncWatchedHistory().catch(() => undefined);
+    }, 30_000);
     return () => {
       subscription.unsubscribe();
+      watched.unsubscribe();
       window.removeEventListener("focus", refresh);
       window.removeEventListener("online", refresh);
       document.removeEventListener("visibilitychange", refresh);

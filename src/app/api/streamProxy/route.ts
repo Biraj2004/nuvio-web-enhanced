@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Readable } from "node:stream";
-import { approvedMediaUrl, mediaRequestHeaders } from "@/lib/mediaPolicy";
+import { approvedMediaUrl, isRelayMediaType, mediaRequestHeaders, torBoxDownloadEndpoint } from "@/lib/mediaPolicy";
 import { invalidateRelayTarget, MediaSourceError, readMediaMetadata, requestMedia, resolveRelayTarget } from "@/lib/mediaUpstream";
+import { openRelaySource, relayCookieName, sealRelaySource } from "@/lib/relayTicket";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,11 +10,16 @@ export const dynamic = "force-dynamic";
 const enabled = !["false", "0", "no", "off"].includes((process.env.NEXT_PUBLIC_STREAM_PROXY || "true").toLowerCase());
 const playlistLimit = 2 * 1024 * 1024;
 const mediaLimit = 64 * 1024 * 1024 * 1024;
+let activeRelays = 0;
 
-function proxyUrl(resource: string, base: URL, customHeaders: Record<string, string>) {
+type RelayAccess = { id: string; key: string };
+
+function proxyUrl(resource: string, base: URL, customHeaders: Record<string, string>, access?: RelayAccess) {
   const target = approvedMediaUrl(new URL(resource, base).href);
   if (!target) throw new MediaSourceError("Playlist references an unapproved host.", 403);
-  const params = new URLSearchParams({ url: target.href });
+  const params = new URLSearchParams(access
+    ? { id: access.id, ticket: sealRelaySource(target.href, access.key) }
+    : { url: target.href });
   if (Object.keys(customHeaders).length) params.set("headers", JSON.stringify(customHeaders));
   return "/api/streamProxy?" + params.toString();
 }
@@ -30,19 +36,28 @@ async function* boundedBody(stream: Readable, limit: number) {
   }
 }
 
-function rewritePlaylist(text: string, url: URL, customHeaders: Record<string, string>) {
+function rewritePlaylist(text: string, url: URL, customHeaders: Record<string, string>, access?: RelayAccess) {
   return text.split(/\r?\n/).map((line) => {
     const value = line.trim();
     if (!value) return line;
-    if (!value.startsWith("#")) return proxyUrl(value, url, customHeaders);
-    return line.replace(/URI="([^"]+)"/g, (_, uri: string) => "URI=\"" + proxyUrl(uri, url, customHeaders) + "\"");
+    if (!value.startsWith("#")) return proxyUrl(value, url, customHeaders, access);
+    return line.replace(/URI="([^"]+)"/g, (_, uri: string) => "URI=\"" + proxyUrl(uri, url, customHeaders, access) + "\"");
   }).join("\n");
 }
 
 async function relay(req: NextRequest, method: "HEAD" | "GET") {
   if (!enabled) return new NextResponse("Stream proxy is disabled.", { status: 403 });
-  const source = req.nextUrl.searchParams.get("url");
+  const query = req.nextUrl.searchParams;
+  const ticket = query.get("ticket");
+  const id = query.get("id");
+  const cookieName = relayCookieName(id);
+  const key = cookieName ? req.cookies.get(cookieName)?.value : undefined;
+  const access = ticket && id && key ? { id, key } : undefined;
+  const source = ticket ? (access && openRelaySource(ticket, access.key)) : query.get("url");
+  if (ticket && !source) return new NextResponse("Media ticket expired or unavailable.", { status: 403 });
   if (!source) return new NextResponse("Missing url parameter.", { status: 400 });
+  const direct = approvedMediaUrl(source);
+  if (!access && direct && torBoxDownloadEndpoint(direct)) return new NextResponse("Resolve provider tickets first.", { status: 400 });
   const encodedHeaders = req.nextUrl.searchParams.get("headers");
   let customHeaders: Record<string, string> = {};
   try {
@@ -51,6 +66,11 @@ async function relay(req: NextRequest, method: "HEAD" | "GET") {
     return new NextResponse("Invalid media headers.", { status: 400 });
   }
 
+  if (activeRelays >= 48) return new NextResponse("Media relay is busy. Retry shortly.", {
+    status: 429, headers: { "Retry-After": "2", "Cache-Control": "no-store" },
+  });
+  activeRelays++;
+  let releaseOnReturn = true;
   try {
     const options = {
       headers: customHeaders, range: req.headers.get("range"), signal: req.signal,
@@ -71,6 +91,7 @@ async function relay(req: NextRequest, method: "HEAD" | "GET") {
       "Cache-Control": "no-store",
       "Cross-Origin-Resource-Policy": "cross-origin",
       "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'none'",
     });
     const contentType = String(response.headers["content-type"] || "application/octet-stream").toLowerCase();
     const isPlaylist = contentType.includes("mpegurl") || url.pathname.toLowerCase().endsWith(".m3u8");
@@ -80,7 +101,7 @@ async function relay(req: NextRequest, method: "HEAD" | "GET") {
       return new NextResponse(null, { status: response.status, headers });
     }
 
-    if (!isPlaylist && !/^(video\/|audio\/|image\/|application\/(octet-stream|mp4|x-matroska|dash\+xml|x-subrip|ttml\+xml)|binary\/octet-stream|text\/vtt)/.test(contentType)) {
+    if (!isPlaylist && !isRelayMediaType(contentType)) {
       response.data.destroy();
       return new NextResponse("Unsupported upstream media type.", { status: 415, headers });
     }
@@ -109,17 +130,23 @@ async function relay(req: NextRequest, method: "HEAD" | "GET") {
       for await (const chunk of boundedBody(response.data, limit)) chunks.push(chunk);
       const text = Buffer.concat(chunks).toString("utf8");
       if (!text.trimStart().startsWith("#EXTM3U")) return new NextResponse(null, { status: 415, headers });
-      return new NextResponse(rewritePlaylist(text, url, customHeaders), { headers });
+      return new NextResponse(rewritePlaylist(text, url, customHeaders, access), { headers });
     }
 
-    return new NextResponse(Readable.toWeb(Readable.from(boundedBody(response.data, limit))) as ReadableStream, {
+    const stream = Readable.from(boundedBody(response.data, limit));
+    const outgoing = new NextResponse(Readable.toWeb(stream) as ReadableStream, {
       status: response.status, headers,
     });
+    stream.once("close", () => { activeRelays--; response.data.destroy(); });
+    releaseOnReturn = false;
+    return outgoing;
   } catch (error) {
     if (req.signal.aborted) return new NextResponse(null, { status: 499 });
     const status = error instanceof MediaSourceError ? error.status : 502;
     const message = error instanceof MediaSourceError ? error.message : "Media provider request failed.";
     return new NextResponse(message, { status });
+  } finally {
+    if (releaseOnReturn) activeRelays--;
   }
 }
 

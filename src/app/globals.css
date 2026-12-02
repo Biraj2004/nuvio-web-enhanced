@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: dark;
   --nuvio-bg: #111111;
   --nuvio-bg-card: #1a1a1a;
   --nuvio-bg-elevated: #222222;
@@ -11,12 +12,74 @@
   --nuvio-radius-panel: 24px;
   --nuvio-radius-control: 12px;
   --nuvio-focus: #ffb878;
+  --nuvio-on-warm: #2b190f;
+  --nuvio-watched: #b9d9ff;
+  --nuvio-watched-hover: #93bef5;
+  --nuvio-on-watched: #10263d;
+  --nuvio-danger: oklch(50.5% 0.213 27.518);
+  --nuvio-danger-hover: oklch(57.7% 0.245 27.325);
+  --nuvio-on-danger: #ffffff;
   --nuvio-press-release: cubic-bezier(.22, 1, .36, 1);
 }
 
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--nuvio-focus);
   outline-offset: 3px;
+}
+
+.nuvio-watched-button {
+  --watched-ink: var(--nuvio-on-warm);
+  --watched-highlight: var(--nuvio-focus);
+  background-color: var(--nuvio-bg-elevated);
+  border-color: rgb(255 255 255 / 25%);
+  color: var(--nuvio-text);
+}
+
+.nuvio-watched-button[data-surface="poster"] {
+  background-color: rgb(0 0 0 / 75%);
+  border-color: rgb(255 255 255 / 15%);
+}
+
+.nuvio-watched-button[data-watched="partial"] {
+  color: var(--nuvio-watched);
+  border-color: var(--nuvio-watched);
+}
+
+.nuvio-watched-button[data-watched="watched"] {
+  --watched-ink: var(--nuvio-on-watched);
+  --watched-highlight: var(--nuvio-watched-hover);
+  background-color: var(--nuvio-watched);
+  border-color: var(--nuvio-watched);
+  color: var(--nuvio-on-watched);
+}
+
+.nuvio-watched-button:not(:disabled):not([aria-disabled="true"]):is(:focus-visible, :active) {
+  background-color: var(--watched-highlight);
+  border-color: var(--watched-highlight);
+  color: var(--watched-ink);
+}
+
+@media (hover: hover) {
+  .nuvio-watched-button:not(:disabled):not([aria-disabled="true"]):hover {
+    background-color: var(--watched-highlight);
+    border-color: var(--watched-highlight);
+    color: var(--watched-ink);
+  }
+}
+
+@media (forced-colors: active) {
+  .nuvio-watched-button[data-watched="watched"] {
+    --watched-highlight: Highlight;
+    --watched-ink: HighlightText;
+    forced-color-adjust: none;
+    background-color: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+
+  .nuvio-watched-button:focus-visible {
+    outline-color: Highlight;
+  }
 }
 
 .nuvio-nested {
@@ -64,6 +127,18 @@
 .nuvio-nav-link { min-height: 44px; padding: 8px 12px; }
 .nuvio-profile-menu { inset: 68px 12px auto; }
 .nuvio-shell-content { margin-inline-start: var(--nuvio-sidebar-width); }
+
+.nuvio-dialog-frame {
+  --nuvio-dialog-top: max(1rem, env(safe-area-inset-top, 0px));
+  --nuvio-dialog-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  padding-block: var(--nuvio-dialog-top) var(--nuvio-dialog-bottom);
+  padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
+}
+
+.nuvio-dialog-height {
+  max-height: calc(100vh - var(--nuvio-dialog-top) - var(--nuvio-dialog-bottom));
+  max-height: calc(100dvh - var(--nuvio-dialog-top) - var(--nuvio-dialog-bottom));
+}
 
 @media (min-width: 1280px) and (min-height: 34rem) {
   .nuvio-settings-layout { flex-direction: row; }
@@ -120,7 +195,7 @@
     padding: 4px 0;
   }
   .nuvio-nav-label { font-size: 10px; line-height: 1.2; text-align: center; }
-  .nuvio-library-remove { opacity: 0.92; }
+  .nuvio-library-remove, .nuvio-library-watched { opacity: 1; }
 }
 
 @media (hover: none) {
@@ -129,7 +204,7 @@
     background: linear-gradient(transparent 40%, rgb(0 0 0 / 78%));
   }
   .nuvio-poster-actions > div:first-child[aria-hidden="true"] { display: none; }
-  .nuvio-library-remove { opacity: 0.92; }
+  .nuvio-library-remove, .nuvio-library-watched { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

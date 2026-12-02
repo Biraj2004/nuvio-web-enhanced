@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { approvedMediaUrl, mediaRequestHeaders, isPublicMediaAddress, mediaSizeFromContentRange, resolvableSourceUrl, torBoxDownloadEndpoint } from '../src/lib/mediaPolicy.ts';
+import { approvedMediaUrl, isRelayMediaType, mediaRequestHeaders, isPublicMediaAddress, mediaSizeFromContentRange, resolvableSourceUrl, torBoxDownloadEndpoint } from '../src/lib/mediaPolicy.ts';
+
+test('the media relay preserves video, audio, raster images and captions while rejecting active documents', () => {
+  for (const type of ['video/mp4', 'audio/aac', 'IMAGE/AVIF; charset=utf-8', 'image/png', 'text/vtt', 'application/dash+xml']) {
+    assert.equal(isRelayMediaType(type), true, type);
+  }
+  for (const type of ['image/svg+xml', 'text/html', 'application/xhtml+xml', 'application/mp4-other']) {
+    assert.equal(isRelayMediaType(type), false, type);
+  }
+});
 
 test('media sources must match a configured HTTPS host', () => {
   const hosts = ['media.example.com'];

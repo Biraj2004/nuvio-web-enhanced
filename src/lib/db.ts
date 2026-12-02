@@ -3,6 +3,9 @@
 import Dexie, { Table } from "dexie";
 import type { LibraryItem } from "./library";
 import type { LibrarySnapshot } from "./libraryState";
+import type { WatchedSnapshot } from "./watchedState";
+import { deviceStorageKey } from "./deviceStorage";
+import { getActiveProfileId } from "./profiles";
 
 export interface DexieLibraryItem {
   id: string; // content_id or TMDB id
@@ -48,6 +51,7 @@ export interface DexieSetting {
 class NuvioDatabase extends Dexie {
   library!: Table<DexieLibraryItem, string>;
   librarySnapshots!: Table<LibrarySnapshot, string>;
+  watchedSnapshots!: Table<WatchedSnapshot, string>;
   watchHistory!: Table<DexieWatchRecord, string>;
   settings!: Table<DexieSetting, string>;
 
@@ -59,6 +63,7 @@ class NuvioDatabase extends Dexie {
       settings: "&key, updatedAt",
     });
     this.version(2).stores({ librarySnapshots: "&scope" });
+    this.version(3).stores({ watchedSnapshots: "&scope" });
   }
 }
 
@@ -184,9 +189,13 @@ export async function getDatabaseStats(): Promise<{
   }
 
   if (typeof window !== "undefined") {
+    const { getLibraryScope } = await import("./library");
+    const scope = getLibraryScope();
+    const profile = getActiveProfileId();
     // Check localStorage addons
     try {
-      const addons = localStorage.getItem("nuvio_addons");
+      const key = deviceStorageKey("nuvio_addons", scope, profile);
+      const addons = key ? localStorage.getItem(key) : null;
       if (addons) {
         const arr = JSON.parse(addons);
         if (Array.isArray(arr)) addonsCount = arr.length;
@@ -195,7 +204,8 @@ export async function getDatabaseStats(): Promise<{
 
     // Check localStorage plugins
     try {
-      const plugins = localStorage.getItem("nuvio_plugin_repos");
+      const key = deviceStorageKey("nuvio_plugin_repos", scope, profile);
+      const plugins = key ? localStorage.getItem(key) : null;
       if (plugins) {
         const arr = JSON.parse(plugins);
         if (Array.isArray(arr)) pluginsCount = arr.length;
@@ -217,7 +227,8 @@ export async function getDatabaseStats(): Promise<{
 
     if (historyCount === 0) {
       for (let i = 1; i <= 6; i++) {
-        const raw = localStorage.getItem(`nuvio_watch_progress_${i}`);
+        const key = deviceStorageKey("nuvio_watch_progress", scope, i);
+        const raw = key ? localStorage.getItem(key) : null;
         if (raw) {
           try {
             const parsed = JSON.parse(raw);
@@ -244,6 +255,7 @@ export async function exportLocalBackup(): Promise<string> {
   const { getLibraryScope } = await import("./library");
   const { applyLibraryEdits } = await import("./libraryState");
   const scope = getLibraryScope();
+  const profile = getActiveProfileId();
   const prefix = scope ? scope.slice(0, scope.lastIndexOf(":") + 1) : null;
   const stats = await getDatabaseStats();
   const backup: Record<string, any> = {
@@ -273,7 +285,8 @@ export async function exportLocalBackup(): Promise<string> {
     } catch {}
 
     try {
-      const prog = localStorage.getItem(`nuvio_watch_progress_${i}`);
+      const key = deviceStorageKey("nuvio_watch_progress", scope, i);
+      const prog = key ? localStorage.getItem(key) : null;
       if (prog) backup.watchHistory[`profile_${i}`] = JSON.parse(prog);
     } catch {}
 
@@ -284,12 +297,14 @@ export async function exportLocalBackup(): Promise<string> {
   }
 
   try {
-    const addons = localStorage.getItem("nuvio_addons");
+    const key = deviceStorageKey("nuvio_addons", scope, profile);
+    const addons = key ? localStorage.getItem(key) : null;
     if (addons) backup.addons = JSON.parse(addons);
   } catch {}
 
   try {
-    const plugins = localStorage.getItem("nuvio_plugin_repos");
+    const key = deviceStorageKey("nuvio_plugin_repos", scope, profile);
+    const plugins = key ? localStorage.getItem(key) : null;
     if (plugins) backup.plugins = JSON.parse(plugins);
   } catch {}
 
@@ -301,6 +316,10 @@ export async function exportLocalBackup(): Promise<string> {
  */
 export async function restoreLocalBackup(jsonStr: string): Promise<{ success: boolean; message: string }> {
   try {
+    const { getLibraryScope } = await import("./library");
+    const scope = getLibraryScope();
+    const profile = getActiveProfileId();
+    if (!scope) throw new Error("Wait for the profile to load before restoring a backup.");
     const parsed = JSON.parse(jsonStr);
     if (!parsed || parsed.app !== "Nuvio Web Enhanced") {
       throw new Error("Invalid backup file: Not a recognized Nuvio Web backup snapshot.");
@@ -321,22 +340,22 @@ export async function restoreLocalBackup(jsonStr: string): Promise<{ success: bo
     // Restore watch progress
     if (parsed.watchHistory && typeof parsed.watchHistory === "object") {
       for (const [key, items] of Object.entries(parsed.watchHistory)) {
-        const match = key.match(/profile_(\d+)/);
-        const pId = match ? parseInt(match[1], 10) : 1;
-        if (Array.isArray(items)) {
-          localStorage.setItem(`nuvio_watch_progress_${pId}`, JSON.stringify(items));
+        const match = key.match(/^profile_([1-6])$/);
+        const storageKey = match ? deviceStorageKey("nuvio_watch_progress", scope, Number(match[1])) : null;
+        if (storageKey && Array.isArray(items)) {
+          localStorage.setItem(storageKey, JSON.stringify(items));
         }
       }
     }
 
     // Restore addons
     if (Array.isArray(parsed.addons)) {
-      localStorage.setItem("nuvio_addons", JSON.stringify(parsed.addons));
+      localStorage.setItem(deviceStorageKey("nuvio_addons", scope, profile)!, JSON.stringify(parsed.addons));
     }
 
     // Restore plugins
     if (Array.isArray(parsed.plugins)) {
-      localStorage.setItem("nuvio_plugin_repos", JSON.stringify(parsed.plugins));
+      localStorage.setItem(deviceStorageKey("nuvio_plugin_repos", scope, profile)!, JSON.stringify(parsed.plugins));
     }
 
     // Restore settings
@@ -387,7 +406,8 @@ export async function resetWebSettingsAndLocalDB(): Promise<void> {
     localStorage.removeItem("nuvio.element_js_source_v3.5");
     localStorage.removeItem("nuvio.player_engine");
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith("nuvio_playback_pending_")) localStorage.removeItem(key);
+      if (key.startsWith("nuvio_playback_pending_") || key.startsWith("nuvio_cloud_progress_") ||
+        key.startsWith("nuvio_watch_progress:owner:")) localStorage.removeItem(key);
     }
 
     // Clear local caches

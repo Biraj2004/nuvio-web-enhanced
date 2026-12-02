@@ -7,7 +7,7 @@
 1. The browser stores the last acknowledged cloud list, device-only titles, category overrides, and pending operations in one IndexedDB snapshot per account and profile. Guest profiles have their own snapshots.
 2. Add and remove update the local view immediately. For a signed-in profile, the browser writes a durable operation in the same transaction and starts cloud sync automatically. Categories edited on the web stay local to that browser while the backend exposes only the playback type.
 3. Sync reads a complete, paginated cloud snapshot. The normal read path filters `library_items` by user and profile. Deployments that reject that query can use the profile-scoped `sync_pull_library` RPC. A read failure preserves the last good snapshot. A successful empty snapshot replaces expired cached cloud rows.
-4. The browser applies queued operations one title at a time. Rows use the verified account and active profile. Inserts carry the Android-compatible `movie` or `series` type and resolve an IMDb identifier when available. Removal matches the exact remote identity, account, and profile. The client consumes an edit after acknowledgement and signals the existing invalidation RPC when available. Active browsers also pull on Library entry, focus, reconnect, and every 30 seconds while Library is visible.
+4. The browser applies queued operations in order for each title. A failed edit stays queued while edits for other titles continue. Inserts carry the Android-compatible `movie` or `series` type and resolve an IMDb identifier when available. Removal matches the exact remote identity, account, and profile. The client consumes an edit after acknowledgement and signals the existing invalidation RPC when available. Active browsers pull on navigation, focus, reconnect, and every 30 seconds on visible non-player pages.
 
 Use Supabase row policies keyed to the authenticated owner and enforce the deployed library identity constraint. If the backend rejects a write, it stays queued. Check the backend privileges and constraints before retrying against a new deployment. For simultaneous operations on the same title, operation order at the server determines the outcome. The web client does not replay a whole stale library snapshot.
 
@@ -15,8 +15,22 @@ Use Supabase row policies keyed to the authenticated owner and enforce the deplo
 
 - **On this device** indicates a guest save. **Pending sync** means a write awaits acknowledgement. **Saved locally · Retry sync** means that a pending operation failed. **Sync unavailable** means the cloud read failed. If a retry fails, check connectivity, account session, and the selected Nuvio profile.
 - Backup restore adds library data locally. New saves made while signed in sync automatically. **Sync** lets you refresh the cloud list or retry a failed operation.
+
+## Watched status
+
+- The tick in Details and on saved cards uses a separate watched-history record. Unmarking takes confirmation and leaves saved titles intact.
+- A series tick applies to regular episodes with an air date through today. Future episodes, undated episodes, and specials stay outside the bulk action. The series shows partial progress when only some aired episodes are watched.
+- Manual marks hide older resume positions in Nuvio Web and preserve them for unmarking. Newer playback can appear in Continue Watching. Existing automatic playback completion still clears its own resume position.
+- Signed-in edits are queued per account and profile. Cloud writes require the profile-scoped watched-history protocol with a delta cursor, paginated reads, merge-only pushes, and exact-key deletes. The web app retains pending edits when that protocol is unavailable. Guest marks stay on the device, and native clients using another history provider may display different status.
 - To check a sync deployment, use a disposable title on the same account and profile in independent browser sessions and Nuvio Android. Save in one client, refresh in the other, remove from the second client, and verify the first client after refresh. Check a second profile, an empty library, and an offline/reconnect cycle. Record the exact Android version and any Trakt override.
 
 ## Verification record
 
 The localhost browser run saved a disposable title, confirmed it in a second signed-in origin with separate browser storage, then removed it from the second origin and confirmed the original count in the first. A separate guest title persisted on reload and was absent from the signed-in library. Physical Android sync and Android invalidation behavior still need device verification.
+## Recovering older local data
+
+Resume progress is stored per account and profile. Signed-in cloud positions continue to load through the existing sync. To recover positions from an older web build in the same browser, choose the matching profile and open **Settings → Advanced → Recover progress**. Confirm only when the older history belongs to that profile. Recovery merges the newest positions and leaves cloud data unchanged.
+
+TorBox and Trakt connections are stored per Nuvio account, including a separate connection for guest mode. If you connected them in an older version, enter the TorBox key again or reconnect Trakt in **Settings → Integrations**. Older credentials had no account owner, so the app asks you to choose the account by reconnecting.
+
+Add-ons and plugin repositories use separate caches for each account and profile. After logout, guest mode uses its own add-ons and the public defaults. Signing back in reloads your cloud install list. Reinstall a device-only add-on or re-enter any scraper settings saved by an older web build. The old browser-wide cache is excluded from active sources and backups because its owner cannot be verified.

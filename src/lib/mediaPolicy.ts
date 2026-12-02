@@ -84,6 +84,17 @@ export function mediaSizeFromContentRange(value: unknown) {
   return /^bytes \d+-\d+\/(\d+)$/.exec(value)?.[1] ?? null;
 }
 
+const relayMimeTypes = new Set([
+  "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp", "image/x-icon",
+  "application/octet-stream", "application/mp4", "application/x-matroska", "application/dash+xml",
+  "application/x-subrip", "application/ttml+xml", "binary/octet-stream", "text/vtt",
+]);
+
+export function isRelayMediaType(contentType: string) {
+  const mime = contentType.split(";", 1)[0].trim().toLowerCase();
+  return /^(?:video|audio)\/[a-z0-9!#$&^_.+-]+$/.test(mime) || relayMimeTypes.has(mime);
+}
+
 export const lookupMediaAddress: LookupFunction = (host, options, callback) => {
   lookup(host, { ...options, all: true }, (error, addresses) => {
     if (error) return callback(error, "", 0);

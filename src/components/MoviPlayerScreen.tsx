@@ -1,5 +1,7 @@
 "use client";
 
+import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
+
 import { isProviderStatusMedia, playbackRelayUrl, PROVIDER_STATUS_MESSAGE, resolveExternalTicket, selectPlaybackSource } from "@/lib/playbackSource";
 import { observeBrowserPlayerFailure, readPlaybackEntry, releaseBrowserMedia, writePlaybackEntry, type PlaybackEntry } from "@/lib/playbackLifecycle";
 import { usePlaybackPageActivity } from "@/lib/usePlaybackPageActivity";
@@ -772,8 +774,7 @@ export default function MoviPlayerScreen() {
 
   const rawMovieId = searchParams.get("id");
   const mediaType = searchParams.get("type");
-  const streamUrl = searchParams.get("url");
-  const streamHeadersStr = searchParams.get("headers");
+  const { url: streamUrl, headers: streamHeadersStr } = readPlayerSource(searchParams);
   const forceProxy = searchParams.get("proxy") === "1";
   const streamProxyEnabled = config.streamProxyEnabled;
   const season = searchParams.get("s");
@@ -1779,6 +1780,7 @@ EventDump: ${JSON.stringify(collected)}`;
         saveWatchProgress({
           // Use the IMDb ID when available so mobile catalog lookups work
           id: meta?.imdbId || movieId,
+          tmdbId: movieId,
           type: mediaType,
           title: meta?.title || "Stream",
           poster: meta?.backdrop || "",
@@ -2261,7 +2263,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
       const u = encodeURIComponent(stream.url);
       router.replace(
-        `/player?id=${movieId}&type=${mediaType}&url=${u}&s=${nextEpisode.season}&e=${nextEpisode.episode}`
+        playerRoute(`/player?id=${movieId}&type=${mediaType}&url=${u}&s=${nextEpisode.season}&e=${nextEpisode.episode}`)
       );
     } catch (err) {
       console.error("playNextEpisode failed", err);
@@ -3589,7 +3591,7 @@ EventDump: ${JSON.stringify(collected)}`;
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ok */ }
-            router.replace(route);
+            router.replace(playerRoute(route));
             setShowStreamPicker(false);
             setStreamPickerSeason(null);
             setStreamPickerEpisode(null);

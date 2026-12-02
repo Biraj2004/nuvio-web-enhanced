@@ -2,7 +2,7 @@ import { supabase } from "./supabase";
 import { getActiveProfileId } from "./profiles";
 import { TMDBMovie, fetchExternalIds } from "./tmdb";
 import { db } from "./db";
-import { applyLibraryEdits, libraryIdentity, libraryMediaType, matchesLibraryItem, sameLibraryItem } from "./libraryState";
+import { applyLibraryEdits, flushLibraryEdits, getLatestLibraryEdit, libraryIdentity, libraryMediaType, matchesLibraryItem, sameLibraryItem } from "./libraryState";
 import type { LibrarySnapshot } from "./libraryState";
 
 export type LibraryCategory = "movie" | "series" | "anime";
@@ -170,6 +170,22 @@ export function getLibraryStatus() {
   return snapshot?.lastSynced ? "Synced" : "Checking sync";
 }
 
+export function getPendingLibraryChange(ids?: (string | number)[], type?: LibraryItem["type"]) {
+  const scope = activeScope();
+  const snapshot = scope ? snapshots.get(scope) : undefined;
+  if (!snapshot) return undefined;
+  const edit = ids ? getLatestLibraryEdit(snapshot.pending, ids, type)
+    : snapshot.pending.findLast((entry) => entry.kind === "remove");
+  if (!edit) return undefined;
+  const failed = snapshot.failed && (!snapshot.failedEditIds || snapshot.failedEditIds.includes(edit.id));
+  return {
+    kind: edit.kind,
+    title: edit.item.title,
+    failed: Boolean(failed),
+    label: failed ? "Retry library sync" : edit.kind === "add" ? "Save pending sync" : "Removal pending sync",
+  };
+}
+
 async function changeSnapshot(scope: string, change: (snapshot: LibrarySnapshot) => void) {
   if (!db) throw new Error("Library storage is unavailable.");
   const { librarySnapshots } = db;
@@ -252,7 +268,7 @@ function fromRemote(row: RemoteRow, previous: LibraryItem[]): LibraryItem {
   return {
     id,
     imdbId: /^tt\d+$/i.test(id) ? id : undefined,
-    tmdbId: /^\d+$/.test(id) ? Number(id) : prior?.tmdbId,
+    tmdbId: id.match(/^(?:tmdb:)?(\d+)$/i)?.[1] ?? prior?.tmdbId,
     supabaseId: row.id,
     remoteContentId: id,
     remoteContentType: row.content_type,
@@ -304,6 +320,7 @@ async function syncScope(scope: string, userId: string, profileId: number) {
   if (!db) return;
   const stillActive = () => activeScope() === scope;
   if (!stillActive()) return;
+  let changed = false;
   try {
     const session = await supabase.auth.getSession();
     if (!stillActive()) return;
@@ -318,18 +335,18 @@ async function syncScope(scope: string, userId: string, profileId: number) {
       snapshot.base = [...base];
       snapshot.lastSynced = Date.now();
       snapshot.failed = false;
+      snapshot.failedEditIds = [];
     });
 
-    let changed = false;
-    for (const edit of before?.pending ?? []) {
-      if (!stillActive()) return;
+    const failed = await flushLibraryEdits(before?.pending ?? [], stillActive, async (edit) => {
       let target = edit.item;
       if (!target.imdbId && target.tmdbId != null && edit.kind === "add") {
-        const metadata = await fetchExternalIds(target.tmdbId, target.type === "movie" ? "movie" : "tv");
+        const metadata = await fetchExternalIds(target.tmdbId, target.type === "movie" ? "movie" : "tv", 8_000);
         if (!stillActive()) return;
         if (metadata?.imdb_id) target = { ...target, id: metadata.imdb_id, imdbId: metadata.imdb_id };
       }
-      const existing = base.find((item) => sameLibraryItem(item, target));
+      const matches = base.filter((item) => sameLibraryItem(item, target));
+      const existing = matches[0];
       if (edit.kind === "add" && !existing) {
         const payload = toSupabasePayload(target, profileId);
         const { data, error } = await supabase.from("library_items")
@@ -338,14 +355,15 @@ async function syncScope(scope: string, userId: string, profileId: number) {
         base.push(fromRemote(data, [target]));
         changed = true;
       }
-      if (edit.kind === "remove" && existing) {
+      for (const remote of edit.kind === "remove" ? matches : []) {
+        if (!stillActive()) return;
         const result = await supabase.from("library_items").delete()
           .eq("user_id", userId).eq("profile_id", profileId)
-          .eq("content_id", existing.remoteContentId)
-          .eq("content_type", existing.remoteContentType)
+          .eq("content_id", remote.remoteContentId)
+          .eq("content_type", remote.remoteContentType)
           .select("content_id");
         if (result.error || !result.data?.length) throw result.error || new Error("The removal was not acknowledged.");
-        base.splice(base.indexOf(existing), 1);
+        base.splice(base.indexOf(remote), 1);
         changed = true;
       }
 
@@ -361,7 +379,20 @@ async function syncScope(scope: string, userId: string, profileId: number) {
         }
         snapshot.pending = snapshot.pending.filter((queued) => queued.id !== edit.id);
       });
+    });
+    if (failed.length && stillActive()) {
+      await changeSnapshot(scope, (snapshot) => {
+        snapshot.failed = true;
+        snapshot.failedEditIds = failed.map((edit) => edit.id);
+        snapshot.base = [...base];
+      });
     }
+  } catch {
+    if (stillActive()) await changeSnapshot(scope, (snapshot) => {
+      snapshot.failed = true;
+      snapshot.failedEditIds = undefined;
+    });
+  } finally {
     if (changed && stillActive()) {
       // A deployment without this optional RPC still converges on the next pull.
       await supabase.rpc("emit_sync_invalidation", {
@@ -371,8 +402,6 @@ async function syncScope(scope: string, userId: string, profileId: number) {
         p_metadata: { source: "nuvio-web" },
       }).then(undefined, () => undefined);
     }
-  } catch {
-    if (stillActive()) await changeSnapshot(scope, (snapshot) => { snapshot.failed = true; });
   }
 }
 

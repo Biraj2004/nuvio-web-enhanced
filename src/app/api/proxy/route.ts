@@ -1,15 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { allowsLocalCompatibilityRequest } from "@/lib/localCompatibility";
 import axios from "axios";
-import https from "https";
+import { compatibilityUpstream, readBoundedJson } from "@/lib/compatibilityUpstream";
+import { resolvableSourceUrl } from "@/lib/mediaPolicy";
 
 export const runtime = "nodejs";
-
-const agent = new https.Agent({
-  ciphers: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256",
-  honorCipherOrder: true,
-  minVersion: "TLSv1.2",
-});
 
 interface CacheEntry {
   ok: boolean;
@@ -32,16 +27,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Local compatibility routes are disabled." }, { status: 403 });
   }
   try {
-    const { url, method, headers, body } = await req.json();
-    if (!url) {
-      return NextResponse.json({ error: "Missing url" }, { status: 400 });
+    const { url, method, headers, body } = await readBoundedJson(req, 1_100_000) as {
+      url?: string; method?: string; headers?: Record<string, string>; body?: string;
+    };
+    const target = resolvableSourceUrl(url, { allowHttp: true });
+    if (!target) {
+      return NextResponse.json({ error: "Invalid proxy URL" }, { status: 400 });
     }
 
     const reqMethod = (method || "GET").toUpperCase();
 
     // Check memory cache for GET requests
     const cacheKey = `${reqMethod}_${url}_${JSON.stringify(headers || {})}`;
-    if (reqMethod === "GET") {
+    const cacheable = reqMethod === "GET" && !Object.keys(headers || {}).some((name) => /cookie|authorization|token|key/i.test(name));
+    if (cacheable) {
       const cached = proxyCache.get(cacheKey);
       const now = Date.now();
       if (cached && cached.expiresAt > now) {
@@ -106,11 +105,11 @@ export async function POST(req: NextRequest) {
 
     // Perform request using axios + custom httpsAgent (Chrome TLS ciphers)
     const response = await axios({
-      url,
+      ...compatibilityUpstream,
+      url: target.href,
       method: reqMethod as any,
       headers: headersToSend,
       data: body || undefined,
-      httpsAgent: agent,
       validateStatus: () => true, // Don't throw on error status codes
       responseType: "text",
     });
@@ -139,7 +138,7 @@ export async function POST(req: NextRequest) {
     const ok = response.status >= 200 && response.status < 300;
 
     // Store in cache
-    if (reqMethod === "GET") {
+    if (cacheable && !setCookies.length && responseBody.length < 131_072) {
       if (proxyCache.size >= MAX_CACHE_ENTRIES) {
         const now = Date.now();
         for (const [key, val] of proxyCache.entries()) {
@@ -157,7 +156,7 @@ export async function POST(req: NextRequest) {
         ok,
         status: response.status,
         statusText: response.statusText || "",
-        url,
+        url: target.href,
         headers: responseHeaders,
         body: responseBody,
         setCookies,
@@ -170,7 +169,7 @@ export async function POST(req: NextRequest) {
         ok,
         status: response.status,
         statusText: response.statusText || "",
-        url,
+        url: target.href,
         headers: responseHeaders,
         body: responseBody,
         setCookies,

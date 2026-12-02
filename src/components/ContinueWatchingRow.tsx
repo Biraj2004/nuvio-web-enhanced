@@ -1,83 +1,25 @@
 "use client";
 
+import { playerRoute } from "@/lib/playerRoute";
+
 import React, { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { getWatchProgress, WatchProgress, syncWatchProgressFromCloud } from "@/lib/watchProgress";
 import { getLocalPlaybackSettings } from "@/lib/playbackSettings";
+import { getLibraryScope } from "@/lib/library";
+import { getWatchedRows, isResumeHidden, subscribeWatched } from "@/lib/watchedHistory";
 import { TMDB_IMAGE_W500, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { extractYear } from "@/lib/searchUtils";
 import MediaPosterCard from "./MediaPosterCard";
 import StreamPickerModal from "./StreamPickerModal";
 import { StreamItem } from "@/lib/addonService";
 
-let isHydrated = false;
-let cachedEnrichedItems: any[] = [];
-let cachedProfileId = "1";
+let cachedEnrichedItems: { scope: string; items: any[] } | undefined;
 const tmdbResolutionCache = new Map<string, any>();
 
-if (typeof window !== "undefined") {
-  window.addEventListener("nuvio:profile-changed", () => {
-    cachedEnrichedItems = [];
-    isHydrated = false;
-  });
-}
-
-function getInitialProgress(): WatchProgress[] {
-  if (typeof window === "undefined") return [];
+function readCloudProgress(): any[] {
   try {
-    // 1. Get local progress
-    let local = getWatchProgress();
-    const settings = getLocalPlaybackSettings();
-    if (!settings.localWatchHistoryEnabled) {
-      local = local.filter(p => !String(p.id).startsWith("local_"));
-    }
-
-    // 2. Get cloud progress
-    let cloudData: any[] = [];
-    const profileIdStr = localStorage.getItem("nuvio_active_profile_id") || "1";
-    const cloudStr = localStorage.getItem(`nuvio_cloud_progress_${profileIdStr}`);
-    if (cloudStr) cloudData = JSON.parse(cloudStr);
-
-    const cloudProgress: WatchProgress[] = cloudData.map((c: any) => ({
-      id: c.content_id,
-      type: c.content_type === "series" ? "tv" : c.content_type,
-      title: "Stream",
-      poster: "",
-      season: c.season || undefined,
-      episode: c.episode || undefined,
-      currentTime: c.position / 1000,
-      duration: c.duration / 1000,
-      updatedAt: c.last_watched
-    }));
-
-    const allProgress = [...local, ...cloudProgress];
-
-    const getWeight = (p: any) => {
-      // Base weight is the timestamp so recent items always win.
-      // However, if it's a TV show missing season/episode data (from a bug), penalize it heavily.
-      let weight = p.updatedAt;
-      if ((p.type === "tv" || p.type === "series") && (p.season === undefined || p.episode === undefined)) {
-        weight -= 1000000000000; // Heavy penalty
-      }
-      return weight;
-    };
-
-    const uniqueMap = new Map<string, WatchProgress>();
-    for (const p of allProgress) {
-      const idStr = String(p.id);
-      if (!uniqueMap.has(idStr)) {
-        uniqueMap.set(idStr, p);
-      } else {
-        const existing = uniqueMap.get(idStr)!;
-        if (getWeight(p) > getWeight(existing)) {
-          uniqueMap.set(idStr, p);
-        }
-      }
-    }
-
-    const uniqueProgress = Array.from(uniqueMap.values());
-    uniqueProgress.sort((a, b) => b.updatedAt - a.updatedAt);
-    return uniqueProgress;
+    return JSON.parse(localStorage.getItem(`nuvio_cloud_progress_${getLibraryScope()}`) || "[]");
   } catch {
     return [];
   }
@@ -85,24 +27,18 @@ function getInitialProgress(): WatchProgress[] {
 
 export default function ContinueWatchingRow({ first }: { first?: boolean }) {
   const router = useRouter();
-  const [items, setItems] = useState<WatchProgress[]>(() => {
-    if (typeof window !== "undefined" && isHydrated) {
-      return getInitialProgress();
-    }
-    return [];
-  });
-  const [enrichedItems, setEnrichedItems] = useState<any[]>(() => {
-    if (typeof window !== "undefined" && isHydrated) {
-      return cachedEnrichedItems;
-    }
-    return [];
-  });
+  const [enrichedItems, setEnrichedItems] = useState<any[]>(() =>
+    cachedEnrichedItems && cachedEnrichedItems.scope === getLibraryScope() ? cachedEnrichedItems.items : [],
+  );
   const [picker, setPicker] = useState<WatchProgress | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    isHydrated = true;
-    async function loadData() {
+    let request = 0;
+    async function loadData(pull = true) {
+      const sequence = ++request;
+      const scope = getLibraryScope();
+      if (!scope) return;
       // 1. Get local progress
       let local = getWatchProgress();
       const settings = getLocalPlaybackSettings();
@@ -110,12 +46,9 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
         local = local.filter(p => !String(p.id).startsWith("local_"));
       }
 
-      // 2. Get cloud progress directly from APIs
-      let cloudData: any[] = [];
-      try {
-        const data = await syncWatchProgressFromCloud();
-        if (data) cloudData = data;
-      } catch (e) { }
+      const cloudData = (pull ? await syncWatchProgressFromCloud() : undefined) ?? readCloudProgress();
+      if (sequence !== request || scope !== getLibraryScope()) return;
+      const watched = getWatchedRows();
 
       const cloudProgress: WatchProgress[] = cloudData.map((c: any) => ({
         id: c.content_id,
@@ -130,7 +63,9 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
       }));
 
       // Merge and sort by most recently watched (default fallback)
-      const allProgress = [...local, ...cloudProgress];
+      const allProgress = [...local, ...cloudProgress].filter((item) =>
+        !isResumeHidden(item.id, item.type, item.updatedAt, item.season, item.episode, undefined, watched));
+
 
       // Helper to get sort weight for an item (prefers higher season/episode)
       const getWeight = (p: any) => {
@@ -144,7 +79,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
       // First pass deduplication: group by raw ID and pick the one with max weight
       const uniqueMap = new Map<string, WatchProgress>();
       for (const p of allProgress) {
-        const idStr = String(p.id);
+        const idStr = `${p.type === "movie" ? "movie" : "series"}:${p.id}:${p.season ?? ""}:${p.episode ?? ""}`;
         if (!uniqueMap.has(idStr)) {
           uniqueMap.set(idStr, p);
         } else {
@@ -159,7 +94,6 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
       uniqueProgress.sort((a, b) => b.updatedAt - a.updatedAt);
 
       if (uniqueProgress.length > 0) {
-        setItems(uniqueProgress);
 
         // Fetch details from TMDB to get images
         const enriched = await Promise.all(uniqueProgress.map(async (p) => {
@@ -216,7 +150,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
           }
 
           const tmdbType = p.type === "series" ? "tv" : p.type;
-          const rawId = String(p.id).startsWith("tt") ? String(p.id) : `tmdb:${p.id}`;
+          const rawId = /^(?:tt|tmdb:)/.test(String(p.id)) ? String(p.id) : `tmdb:${p.id}`;
           const movie = await resolveStremioIdToMovie(rawId, tmdbType);
           const resVal = { tmdbData: movie, tmdbId: movie?.id };
           tmdbResolutionCache.set(cacheKey, resVal);
@@ -230,8 +164,11 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
       // Group by resolved TMDB ID and again pick max weight.
       const finalMap = new Map<string, any>();
 
+      if (sequence !== request || scope !== getLibraryScope()) return;
       for (const item of enriched) {
-        const resolvedId = String(item.tmdbData?.id || item.id);
+        if (isResumeHidden(item.id, item.type, item.updatedAt, item.season, item.episode,
+          item.tmdbData?.id == null ? undefined : String(item.tmdbData.id), watched)) continue;
+        const resolvedId = `${item.type === "movie" ? "movie" : "series"}:${item.tmdbData?.id || item.id}`;
         if (!finalMap.has(resolvedId)) {
           finalMap.set(resolvedId, item);
         } else {
@@ -244,25 +181,34 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
 
       const finalItems = Array.from(finalMap.values());
       finalItems.sort((a, b) => b.updatedAt - a.updatedAt);
-      cachedEnrichedItems = finalItems;
+      cachedEnrichedItems = { scope, items: finalItems };
       setEnrichedItems(finalItems);
     } else {
-      setItems([]);
+      cachedEnrichedItems = { scope, items: [] };
       setEnrichedItems([]);
-      cachedEnrichedItems = [];
     }
   }
-  
-  loadData();
-  
+
+  void loadData();
+
   const handleProfileChange = () => {
-    setItems([]);
     setEnrichedItems([]);
-    loadData();
+    void loadData();
   };
-  
+  const reloadCached = () => {
+    if (cachedEnrichedItems?.scope !== getLibraryScope()) setEnrichedItems([]);
+    void loadData(false);
+  };
+  const stopWatching = subscribeWatched(reloadCached);
+
   window.addEventListener("nuvio:profile-changed", handleProfileChange);
-  return () => window.removeEventListener("nuvio:profile-changed", handleProfileChange);
+  window.addEventListener("nuvio:watch-progress-updated", reloadCached);
+  return () => {
+    request++;
+    stopWatching();
+    window.removeEventListener("nuvio:profile-changed", handleProfileChange);
+    window.removeEventListener("nuvio:watch-progress-updated", reloadCached);
+  };
   }, []);
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -287,7 +233,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
     };
   }, [enrichedItems]);
 
-  if (items.length === 0) return null;
+  if (enrichedItems.length === 0) return null;
 
   const scrollLeft = () => rowRef.current?.scrollBy({ left: -600, behavior: "smooth" });
   const scrollRight = () => rowRef.current?.scrollBy({ left: 600, behavior: "smooth" });
@@ -304,7 +250,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
           if (key) {
             const link = await requestTorboxLink(key, torrentId, fileId);
             if (link) {
-              window.location.href = `/player?id=${item.id}&type=${item.type}&url=${encodeURIComponent(link)}`;
+              window.location.href = playerRoute(`/player?id=${item.id}&type=${item.type}&url=${encodeURIComponent(link)}`);
               return;
             }
           }
@@ -328,7 +274,7 @@ export default function ContinueWatchingRow({ first }: { first?: boolean }) {
       try { sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl); } catch { /* ignore */ }
     }
     setPicker(null);
-    window.location.href = route;
+    window.location.href = playerRoute(route);
   };
 
   return (

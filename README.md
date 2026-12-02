@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://nuvio-web-enhanced-rho.vercel.app/"><img src="https://img.shields.io/badge/Live_Demo-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo on Vercel" /></a>
-  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-16.2-111111?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js 16.2" /></a>
+  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-16.4-111111?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js 16.4" /></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19.2-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React 19.2" /></a>
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5" /></a>
   <a href="https://tailwindcss.com/"><img src="https://img.shields.io/badge/Tailwind_CSS-4-0F172A?style=for-the-badge&logo=tailwindcss&logoColor=38BDF8" alt="Tailwind CSS 4" /></a>
@@ -68,7 +68,8 @@
 - **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
 - **External Player Handoff:** Pauses and mutes browser playback cleanly before handing off title, resume position, subtitles, and supported headers to `mpv`, `VLC`, `PotPlayer`, `IINA`, or system playlists (with optional loopback Windows native handoff).
 - **Offline-First Library Sync:** Writes library updates immediately to browser `IndexedDB` (`dexie`) per account/profile and queues signed-in edits for transactional Supabase sync; TorBox Cloud files are browsed separately.
-- **Hardened Media Relay, Cross-OS Playback & CORS Companion:** [`/api/resolve`](docs/PLAYBACK_COMPATIBILITY.md) unwraps multi-hop add-on redirects (including legacy `http://` add-on URLs blocked by HTTPS mixed-content rules) to HTTPS CDNs with strict DNS/SSRF validation. Same-origin `/api/streamProxy` validates approved debrid/CDN hosts (`NUVIO_MEDIA_HOSTS`), emits `Cross-Origin-Resource-Policy: cross-origin` for `COEP`-isolated Safari/iOS/iPadOS and Chromium tabs, supports >8 GiB 4K byte-range streaming (`HEAD`/`206`), strips credential headers, and keeps any TorBox CDN link that embeds an account token strictly server-side behind a SHA-256-keyed relay cache so tokens never reach browser JS, links, or logs. Pairs optionally with [Nuvio CORS Unlocker](NuvioCorsExtension/README.md) (`.zip` packages on [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)) for direct CDN playback with `OPTIONS` preflight, `Location`, and range-header support on desktop Chromium browsers.
+- **Media relay and CORS companion:** The [media resolver](docs/PLAYBACK_COMPATIBILITY.md) unwraps add-on redirects to HTTPS. The relay validates upstream destinations, preserves byte-range streaming, filters active content, and uses encrypted browser-bound tickets when a TorBox link embeds an account token. The optional [Nuvio CORS Unlocker](NuvioCorsExtension/README.md) supports direct CDN playback on desktop Chromium. Download it from [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases).
+- **Isolated scraper runtime:** Installed scraper code and settings layouts run in a browser sandbox. See the [security policy](SECURITY.md) and [local compatibility setup](docs/DEPLOYMENT.md#trusted-localhost-integrations).
 - **Optional Trakt OAuth Integration:** Server-side OAuth code exchange via `/api/trakt/oauth` keeping `TRAKT_CLIENT_SECRET` out of browser bundles.
 
 ---
@@ -77,7 +78,7 @@
 
 | Layer | Technology |
 | --- | --- |
-| Framework | Next.js `16.2.11` (App Router, Turbopack), React `19.2.4`, TypeScript `5` |
+| Framework | Next.js `16.4.6` (App Router, Turbopack), React `19.2.4`, TypeScript `5` |
 | Styling | Tailwind CSS `4`, `lucide-react` |
 | Backend & Local State | `@supabase/ssr`, `@supabase/supabase-js`, `dexie` (IndexedDB) |
 | Media Playback | `movi-player`, `shaka-player`, `hls.js`, `playsvideo` |

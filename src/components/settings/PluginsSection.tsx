@@ -55,7 +55,7 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
         }
       });
 
-    const current = loadScraperSettings(scraper.id);
+    const current = loadScraperSettings(repoUrl, scraper.id);
     setSettings(current || {});
 
     return () => {
@@ -64,7 +64,7 @@ function ScraperSettingsModal({ repoUrl, scraper, onClose }: SettingsModalProps)
   }, [repoUrl, scraper]);
 
   const handleSave = () => {
-    saveScraperSettings(scraper.id, settings);
+    saveScraperSettings(repoUrl, scraper.id, settings);
     onClose();
   };
 

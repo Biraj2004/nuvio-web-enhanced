@@ -1,5 +1,7 @@
 "use client";
 
+import { playerRoute } from "@/lib/playerRoute";
+
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -69,7 +71,7 @@ export default function TorboxLibrary() {
     const link = await requestTorboxLink(apiKey, item.id, fileId);
     setResolving(null);
     if (link) {
-      window.location.href = `/player?id=torbox_${item.id}_${fileId}&type=movie&url=${encodeURIComponent(link)}`;
+      window.location.href = playerRoute(`/player?id=torbox_${item.id}_${fileId}&type=movie&url=${encodeURIComponent(link)}`);
     } else {
       setError("Could not resolve a download link for this file.");
     }

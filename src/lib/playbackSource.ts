@@ -47,7 +47,8 @@ async function probeDirectSource(url: string, signal: AbortSignal, inspectStatus
 }
 
 export function playbackRelayUrl(url: string, headers?: string | null) {
-  const params = new URLSearchParams({ url });
+  const params = url.startsWith("/api/streamProxy?")
+    ? new URLSearchParams(url.slice("/api/streamProxy?".length)) : new URLSearchParams({ url });
   if (headers) {
     try {
       const safe: Record<string, string> = {};
@@ -59,6 +60,16 @@ export function playbackRelayUrl(url: string, headers?: string | null) {
     } catch { /* malformed source headers are optional */ }
   }
   return "/api/streamProxy?" + params.toString();
+}
+
+export function requestPlaybackResolution(url: string, signal: AbortSignal) {
+  return fetch("/api/resolve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ url, playback: true }),
+    signal,
+  });
 }
 
 export async function selectPlaybackSource(url: string, options: SourceOptions) {
@@ -79,7 +90,7 @@ export async function selectPlaybackSource(url: string, options: SourceOptions) 
   }
   options.signal.throwIfAborted();
   try {
-    const result = await fetch("/api/resolve?" + new URLSearchParams({ url }), { signal: options.signal });
+    const result = await requestPlaybackResolution(url, options.signal);
     if (!result.ok) {
       if (!isTorBoxTicket && !isHttpOnly && await probeDirectSource(url, options.signal) === "readable") return url;
       if (result.status === 404 || result.status === 410) {
@@ -90,12 +101,12 @@ export async function selectPlaybackSource(url: string, options: SourceOptions) 
       }
       return url;
     }
-    const payload = (await result.json()) as { url?: unknown; relayRequired?: unknown };
-    if (payload.relayRequired) {
+    const payload = (await result.json()) as { url?: unknown; relayUrl?: unknown };
+    if (typeof payload.relayUrl === "string" && payload.relayUrl.startsWith("/api/streamProxy?")) {
       if (!options.relayEnabled) {
         throw new Error("This stream requires the same-origin media relay to protect your provider token.");
       }
-      return playbackRelayUrl(url, options.headers);
+      return playbackRelayUrl(payload.relayUrl, options.headers);
     }
     const resolved = payload.url;
     if (typeof resolved !== "string" || !resolved.startsWith("https://")) return url;

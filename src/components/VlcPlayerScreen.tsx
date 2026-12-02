@@ -1,5 +1,9 @@
 "use client";
 
+import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
+
+import { requestPlaybackResolution } from "@/lib/playbackSource";
+
 import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -629,7 +633,7 @@ export default function VlcPlayerScreen() {
 
   const rawMovieId = searchParams.get("id");
   const mediaType = searchParams.get("type");
-  const streamUrl = searchParams.get("url");
+  const { url: streamUrl } = readPlayerSource(searchParams);
   const season = searchParams.get("s");
   const episode = searchParams.get("e");
   const streamHash = searchParams.get("hash");
@@ -748,9 +752,13 @@ export default function VlcPlayerScreen() {
 
       // Step 2: server-side resolve (handles TorBox/debrid CORS blocks)
       try {
-        const resolverRes = await fetch(`/api/resolve?url=${encodeURIComponent(decoded)}`);
+        const resolverRes = await requestPlaybackResolution(decoded, AbortSignal.timeout(20_000));
         if (resolverRes.ok) {
           const data = await resolverRes.json();
+          if (typeof data.relayUrl === "string" && data.relayUrl.startsWith("/api/streamProxy?")) {
+            setResolvedSrc(window.location.origin + data.relayUrl);
+            return;
+          }
           if (data.url && typeof data.url === "string" && data.url.startsWith("http")) {
             setResolvedSrc(data.url);
             return;
@@ -1058,6 +1066,7 @@ export default function VlcPlayerScreen() {
         const meta = tmdbMetaRef.current;
         saveWatchProgress({
           id: meta?.imdbId || movieId,
+          tmdbId: movieId,
           type: mediaType,
           title: meta?.title || "Stream",
           poster: meta?.backdrop || "",
@@ -1495,7 +1504,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
       const u = encodeURIComponent(stream.url);
       window.location.replace(
-        `/player?id=${movieId}&type=${mediaType}&url=${u}&s=${nextEpisode.season}&e=${nextEpisode.episode}`
+        playerRoute(`/player?id=${movieId}&type=${mediaType}&url=${u}&s=${nextEpisode.season}&e=${nextEpisode.episode}`)
       );
     } catch (err) {
       console.error("playNextEpisode failed", err);
@@ -2591,7 +2600,7 @@ EventDump: ${JSON.stringify(collected)}`;
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ok */ }
-            window.location.replace(route);
+            window.location.replace(playerRoute(route));
             setShowStreamPicker(false);
             setStreamPickerSeason(null);
             setStreamPickerEpisode(null);

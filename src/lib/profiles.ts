@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { handleInvalidTokenError } from "./useAuth";
+import { deviceStorageKey } from "./deviceStorage";
 
 /**
  * Profile system mirrored from NuvioMobile (ProfileRepository).
@@ -262,20 +263,12 @@ export async function updateProfile(
 }
 
 export async function deleteProfile(profileIndex: number): Promise<boolean> {
-  // Update local cache first
-  if (typeof window !== "undefined") {
-    try {
-      const cached = localStorage.getItem("nuvio_profiles_cache");
-      if (cached) {
-        const list: NuvioProfile[] = JSON.parse(cached);
-        const filtered = list.filter((p) => p.profile_index !== profileIndex);
-        localStorage.setItem("nuvio_profiles_cache", JSON.stringify(filtered));
-      }
-    } catch {}
-  }
-
   try {
     const { data: { session } } = await supabase.auth.getSession();
+    const { getLibraryScope } = await import("./library");
+    const owner = session?.user.id ?? "guest";
+    if (getLibraryScope() !== `${owner}:${getActiveProfileId()}`) return false;
+    if (getActiveProfileId() === profileIndex) setActiveProfileId(1);
     if (session) {
       const { error } = await supabase.rpc("sync_delete_profile_data", { p_profile_id: profileIndex });
       if (error) {
@@ -283,7 +276,25 @@ export async function deleteProfile(profileIndex: number): Promise<boolean> {
         return false;
       }
     }
-    if (getActiveProfileId() === profileIndex) setActiveProfileId(1);
+    const scope = `${owner}:${profileIndex}`;
+    const { db } = await import("./db");
+    if (db) {
+      await db.transaction("rw", db.librarySnapshots, db.watchedSnapshots, async () => {
+        await db.librarySnapshots.delete(scope);
+        await db.watchedSnapshots.delete(scope);
+      });
+    }
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(deviceStorageKey("nuvio_watch_progress", scope, profileIndex)!);
+      localStorage.removeItem(`nuvio_cloud_progress_${scope}`);
+      if (getLibraryScope() === `${owner}:${getActiveProfileId()}`) {
+        const cached = localStorage.getItem("nuvio_profiles_cache");
+        if (cached) {
+          const list: NuvioProfile[] = JSON.parse(cached);
+          localStorage.setItem("nuvio_profiles_cache", JSON.stringify(list.filter((p) => p.profile_index !== profileIndex)));
+        }
+      }
+    }
     return true;
   } catch (e) {
     console.error("deleteProfile failed", e);

@@ -14,6 +14,9 @@ export const TRAKT_AUTHORIZE_URL = "https://trakt.tv/oauth/authorize";
 export const TRAKT_CLIENT_ID = config.traktClientId;
 export const TRAKT_REDIRECT_URI = config.traktRedirectUri;
 
+import { getLibraryScope } from "./library";
+import { deviceStorageKey } from "./deviceStorage";
+
 const STATE_KEY = "nuvio_trakt_oauth_state";
 const AUTH_KEY = "nuvio_trakt_auth";
 
@@ -47,17 +50,18 @@ function requestTraktOAuth(action: "exchange" | "refresh" | "revoke", value: str
 export function loadTraktAuth(): TraktAuthState | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(AUTH_KEY);
+    const key = deviceStorageKey(AUTH_KEY, getLibraryScope());
+    const raw = key ? localStorage.getItem(key) : null;
     return raw ? (JSON.parse(raw) as TraktAuthState) : null;
   } catch {
     return null;
   }
 }
 
-function saveTraktAuth(state: TraktAuthState | null) {
-  if (typeof window === "undefined") return;
-  if (state) localStorage.setItem(AUTH_KEY, JSON.stringify(state));
-  else localStorage.removeItem(AUTH_KEY);
+function saveTraktAuth(state: TraktAuthState | null, key: string | null) {
+  if (typeof window === "undefined" || !key) return;
+  if (state) localStorage.setItem(key, JSON.stringify(state));
+  else localStorage.removeItem(key);
 }
 
 export function isTraktConnected(): boolean {
@@ -72,7 +76,8 @@ function generateState(): string {
 /** Build the authorize URL and stash the CSRF state for callback validation. */
 export function beginTraktAuth(): string {
   const state = generateState();
-  if (typeof window !== "undefined") localStorage.setItem(STATE_KEY, state);
+  const key = deviceStorageKey(STATE_KEY, getLibraryScope());
+  if (typeof window !== "undefined" && key) localStorage.setItem(key, state);
   const params = new URLSearchParams({
     response_type: "code",
     client_id: TRAKT_CLIENT_ID,
@@ -92,17 +97,21 @@ interface TraktTokenResponse {
 
 /** Exchange the authorization code for tokens (called from the callback page). */
 export async function completeTraktAuth(code: string, returnedState: string | null): Promise<boolean> {
+  const scope = getLibraryScope();
+  const authKey = deviceStorageKey(AUTH_KEY, scope);
+  const stateKey = deviceStorageKey(STATE_KEY, scope);
+  if (!authKey || !stateKey) return false;
   if (typeof window !== "undefined") {
-    const expected = localStorage.getItem(STATE_KEY);
+    const expected = localStorage.getItem(stateKey);
     if (!expected || expected !== returnedState) {
       console.error("Trakt OAuth state mismatch");
       return false;
     }
-    localStorage.removeItem(STATE_KEY);
+    localStorage.removeItem(stateKey);
   }
   try {
     const res = await requestTraktOAuth("exchange", code);
-    if (!res.ok) return false;
+    if (!res.ok || authKey !== deviceStorageKey(AUTH_KEY, getLibraryScope())) return false;
     const token = (await res.json()) as TraktTokenResponse;
     saveTraktAuth({
       accessToken: token.access_token,
@@ -110,7 +119,7 @@ export async function completeTraktAuth(code: string, returnedState: string | nu
       tokenType: token.token_type,
       createdAt: token.created_at,
       expiresIn: token.expires_in,
-    });
+    }, authKey);
     await refreshTraktUserSettings();
     return true;
   } catch (e) {
@@ -125,11 +134,11 @@ function isExpiringOrExpired(state: TraktAuthState): boolean {
   return now >= expiresAt - 60;
 }
 
-async function refreshTokenIfNeeded(state: TraktAuthState): Promise<TraktAuthState | null> {
+async function refreshTokenIfNeeded(state: TraktAuthState, key: string): Promise<TraktAuthState | null> {
   if (!isExpiringOrExpired(state)) return state;
   try {
     const res = await requestTraktOAuth("refresh", state.refreshToken);
-    if (!res.ok) return null;
+    if (!res.ok || key !== deviceStorageKey(AUTH_KEY, getLibraryScope())) return null;
     const token = (await res.json()) as TraktTokenResponse;
     const next: TraktAuthState = {
       ...state,
@@ -139,7 +148,7 @@ async function refreshTokenIfNeeded(state: TraktAuthState): Promise<TraktAuthSta
       createdAt: token.created_at,
       expiresIn: token.expires_in,
     };
-    saveTraktAuth(next);
+    saveTraktAuth(next, key);
     return next;
   } catch (e) {
     console.error("Trakt token refresh failed", e);
@@ -148,10 +157,11 @@ async function refreshTokenIfNeeded(state: TraktAuthState): Promise<TraktAuthSta
 }
 
 export async function authorizedTraktHeaders(): Promise<Record<string, string> | null> {
+  const key = deviceStorageKey(AUTH_KEY, getLibraryScope());
   let state = loadTraktAuth();
-  if (!state?.accessToken) return null;
-  state = await refreshTokenIfNeeded(state);
-  if (!state) return null;
+  if (!key || !state?.accessToken) return null;
+  state = await refreshTokenIfNeeded(state, key);
+  if (!state || key !== deviceStorageKey(AUTH_KEY, getLibraryScope())) return null;
   return {
     "trakt-api-version": "2",
     "trakt-api-key": TRAKT_CLIENT_ID,
@@ -160,16 +170,17 @@ export async function authorizedTraktHeaders(): Promise<Record<string, string> |
 }
 
 export async function refreshTraktUserSettings(): Promise<string | null> {
+  const key = deviceStorageKey(AUTH_KEY, getLibraryScope());
   const headers = await authorizedTraktHeaders();
   if (!headers) return null;
   try {
     const res = await fetch(`${TRAKT_API_URL}/users/settings`, { headers });
-    if (!res.ok) return null;
+    if (!res.ok || key !== deviceStorageKey(AUTH_KEY, getLibraryScope())) return null;
     const data = await res.json();
     const username = data?.user?.username;
     const state = loadTraktAuth();
     if (state && username) {
-      saveTraktAuth({ ...state, username });
+      saveTraktAuth({ ...state, username }, key);
     }
     return username || null;
   } catch {
@@ -178,13 +189,14 @@ export async function refreshTraktUserSettings(): Promise<string | null> {
 }
 
 export async function disconnectTrakt(): Promise<void> {
+  const key = deviceStorageKey(AUTH_KEY, getLibraryScope());
   const state = loadTraktAuth();
+  saveTraktAuth(null, key);
   if (state?.accessToken) {
     try {
       await requestTraktOAuth("revoke", state.accessToken);
     } catch { /* ignore */ }
   }
-  saveTraktAuth(null);
 }
 
 /** Scrobble start/stop. ids should contain at least imdb or tmdb. */

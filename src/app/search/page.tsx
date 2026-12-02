@@ -1,5 +1,7 @@
 "use client";
 
+import { playerRoute } from "@/lib/playerRoute";
+
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Sidebar from "@/components/Sidebar";
 import MovieModal from "@/components/MovieModal";
@@ -583,7 +585,7 @@ export default function SearchPage() {
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ignore */ }
-            window.location.href = route;
+            window.location.href = playerRoute(route);
           }}
         />
       )}

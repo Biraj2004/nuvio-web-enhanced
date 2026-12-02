@@ -32,8 +32,9 @@ type SettingsCategory = (typeof CATEGORIES)[number]["id"];
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { displayName } = useAuth();
-  const { activeProfile } = useProfiles();
+  const { displayName, user } = useAuth();
+  const { activeProfile, activeProfileId } = useProfiles();
+  const scope = `${user?.id ?? "guest"}:${activeProfileId}`;
   const [active, setActive] = useState<SettingsCategory>("profiles");
   const details = useRef<HTMLElement>(null);
   const categoryNav = useRef<HTMLElement>(null);
@@ -167,14 +168,14 @@ export default function SettingsScreen() {
             />
 
             {active === "profiles" && <ProfilesSection />}
-            {active === "addons" && <AddonsSection />}
-            {active === "plugins" && <PluginsSection />}
+            {active === "addons" && <AddonsSection key={scope} />}
+            {active === "plugins" && <PluginsSection key={scope} />}
             {active === "collections" && <CollectionsSection />}
-            {active === "integrations" && <IntegrationsSection />}
+            {active === "integrations" && <IntegrationsSection key={user?.id} />}
 
             {active === "playback" && <PlaybackSection key={activeProfile?.profile_index} />}
 
-            {active === "advanced" && <AdvancedSection />}
+            {active === "advanced" && <AdvancedSection key={scope} />}
 
             {/* Footer */}
             <div className="mt-16 text-center text-[#555] text-xs flex flex-col items-center gap-1">

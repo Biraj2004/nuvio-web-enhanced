@@ -3,14 +3,17 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { completeTraktAuth } from "@/lib/trakt";
+import { useAuth } from "@/lib/useAuth";
 
 function TraktCallbackInner() {
   const router = useRouter();
   const params = useSearchParams();
+  const { loading } = useAuth();
   const [status, setStatus] = useState<"working" | "ok" | "error">("working");
   const attemptedCode = useRef<string | null>(null);
 
   useEffect(() => {
+    if (loading) return;
     const code = params.get("code");
     const state = params.get("state");
     const error = params.get("error");
@@ -24,7 +27,7 @@ function TraktCallbackInner() {
       setStatus(ok ? "ok" : "error");
       if (ok) setTimeout(() => router.replace("/settings"), 1200);
     });
-  }, [params, router]);
+  }, [loading, params, router]);
 
   return (
     <div className="min-h-dvh bg-[#0d0d0d] flex flex-col items-center justify-center gap-4 text-center px-6">

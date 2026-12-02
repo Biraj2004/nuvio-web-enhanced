@@ -1,16 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { allowsLocalCompatibilityRequest } from "@/lib/localCompatibility";
 import axios from "axios";
-import https from "https";
+import { compatibilityUpstream, readBoundedJson } from "@/lib/compatibilityUpstream";
+import { resolvableSourceUrl } from "@/lib/mediaPolicy";
 
 export const runtime = "nodejs";
-
-const agent = new https.Agent({
-  ciphers:
-    "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256",
-  honorCipherOrder: true,
-  minVersion: "TLSv1.2",
-});
 
 const forbiddenHeaders = new Set([
   "host",
@@ -67,12 +61,14 @@ async function executeOne(req: BulkRequest): Promise<BulkResponse> {
   });
 
   try {
+    const target = resolvableSourceUrl(url, { allowHttp: true });
+    if (!target) throw new Error("Invalid proxy URL");
     const response = await axios({
-      url,
+      ...compatibilityUpstream,
+      url: target.href,
       method: reqMethod as any,
       headers: headersToSend,
       data: body || undefined,
-      httpsAgent: agent,
       validateStatus: () => true,
       responseType: "text",
     });
@@ -121,9 +117,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Local compatibility routes are disabled." }, { status: 403 });
   }
   try {
-    const { requests } = await req.json();
+    const { requests } = await readBoundedJson(req, 2_097_152) as { requests?: BulkRequest[] };
 
-    if (!Array.isArray(requests) || requests.length === 0) {
+    if (!Array.isArray(requests) || requests.length === 0 || requests.length > 32) {
       return NextResponse.json({ error: "Missing or empty requests array" }, { status: 400 });
     }
 

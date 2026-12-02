@@ -7,6 +7,9 @@
  * and generally work; if a CORS error occurs the caller surfaces it to the user.
  */
 
+import { getLibraryScope } from "./library";
+import { deviceStorageKey } from "./deviceStorage";
+
 const KEY_STORAGE = "nuvio_torbox_api_key";
 
 export interface TorboxFile {
@@ -29,13 +32,16 @@ export interface TorboxItem {
 
 export function getTorboxApiKey(): string {
   if (typeof window === "undefined") return "";
-  return localStorage.getItem(KEY_STORAGE) || "";
+  const storageKey = deviceStorageKey(KEY_STORAGE, getLibraryScope());
+  return storageKey ? localStorage.getItem(storageKey) || "" : "";
 }
 
 export function setTorboxApiKey(key: string) {
   if (typeof window === "undefined") return;
-  if (key.trim()) localStorage.setItem(KEY_STORAGE, key.trim());
-  else localStorage.removeItem(KEY_STORAGE);
+  const storageKey = deviceStorageKey(KEY_STORAGE, getLibraryScope());
+  if (!storageKey) return;
+  if (key.trim()) localStorage.setItem(storageKey, key.trim());
+  else localStorage.removeItem(storageKey);
 }
 
 function authHeaders(apiKey: string): HeadersInit {

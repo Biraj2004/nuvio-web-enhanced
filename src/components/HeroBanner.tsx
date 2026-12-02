@@ -1,5 +1,7 @@
 "use client";
 
+import { playerRoute } from "@/lib/playerRoute";
+
 import React, { useState, useEffect } from "react";
 import { TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
@@ -224,7 +226,7 @@ export default function HeroBanner() {
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ok */ }
-            window.location.href = route;
+            window.location.href = playerRoute(route);
           }}
         />
       )}
