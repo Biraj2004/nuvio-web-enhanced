@@ -268,3 +268,16 @@ input:-webkit-autofill:active {
 .group:hover .card-hover-overlay {
   opacity: 1;
 }
+
+/* Cap-to-baseline optical centering for the Nuvio wordmark beside NuvioIcon */
+.nuvio-wordmark {
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
+}
+
+@supports not (text-box-trim: trim-both) {
+  .nuvio-wordmark {
+    transform: translateY(-0.06em);
+  }
+}

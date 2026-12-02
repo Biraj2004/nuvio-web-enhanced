@@ -63,8 +63,14 @@ export default function Home() {
       {/* Top bar */}
       <header className="flex items-center justify-between px-6 sm:px-10 py-5">
         <div className="flex items-center gap-2.5">
-          <NuvioIcon size={32} withBackground className="rounded-xl shadow-lg" />
-          <span className="text-2xl font-black tracking-tight text-white">Nuvio</span>
+          <NuvioIcon
+            size={30}
+            withBackground
+            className="shrink-0 rounded-[7px] drop-shadow-[0_6px_16px_rgba(0,0,0,0.55)]"
+          />
+          <span className="nuvio-wordmark text-2xl font-black tracking-tight text-white">
+            Nuvio
+          </span>
         </div>
         <div className="flex items-center gap-3">
           {!loading && isAuthenticated ? (

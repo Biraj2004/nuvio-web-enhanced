@@ -166,12 +166,18 @@ export default function AuthScreen() {
 
       <div className="relative z-10 w-full max-w-md">
         {/* Logo */}
-        <div className="text-center mb-6">
-          <div className="flex items-center justify-center gap-3 mb-2">
-            <NuvioIcon size={46} withBackground className="rounded-2xl shadow-xl" />
-            <h1 className="text-5xl font-black tracking-tight text-white">Nuvio</h1>
+        <div className="flex flex-col items-center text-center mb-6">
+          <div className="flex items-center justify-center gap-3.5">
+            <NuvioIcon
+              size={42}
+              withBackground
+              className="shrink-0 rounded-[10px] drop-shadow-[0_10px_24px_rgba(0,0,0,0.65)]"
+            />
+            <h1 className="nuvio-wordmark text-5xl font-black tracking-tight text-white">
+              Nuvio
+            </h1>
           </div>
-          <p className="text-[#888] text-sm">Stream anything. Everywhere.</p>
+          <p className="text-[#888] text-sm mt-3">Stream anything. Everywhere.</p>
         </div>
 
         {/* Card */}
