@@ -1,9 +1,12 @@
 "use client";
 
-import { isProviderStatusMedia, playbackRelayUrl, PROVIDER_STATUS_MESSAGE, selectPlaybackSource } from "@/lib/playbackSource";
+import { isProviderStatusMedia, playbackRelayUrl, PROVIDER_STATUS_MESSAGE, resolveExternalTicket, selectPlaybackSource } from "@/lib/playbackSource";
+import { observeBrowserPlayerFailure, readPlaybackEntry, releaseBrowserMedia, writePlaybackEntry, type PlaybackEntry } from "@/lib/playbackLifecycle";
+import { usePlaybackPageActivity } from "@/lib/usePlaybackPageActivity";
+import ExternalPlaybackNotice from "./ExternalPlaybackNotice";
 import { PlayerStatsButton, PlayerStatsPanel, usePlayerStats } from "./PlayerStats";
 
-import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
+import React, { useRef, useState, useEffect, useCallback, useEffectEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { fetchExternalIds, fetchNextEpisode, fetchTvDetails, fetchTvSeason, NextEpisodeMeta } from "@/lib/tmdb";
@@ -22,7 +25,6 @@ import {
   getDefaultExternalPlayer,
   getAlwaysExternalPlayer,
   openConfiguredExternalPlayer,
-  prepareExternalPlayerHandoff,
   extractDirectStreamUrl,
   getExternalRequestHeaders,
 } from "@/lib/externalPlayer";
@@ -281,7 +283,7 @@ function isLanguageMatch(trackLang: string, trackLabel: string, pref: string) {
   return languageMatchesPreference(trackLang, pref) || languageMatchesPreference(trackLabel, pref);
 }
 
-const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: string, onInit: (p: any) => void }) => {
+const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit, onFailure }: { resolvedSrc: string, onInit: (player: HTMLElement) => () => void, onFailure: (message: string) => void }) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<any>(null);
   const [moviReady, setMoviReady] = useState(false);
@@ -300,19 +302,22 @@ const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: st
     if (!player) {
       wrapperRef.current.innerHTML = `<movi-player class="w-full h-full object-contain" playsinline="true" fallback="native"></movi-player>`;
       player = wrapperRef.current.querySelector("movi-player") as any;
-      playerRef.current = player;
-      onInit(player);
     }
+    playerRef.current = player;
+    const disconnect = onInit(player);
 
     // Wait for movi-player definition to load
     ensureMoviPlayerLoaded().then(() => {
       if (!cancelled) {
         setMoviReady(true);
       }
+    }).catch(() => {
+      if (!cancelled) onFailure("Could not load the browser player.");
     });
 
     return () => {
       cancelled = true;
+      disconnect();
       if (player) {
         try {
           if (player.player && typeof player.player.destroy === "function") {
@@ -331,7 +336,7 @@ const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: st
         }
       }
     };
-  }, [onInit]);
+  }, [onInit, onFailure]);
 
   // Phase 2: Set/update src only AFTER the custom element is fully upgraded.
   // This guarantees movi-player's attributeChangedCallback processes the src
@@ -354,7 +359,8 @@ const MoviPlayerWrapper = React.memo(({ resolvedSrc, onInit }: { resolvedSrc: st
     } else if (!resolvedSrc) {
       player.style.display = "none";
     }
-  }, [resolvedSrc, moviReady]);
+    return observeBrowserPlayerFailure(player, onFailure);
+  }, [resolvedSrc, moviReady, onFailure]);
 
   return (
     <div
@@ -745,6 +751,12 @@ export default function MoviPlayerScreen() {
 
   // External player picker
   const externalLaunchPending = useRef(false);
+  const handoffRequest = useRef<AbortController | null>(null);
+  const browserRequest = useRef<AbortController | null>(null);
+  const [entry, setEntry] = useState<PlaybackEntry | null>(null);
+  const [handoffStatus, setHandoffStatus] = useState<string | null>(null);
+  const [openingExternal, setOpeningExternal] = useState(false);
+  const parkedPosition = useRef<{ selection: string; time: number } | null>(null);
 
   // Fullscreen
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -767,6 +779,64 @@ export default function MoviPlayerScreen() {
   const season = searchParams.get("s");
   const episode = searchParams.get("e");
   const streamHash = searchParams.get("hash");
+  const selection = JSON.stringify([rawMovieId, season, episode, streamUrl]);
+  const currentEntry = entry?.selection === selection ? entry : null;
+  const mode = currentEntry?.mode;
+  const browserRequested = mode === "browser";
+
+  function updateEntry(next: PlaybackEntry) {
+    if (next.mode !== "browser") writePlaybackEntry(next);
+    setEntry(next);
+  }
+
+  const playerReadyRef = useRef(false);
+  const tracksSettledRef = useRef(false);
+  const autoplayScheduledRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function parkBrowserPlayback() {
+    browserRequest.current?.abort();
+    const captured = releaseBrowserMedia(videoRef);
+    if (captured !== undefined) parkedPosition.current = { selection, time: captured };
+    if (autoplayScheduledRef.current !== null) clearTimeout(autoplayScheduledRef.current);
+    autoplayScheduledRef.current = null;
+    autoplayTriggeredRef.current = false;
+    playerReadyRef.current = false;
+    tracksSettledRef.current = false;
+    hasResumedRef.current = false;
+    setResolvedSrc("");
+    setIsPlaying(false);
+    setIsBuffering(false);
+    return parkedPosition.current?.selection === selection ? parkedPosition.current.time : currentEntry?.position;
+  }
+
+  const pageActive = usePlaybackPageActivity((leaving) => {
+    if (browserRequested) {
+      const position = parkBrowserPlayback();
+      if (leaving || userPaused) updateEntry({ selection, mode: "paused", position });
+    }
+    if (leaving && externalLaunchPending.current) {
+      handoffRequest.current?.abort();
+      externalLaunchPending.current = false;
+      setOpeningExternal(false);
+      setHandoffStatus("External player request interrupted. You can try again.");
+    }
+  });
+
+  useEffect(() => {
+    setEntry(readPlaybackEntry(selection, Boolean(streamUrl) && getAlwaysExternalPlayer()));
+    setHandoffStatus(null);
+    setOpeningExternal(false);
+    setPlayerError(null);
+    return () => {
+      handoffRequest.current?.abort();
+      externalLaunchPending.current = false;
+    };
+  }, [selection, streamUrl]);
+
+  useEffect(() => {
+    // Browser playback belongs to this document. A restored history entry waits for Resume.
+    if (currentEntry?.mode === "browser") writePlaybackEntry({ ...currentEntry, mode: "paused" });
+  }, [currentEntry]);
 
   const [resolvedTmdbId, setResolvedTmdbId] = useState<number | null>(null);
   // Strip any "tmdb:" prefix — e.g. "tmdb:12345" → "12345"
@@ -845,7 +915,7 @@ export default function MoviPlayerScreen() {
   // --------------------------------------------------------------------------------
   const lastResolvedUrl = useRef<string | null>(null);
   useEffect(() => {
-    if (!streamUrl) {
+    if (!streamUrl || !pageActive || !browserRequested) {
       setResolvedSrc("");
       lastResolvedUrl.current = null;
       return;
@@ -854,6 +924,7 @@ export default function MoviPlayerScreen() {
     setResolvedSrc("");
     setPlayerError(null);
     const controller = new AbortController();
+    browserRequest.current = controller;
     void selectPlaybackSource(streamUrl, {
       headers: streamHeadersStr,
       preferRelay: forceProxy,
@@ -864,12 +935,15 @@ export default function MoviPlayerScreen() {
     }).catch((error) => {
       if (!controller.signal.aborted) setPlayerError(error instanceof Error ? error.message : "This media source could not be opened.");
     });
-    return () => controller.abort();
-  }, [streamUrl, streamHeadersStr, forceProxy, streamProxyEnabled, sourceRetry]);
+    return () => {
+      controller.abort();
+      if (browserRequest.current === controller) browserRequest.current = null;
+    };
+  }, [streamUrl, streamHeadersStr, forceProxy, streamProxyEnabled, sourceRetry, browserRequested, pageActive]);
 
   const lastFetchedSubsId = useRef<string | null>(null);
   useEffect(() => {
-    if (!movieId || !mediaType) return;
+    if (!movieId || !mediaType || !browserRequested || !pageActive) return;
     const isSeries = mediaType === "series" || mediaType === "tv" || season;
     const fetchId = isSeries ? `${movieId}:${season}:${episode}` : movieId;
 
@@ -901,7 +975,7 @@ export default function MoviPlayerScreen() {
       }
     }
     loadSubtitles();
-  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, episode, streamHash]);
+  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, episode, streamHash, browserRequested, pageActive]);
 
   // Load skip intervals exactly once per episode
   const lastFetchedSkipsId = useRef<string | null>(null);
@@ -1072,10 +1146,6 @@ export default function MoviPlayerScreen() {
   // Autoplay coordination: play only after BOTH the player is ready AND tracks
   // have been configured (or we've confirmed there are no tracks to configure).
   // This prevents the corrective-seek in trackschange from interrupting play().
-  const playerReadyRef = useRef(false);
-  const tracksSettledRef = useRef(false);
-  const autoplayScheduledRef = useRef<any>(null);
-
   // Called from both 'ready' and 'trackschange'. Fires play() only when both
   // signals have arrived, OR as a 600ms fallback if trackschange never fires
   // (some streams have no tracks at all).
@@ -1097,7 +1167,7 @@ export default function MoviPlayerScreen() {
     }
 
     // Both ready + tracks settled: cancel any pending fallback and play.
-    clearTimeout(autoplayScheduledRef.current);
+      if (autoplayScheduledRef.current !== null) clearTimeout(autoplayScheduledRef.current);
     autoplayScheduledRef.current = null;
 
     if (autoplayTriggeredRef.current || userPausedRef.current) return;
@@ -1112,13 +1182,17 @@ export default function MoviPlayerScreen() {
         if (typeof video.muted !== 'undefined') video.muted = true;
         if (video.player && typeof video.player.setMuted === 'function') video.player.setMuted(true);
         setTimeout(() => {
-          if (!userPausedRef.current) typeof video.play === 'function' && video.play();
+          if (videoRef.current === video && !userPausedRef.current) typeof video.play === 'function' && video.play();
         }, 100);
       };
 
       // Determine the resume position (use cached value if cloud sync already resolved).
       let resumeTime = 0;
-      if (!hasResumedRef.current && rawMovieId) {
+      if (parkedPosition.current?.selection === selection) {
+        resumeTime = parkedPosition.current.time;
+        parkedPosition.current = null;
+        hasResumedRef.current = true;
+      } else if (!hasResumedRef.current && rawMovieId) {
         if (resumeTimeResolvedRef.current) {
           resumeTime = resumeTimeRef.current;
         } else {
@@ -1141,13 +1215,14 @@ export default function MoviPlayerScreen() {
       // Retry-seek loop: poll until the player reaches a stable state, then
       // apply the resume seek. The player's internal first-play seek(0) runs
       // async and would override a synchronous seek, so we wait for it to finish.
-      if (resumeTime > 5) {
+      if (resumeTime > 0) {
         // Pause immediately so we don't blast 0:00 audio while preparing to seek
         if (typeof video.pause === 'function') video.pause();
 
         const targetTime = resumeTime;
         let attempts = 0;
         const trySeek = () => {
+          if (videoRef.current !== video) return;
           if (userPausedRef.current || attempts >= 30) {
             if (!userPausedRef.current && typeof video.play === 'function') video.play().catch(() => { });
             return;
@@ -1233,6 +1308,7 @@ export default function MoviPlayerScreen() {
     else if (state === 'paused' || state === 'ended') {
       setIsPlaying(false);
       setIsBuffering(false);
+      if (userPausedRef.current) queueMicrotask(() => video.player?.stopPauseBuffering?.());
     }
     else if (state === 'buffering' || state === 'seeking' || state === 'loading') { setIsBuffering(true); }
     else if (state === 'ready') {
@@ -1656,12 +1732,9 @@ EventDump: ${JSON.stringify(collected)}`;
   const stableTimeUpdate = useCallback(() => onTimeUpdateRef.current?.(), []);
   const stableError = useCallback((e: any) => onPlayerErrorRef.current?.(e), []);
 
-  // Attach strictly once to the player element
-  const playerListenersAttached = useRef(false);
-  useEffect(() => {
-    const player = videoRef.current;
-    if (!player || playerListenersAttached.current) return;
-    playerListenersAttached.current = true;
+  const initBrowserPlayer = useCallback((player: HTMLElement) => {
+    videoRef.current = player;
+    applySubtitleStyleToPlayer(player, subtitleStyleRef.current);
 
     player.addEventListener("timeupdate", stableTimeUpdate);
     player.addEventListener("loadedmetadata", stableTimeUpdate);
@@ -1675,9 +1748,9 @@ EventDump: ${JSON.stringify(collected)}`;
       player.removeEventListener("statechange", stableStateChange);
       player.removeEventListener("trackschange", stableTracksChange);
       player.removeEventListener("error", stableError);
-      playerListenersAttached.current = false;
+      if (videoRef.current === player) videoRef.current = null;
     };
-  }, [resolvedSrc, stableTimeUpdate, stableStateChange, stableTracksChange, stableError]);
+  }, [stableTimeUpdate, stableStateChange, stableTracksChange, stableError]);
 
 
   // --------------------------------------------------------------------------------
@@ -1826,11 +1899,6 @@ EventDump: ${JSON.stringify(collected)}`;
   const userPausedRef = useRef(false);
   useEffect(() => { userPausedRef.current = userPaused; }, [userPaused]);
 
-  useEffect(() => {
-    // Reset on new stream
-    userPausedRef.current = false;
-  }, [resolvedSrc]);
-
   // Redundant autoplay effect removed. Autoplay is now managed via the stable statechange listener for 100% reliability.
 
   // Reflect playback rate on the player.
@@ -1872,7 +1940,7 @@ EventDump: ${JSON.stringify(collected)}`;
     // Reset autoplay coordination gates for the new stream
     playerReadyRef.current = false;
     tracksSettledRef.current = false;
-    clearTimeout(autoplayScheduledRef.current);
+    if (autoplayScheduledRef.current !== null) clearTimeout(autoplayScheduledRef.current);
     autoplayScheduledRef.current = null;
 
     // Clear out refs so tracks change events trigger correctly for new streams
@@ -1924,12 +1992,10 @@ EventDump: ${JSON.stringify(collected)}`;
   }, [isPlaying, openMenu]);
 
   const statsControls = usePlayerStats(containerRef, resetControlsTimeout);
-  const controlsVisible = showControls || statsControls.open;
-
-  useEffect(() => { if (!isPlaying) setShowControls(true); }, [isPlaying]);
+  const controlsVisible = !isPlaying || showControls || statsControls.open;
 
   const canPausePlayback = isPlaying || (isBuffering && !userPaused);
-  const togglePlay = () => {
+  const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video || !resolvedSrc) return;
 
@@ -1940,7 +2006,7 @@ EventDump: ${JSON.stringify(collected)}`;
     } else if (typeof video.play === 'function') {
       void video.play()?.catch(() => {});
     }
-  };
+  }, [canPausePlayback, resolvedSrc]);
 
   const handleUnmute = useCallback(() => {
     setMutedByAutoplay(false);
@@ -2446,7 +2512,7 @@ EventDump: ${JSON.stringify(collected)}`;
   }, [duration, isMuted, volume, togglePlay, toggleFullscreen, togglePip, showOsd, resetControlsTimeout, nextEpisode, nextSearching, playNextEpisode]);
 
   // External player metadata & launch logic
-  const externalMediaMeta = useMemo<ExternalPlayerMediaMeta>(() => {
+  function getExternalMediaMeta(): ExternalPlayerMediaMeta {
     const cleanTitle = tmdbMetaRef.current?.title
       ? `${tmdbMetaRef.current.title}${season && episode ? ` S${season}E${episode}` : ""}`
       : "Stream";
@@ -2467,78 +2533,67 @@ EventDump: ${JSON.stringify(collected)}`;
       subtitleUrl: subUrl,
       requestHeaders: getExternalRequestHeaders(streamHeadersStr),
     };
-  }, [resolvedSrc, streamUrl, streamHeadersStr, currentTime, duration, activeExternalSub, addonSubtitles, season, episode]);
+  }
 
-  const wasPlayingBeforeHiddenRef = useRef(false);
-  const handleOpenExternally = useCallback(async () => {
-    if (!externalMediaMeta.url || externalLaunchPending.current) return;
+  async function handleOpenExternally() {
+    if (!streamUrl || externalLaunchPending.current) return;
+    const externalMediaMeta = getExternalMediaMeta();
+    const previous = readPlaybackEntry(selection, getAlwaysExternalPlayer());
+    const attempt = new AbortController();
+    handoffRequest.current = attempt;
     externalLaunchPending.current = true;
+    const id = previous.handoffId ?? crypto.randomUUID();
+    const position = parkBrowserPlayback() ?? getResumeTime(
+      movieId ?? "", mediaType || "movie", season ? Number(season) : undefined,
+      episode ? Number(episode) : undefined, tmdbMetaRef.current?.imdbId,
+    );
+    updateEntry({ selection, mode: "external", handoffId: id, position });
+    userPausedRef.current = true;
+    setUserPaused(true);
+    setIsMuted(true);
+    setMutedByAutoplay(false);
+    setPlayerError(null);
+    setOpeningExternal(true);
+    const player = getDefaultExternalPlayer();
+    setHandoffStatus(player === "system" ? "Opening your default player…" : `Opening ${player}…`);
+
     try {
-      wasPlayingBeforeHiddenRef.current = false;
-      userPausedRef.current = true;
-      setUserPaused(true);
-      setIsPlaying(false);
-      setIsBuffering(false);
-      setIsMuted(true);
-      setMutedByAutoplay(false);
-      const handoff = prepareExternalPlayerHandoff(externalMediaMeta, videoRef.current);
-      const result = await openConfiguredExternalPlayer(getDefaultExternalPlayer(), handoff);
-      showOsd(result.message);
+      const url = externalMediaMeta.url || await resolveExternalTicket(streamUrl, attempt.signal);
+      const result = await openConfiguredExternalPlayer(player, {
+        ...externalMediaMeta, url, currentTime: position,
+      }, { id, retry: Boolean(previous.handoffId), signal: attempt.signal });
+      if (!attempt.signal.aborted) setHandoffStatus(result.message);
+    } catch (error) {
+      if (!attempt.signal.aborted) setHandoffStatus(error instanceof Error ? error.message : "Could not open the external player.");
     } finally {
-      externalLaunchPending.current = false;
+      if (handoffRequest.current === attempt) {
+        externalLaunchPending.current = false;
+        if (!attempt.signal.aborted) setOpeningExternal(false);
+      }
     }
-  }, [externalMediaMeta, showOsd]);
+  }
 
-  const autoLaunchedExternalRef = useRef<string | null>(null);
+  const openAutomatically = useEffectEvent(handleOpenExternally);
   useEffect(() => {
-    if (typeof resolvedSrc !== "string" || !externalMediaMeta.url ||
-      autoLaunchedExternalRef.current === resolvedSrc || !getAlwaysExternalPlayer()) return;
-    autoLaunchedExternalRef.current = resolvedSrc;
-    void handleOpenExternally();
-  }, [resolvedSrc, externalMediaMeta.url, handleOpenExternally]);
+    if (pageActive && mode === "automatic" && readPlaybackEntry(selection, true).mode === "automatic") {
+      void openAutomatically();
+    }
+  }, [mode, pageActive, selection]);
 
-  // Pause playback and halt active network buffering when tab is hidden (switched tabs / minimized)
-  // Resumes automatically when user returns to the tab.
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      const video = videoRef.current;
-      if (!video) return;
+  function playInBrowser() {
+    handoffRequest.current?.abort();
+    setOpeningExternal(false);
+    if (currentEntry?.position !== undefined) parkedPosition.current = { selection, time: currentEntry.position };
+    updateEntry({ ...currentEntry, selection, mode: "browser" });
+    setUserPaused(false);
+    setPlayerError(null);
+    setSourceRetry((attempt) => attempt + 1);
+  }
 
-      if (document.hidden) {
-        // Tab is hidden / user switched away
-        if (isPlayingRef.current && !userPausedRef.current) {
-          wasPlayingBeforeHiddenRef.current = true;
-          if (typeof video.pause === "function") video.pause();
-        }
-      } else {
-        // Tab is visible again / user returned
-        if (wasPlayingBeforeHiddenRef.current) {
-          wasPlayingBeforeHiddenRef.current = false;
-          if (!userPausedRef.current && typeof video.play === "function") {
-            video.play().catch(() => {});
-          }
-        }
-      }
-    };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, []);
-
-  // Complete teardown on unmount — drops active network range requests and frees memory
-  useEffect(() => {
-    return () => {
-      const video = videoRef.current;
-      if (video) {
-        try {
-          if (typeof video.pause === "function") video.pause();
-          if ("src" in video) video.src = "";
-          if (typeof video.unload === "function") video.unload();
-          else if (typeof video.destroy === "function") video.destroy();
-          if (typeof video.load === "function") video.load();
-        } catch (_) {}
-      }
-    };
+  const handleBrowserPlayerFailure = useCallback((message: string) => {
+    setIsBuffering(false);
+    setIsPlaying(false);
+    setPlayerError(message);
   }, []);
 
   const handleAudioChange = (id: number) => {
@@ -2693,15 +2748,9 @@ EventDump: ${JSON.stringify(collected)}`;
         height: '100dvh',
       }}
     >
-      <MoviPlayerWrapper
-        key="movi-wrapper"
-        resolvedSrc={resolvedSrc}
-        onInit={useCallback((p: any) => {
-          videoRef.current = p;
-          // Apply persisted subtitle style immediately after player element is created
-          applySubtitleStyleToPlayer(p, subtitleStyleRef.current);
-        }, [])}
-      />
+      {pageActive && browserRequested && resolvedSrc && !playerError && (
+        <MoviPlayerWrapper resolvedSrc={resolvedSrc} onInit={initBrowserPlayer} onFailure={handleBrowserPlayerFailure} />
+      )}
 
       {/* Transparent Click Catcher for Middle of Screen (z-10) */}
       <div
@@ -2739,10 +2788,27 @@ EventDump: ${JSON.stringify(collected)}`;
       )}
 
       {/* States */}
-      {!resolvedSrc && !playerError && (
+      {browserRequested && pageActive && !resolvedSrc && !playerError && (
         <div className="absolute inset-0 flex flex-col items-center justify-center text-white/50 z-10 pointer-events-none">
           <div className="w-12 h-12 border-4 border-white/20 border-t-white rounded-full animate-spin mb-4" />
           <p>Resolving stream source...</p>
+        </div>
+      )}
+
+      {(mode === "external" || mode === "automatic") && (
+        <ExternalPlaybackNotice
+          status={handoffStatus ?? "Open this stream in your selected desktop player, or play it in this browser."}
+          pending={openingExternal || mode === "automatic"}
+          onOpen={() => { void handleOpenExternally(); }}
+          onBrowser={playInBrowser}
+        />
+      )}
+
+      {mode === "paused" && pageActive && (
+        <div className="absolute inset-0 z-30 grid place-items-center pointer-events-none">
+          <button type="button" onClick={playInBrowser} className="pointer-events-auto nuvio-press rounded-xl bg-white px-5 py-3 text-sm font-semibold text-black">
+            <span>Resume in browser</span>
+          </button>
         </div>
       )}
 
@@ -2775,7 +2841,8 @@ EventDump: ${JSON.stringify(collected)}`;
             {movieId && (
               <button onClick={() => setShowStreamPicker(true)} className="nuvio-press px-5 py-2.5 bg-white text-black font-semibold rounded-xl">Switch stream</button>
             )}
-            <button onClick={() => setSourceRetry((attempt) => attempt + 1)} className="nuvio-press px-5 py-2.5 border border-white/20 bg-white/10 text-white font-semibold rounded-xl">Retry source</button>
+            <button onClick={() => { parkBrowserPlayback(); playInBrowser(); }} className="nuvio-press px-5 py-2.5 border border-white/20 bg-white/10 text-white font-semibold rounded-xl">Retry source</button>
+            {streamUrl && <button onClick={() => { void handleOpenExternally(); }} className="nuvio-press rounded-xl border border-white/20 bg-white/10 px-5 py-2.5 font-semibold text-white">Open in external player</button>}
           </div>
         </div>
       )}
@@ -3360,7 +3427,7 @@ EventDump: ${JSON.stringify(collected)}`;
               {/* Open externally */}
               <button
                 onClick={handleOpenExternally}
-                disabled={!externalMediaMeta.url}
+                disabled={!streamUrl || openingExternal}
                 className="w-10 h-10 flex items-center justify-center text-white/80 hover:text-white transition-colors bg-white/10 hover:bg-white/20 rounded-lg disabled:opacity-50 cursor-pointer"
                 title="Open in default external player"
               >

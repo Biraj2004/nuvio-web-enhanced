@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildM3UContent, buildPlayerArguments, buildPlayerProtocolUrl, extractDirectStreamUrl, prepareExternalPlayerHandoff } from '../src/lib/externalPlayer.ts';
+import { buildM3UContent, buildPlayerArguments, buildPlayerProtocolUrl, buildWindowedMpvArguments, extractDirectStreamUrl, prepareExternalPlayerHandoff } from '../src/lib/externalPlayer.ts';
 
 const source = 'https://media.example/video.mp4?signature=a%2Bb%2520c';
 const relay = '/api/streamProxy?' + new URLSearchParams({ url: source });
@@ -51,4 +51,12 @@ test('VLC playlist keeps its supported request context and cannot inject playlis
   const args = buildPlayerArguments('vlc', meta);
   assert.equal(args[0], source);
   assert.ok(args.includes(':http-referrer=https://media.example/'));
+});
+
+test('the local launcher opens an mpv window immediately with exactly one media input', () => {
+  const args = buildWindowedMpvArguments(meta);
+  assert.ok(args.includes('--force-window=immediate'));
+  assert.ok(args.includes('--idle=yes'));
+  assert.equal(args.filter(arg => arg === source).length, 1);
+  assert.deepEqual(args.slice(-2), ['--', source]);
 });

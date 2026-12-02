@@ -6,6 +6,7 @@ type SourceOptions = {
 };
 
 const torrentioResolver = /^https:\/\/torrentio\.strem\.fun\/resolve\//i;
+const torBoxTicket = /^https:\/\/api\.torbox\.app\/v1\/api\/(?:webdl|torrents|usenet)\/requestdl(?:\?|$)/i;
 const statusClipMaxBytes = 256 * 1024;
 
 export const PROVIDER_STATUS_MESSAGE =
@@ -70,7 +71,7 @@ export async function selectPlaybackSource(url: string, options: SourceOptions) 
     throw new Error(PROVIDER_STATUS_MESSAGE);
   }
   if (!options.relayEnabled) return url;
-  const isTorBoxTicket = /^https:\/\/api\.torbox\.app\/v1\/api\/(?:webdl|torrents|usenet)\/requestdl(?:\?|$)/i.test(url);
+  const isTorBoxTicket = torBoxTicket.test(url);
   if (!options.preferRelay && !isTorBoxTicket) {
     if ((direct ?? await probeDirectSource(url, options.signal)) === "readable" || canUseNativeUrl(url)) return url;
   }
@@ -88,7 +89,21 @@ export async function selectPlaybackSource(url: string, options: SourceOptions) 
     if (!options.preferRelay && resolved !== url && await probeDirectSource(resolved, options.signal) === "readable") return resolved;
     return playbackRelayUrl(resolved, options.headers);
   } catch (error) {
+    options.signal.throwIfAborted();
     if (isTorBoxTicket) throw error;
     return url;
   }
+}
+
+export async function resolveExternalTicket(url: string, signal: AbortSignal) {
+  if (!torBoxTicket.test(url)) return url;
+  const response = await fetch("/api/resolve?" + new URLSearchParams({ url }), {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  });
+  if (!response.ok) throw new Error("TorBox did not provide a playable link. Retry or switch streams.");
+  const resolved = (await response.json()).url;
+  if (typeof resolved !== "string" || !resolved.startsWith("https://") || torBoxTicket.test(resolved)) {
+    throw new Error("TorBox did not provide a playable link. Retry or switch streams.");
+  }
+  return resolved;
 }

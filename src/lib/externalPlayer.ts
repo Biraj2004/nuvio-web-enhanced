@@ -101,7 +101,8 @@ export function getDefaultExternalPlayer(): ExternalPlayerId {
 export async function openConfiguredExternalPlayer(
   player: ExternalPlayerId,
   meta: ExternalPlayerMediaMeta,
-): Promise<{ success: boolean; message: string; delivery?: "protocol" | "playlist" }> {
+  attempt?: { id: string; retry: boolean; signal: AbortSignal },
+): Promise<{ success: boolean; message: string; delivery?: "native" | "protocol" | "playlist" }> {
   const selected = player === "chooser" ? "system" : player;
   const url = extractDirectStreamUrl(meta.url);
   if (!url) return { success: false, message: "A playable stream URL is required." };
@@ -112,10 +113,15 @@ export async function openConfiguredExternalPlayer(
       const response = await fetch("/api/externalPlayer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...meta, url, player: selected }),
-        signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({ ...meta, url, player: selected, handoffId: attempt?.id, retry: attempt?.retry }),
+        signal: attempt ? AbortSignal.any([attempt.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
       });
-      if (response.ok) return { success: true, message: `Opening ${selected === "system" ? "your default player" : selected}.` };
+      if (response.ok) return {
+        success: true, delivery: "native",
+        message: selected === "system"
+          ? "Windows received the playlist. Check your default player for playback."
+          : `${selected} opened. Check the app for playback.`,
+      };
       if (response.status !== 403) {
         const { error } = await response.json();
         return { success: false, message: error || "Windows could not open the player." };
@@ -125,7 +131,11 @@ export async function openConfiguredExternalPlayer(
     }
   }
 
-  if (selected === "mpv") return launchExternalPlayer("mpv", { url });
+  if (attempt?.signal.aborted) return { success: false, message: "Opening the player was cancelled." };
+  if (selected === "mpv") {
+    const result = launchExternalPlayer("mpv", { url });
+    return result.success ? { ...result, message: "Sent the stream to the registered mpv handler. Check mpv for playback." } : result;
+  }
   if (selected === "vlc" && getClientOS() === "windows") {
     return { success: false, message: "VLC direct opening requires the Windows local launcher." };
   }
@@ -322,6 +332,10 @@ export function buildPlayerArguments(player: "mpv" | "vlc", meta: ExternalPlayer
     return [url, ...flags];
   }
   return [...flags, "--", url];
+}
+
+export function buildWindowedMpvArguments(meta: ExternalPlayerMediaMeta) {
+  return ["--force-window=immediate", "--idle=yes", ...buildPlayerArguments("mpv", meta)];
 }
 
 export function buildPlayerCommandLine(player: "mpv" | "vlc", meta: ExternalPlayerMediaMeta) {
