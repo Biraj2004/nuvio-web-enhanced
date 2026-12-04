@@ -16,6 +16,8 @@ Search cards and title details identify movies with an amber **Movie** badge and
 
 Title matching ignores case, punctuation, and Latin accent marks. It supports non-Latin titles. Episode numbers match by equality, so `12` never includes episode `120`. A query that specifies another season returns no match until you select that season.
 
+After scrolling roughly one dialog height, an up arrow appears beside **Close**. Use it to return to the top of the details. It hides as you approach the top, respects reduced motion, and keeps the selected season and episode filter in place.
+
 ## Rendering and privacy
 
 The episode finder uses the existing title metadata. An add-on series uses the add-on roster by default. A TMDB-native series loads its selected season through the existing metadata route. See [deployment configuration](DEPLOYMENT.md#configure-services).

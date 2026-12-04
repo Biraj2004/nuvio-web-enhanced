@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTvDetails, fetchTvSeason, fetchExternalIds } from "@/lib/tmdb";
 import StreamPickerModal from "./StreamPickerModal";
 import EpisodeList, { type EpisodeListItem } from "./EpisodeList";
+import DetailsScrollTop from "./DetailsScrollTop";
 import WatchedControl from "./WatchedControl";
 import { StreamItem } from "@/lib/addonService";
 import { config } from "@/lib/config";
@@ -350,11 +351,12 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
         className={`nuvio-dialog-height slide-up relative bg-[#1a1a1a] rounded-2xl w-full max-w-3xl overflow-x-hidden overflow-y-auto overscroll-contain scroll-pt-16 shadow-2xl ${showStreamPicker ? 'hidden' : ''}`}
         style={{ overscrollBehavior: "contain" }}
       >
-        <div className="pointer-events-none sticky top-0 z-40 h-0">
+        <div className="nuvio-title-actions pointer-events-none sticky top-0 z-40 h-0">
+          <DetailsScrollTop scrollRoot={detailsPanel} />
           <button
             onClick={onClose}
             aria-label="Close title details"
-            className="absolute top-3 right-3 z-10 flex size-11 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-sm pointer-events-auto hover:border-(--nuvio-accent)/70 hover:bg-[color-mix(in_oklab,var(--nuvio-accent)_50%,black)] transition-colors motion-reduce:transition-none"
+            className="absolute top-3 end-3 z-10 flex size-11 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-sm pointer-events-auto hover:border-(--nuvio-accent)/70 hover:bg-[color-mix(in_oklab,var(--nuvio-accent)_50%,black)] transition-colors motion-reduce:transition-none"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />

@@ -45,6 +45,19 @@
   --type-surface: var(--nuvio-type-series-bg);
 }
 
+@media (width < 40rem), (height < 28rem) {
+  .nuvio-title-actions:has([data-details-scroll-top])::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    height: 3.75rem;
+    background: var(--nuvio-bg-card);
+    border-bottom: 1px solid rgb(255 255 255 / 10%);
+    pointer-events: auto;
+  }
+}
+
 .nuvio-watched-button {
   --watched-ink: var(--nuvio-on-warm);
   --watched-highlight: var(--nuvio-focus);
