@@ -2,7 +2,7 @@
 
 The web players try direct browser playback first for ordinary HTTPS media URLs and automatically unwrap CORS-blocked or plaintext `http://` add-on URLs through [`/api/resolve`](DEPLOYMENT.md) and the same-origin [`/api/streamProxy`](DEPLOYMENT.md) relay when needed. Browser codec and container support, signed URL validity, subtitles, DRM, and provider restrictions still determine what can play. The optional [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md) extension only changes response headers for matching media requests in desktop Chromium browsers.
 
-Related documentation: [README](../README.md) · [Deployment configuration](DEPLOYMENT.md) · [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md) · [Security Policy](../SECURITY.md)
+Related documentation: [README](../README.md) · [Title details and episode search](TITLE_DETAILS.md) · [Deployment configuration](DEPLOYMENT.md) · [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md) · [Security Policy](../SECURITY.md)
 
 ## Configure the relay
 

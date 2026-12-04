@@ -1,6 +1,7 @@
 "use client";
 
-import { playerRoute } from "@/lib/playerRoute";
+import { findRecentAddonPlayback, playerRoute } from "@/lib/playerRoute";
+import { metadataImage } from "@/lib/addonMetadata";
 
 import React, { useEffect, useState, useRef } from "react";
 import { getWatchProgress, WatchProgress, syncWatchProgressFromCloud } from "@/lib/watchProgress";
@@ -171,8 +172,8 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
 
           const tmdbType = p.type === "series" ? "tv" : p.type;
           const rawId = /^(?:tt|tmdb:)/.test(String(p.id)) ? String(p.id) : `tmdb:${p.id}`;
-          const movie = await resolveStremioIdToMovie(rawId, tmdbType);
-          const resVal = { tmdbData: movie, tmdbId: movie?.id };
+          const movie = findRecentAddonPlayback(String(p.id), tmdbType) ?? await resolveStremioIdToMovie(rawId, tmdbType);
+          const resVal = { tmdbData: movie, tmdbId: movie?.addon?.tmdbId ?? (typeof movie?.id === "number" ? movie.id : undefined) };
           tmdbResolutionCache.set(cacheKey, resVal);
           return { ...p, ...resVal };
         } catch {
@@ -187,7 +188,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
       if (sequence !== request || scope !== getLibraryScope()) return;
       for (const item of enriched) {
         if (isResumeHidden(item.id, item.type, item.updatedAt, item.season, item.episode,
-          item.tmdbData?.id == null ? undefined : String(item.tmdbData.id), watched)) continue;
+          item.tmdbData?.addon || item.tmdbData?.id == null ? undefined : String(item.tmdbData.id), watched)) continue;
         const resolvedId = `${item.type === "movie" ? "movie" : "series"}:${item.tmdbData?.id || item.id}`;
         if (!finalMap.has(resolvedId)) {
           finalMap.set(resolvedId, item);
@@ -258,7 +259,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
   const scrollLeft = () => rowRef.current?.scrollBy({ left: -600, behavior: "smooth" });
   const scrollRight = () => rowRef.current?.scrollBy({ left: 600, behavior: "smooth" });
 
-  const handlePlay = async (item: WatchProgress) => {
+  const handlePlay = async (item: EnrichedWatchProgress) => {
     if (String(item.id).startsWith("torbox_")) {
       const parts = String(item.id).split("_");
       if (parts.length >= 3) {
@@ -289,12 +290,12 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
     if (stream.headers) {
       route += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
     }
-    if (picker.season && picker.episode) route += `&s=${picker.season}&e=${picker.episode}`;
+    if (picker.season != null && picker.episode != null) route += `&s=${picker.season}&e=${picker.episode}`;
     if (stream.addonUrl) {
       try { sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl); } catch { /* ignore */ }
     }
     setPicker(null);
-    window.location.href = playerRoute(route);
+    window.location.href = playerRoute(route, picker.tmdbData?.addon ? picker.tmdbData : undefined);
   };
 
   return (
@@ -309,9 +310,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
           >
             {enrichedItems.map((item) => {
               const data = item.tmdbData;
-              const imgSrc = data?.backdrop_path || data?.poster_path
-                ? `${TMDB_IMAGE_W500}${data.backdrop_path || data.poster_path}`
-                : null;
+              const imgSrc = metadataImage(data?.backdrop_path || data?.poster_path || item.poster, TMDB_IMAGE_W500);
 
               const isTorbox = String(item.id).startsWith("torbox_");
               const title_ = isTorbox
@@ -379,6 +378,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
 
       {picker && (
         <StreamPickerModal
+          metadata={picker.tmdbData?.addon ? picker.tmdbData : undefined}
           tmdbId={picker.tmdbId || parseInt(String(picker.id))}
           type={picker.type}
           season={picker.season}

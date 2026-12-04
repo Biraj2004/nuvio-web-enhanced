@@ -14,6 +14,7 @@ export interface WatchProgress {
   poster: string;    // Backdrop or poster URL from TMDB
   season?: number;
   episode?: number;
+  videoId?: string;
   episodeTitle?: string;   // Episode title for TV (shown on mobile continue watching)
   episodeThumbnail?: string; // TMDB still image for the episode
   currentTime: number;
@@ -107,9 +108,9 @@ export async function saveWatchProgress(progress: WatchProgress) {
 
     // video_id: mobile uses Stremio-style "{id}:{season}:{episode}" for TV.
     // This is what mobile keys its local metadata cache on for thumbnails.
-    const videoId = (isTv && progress.season != null && progress.episode != null)
+    const videoId = progress.videoId || ((isTv && progress.season != null && progress.episode != null)
       ? `${contentId}:${progress.season}:${progress.episode}`
-      : contentId;
+      : contentId);
 
     const progressKey = (progress.season !== undefined && progress.episode !== undefined)
       ? `${contentId}_s${progress.season}e${progress.episode}`

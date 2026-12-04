@@ -1,25 +1,31 @@
 import axios from "axios";
+import type { AddonTitleMetadata } from "./addonMetadata";
 
-export const TMDB_API_KEY = process.env.NEXT_PUBLIC_TMDB_API_KEY || "";
-export const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 export const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/original";
 export const TMDB_IMAGE_W500 = "https://image.tmdb.org/t/p/w500";
 
-export const tmdb = axios.create({
-  baseURL: TMDB_BASE_URL,
+export const tmdb = axios.create();
+tmdb.interceptors.request.use((request) => {
+  const [path, query] = (request.url || "").split("?", 2);
+  const params = new URLSearchParams(query);
+  params.set("provider", "tmdb");
+  params.set("path", path);
+  request.url = "/api/metadata?" + params.toString();
+  return request;
 });
 
 export const fetchTvDetails = async (id: number | string) => {
-  const res = await tmdb.get(`/tv/${id}?api_key=${TMDB_API_KEY}&language=en-US`);
+  const res = await tmdb.get(`/tv/${id}?language=en-US`);
   return res.data;
 };
 
 export const fetchTvSeason = async (tvId: number | string, seasonNumber: number) => {
-  const res = await tmdb.get(`/tv/${tvId}/season/${seasonNumber}?api_key=${TMDB_API_KEY}&language=en-US`);
+  const res = await tmdb.get(`/tv/${tvId}/season/${seasonNumber}?language=en-US`);
   return res.data;
 };
 
 export interface NextEpisodeMeta {
+  id?: string;
   season: number;
   episode: number;
   title: string;
@@ -87,7 +93,7 @@ export const fetchNextEpisode = async (
 };
 
 export const fetchExternalIds = async (id: number | string, type: "movie" | "tv", timeout?: number) => {
-  const res = await tmdb.get(`/${type}/${id}/external_ids?api_key=${TMDB_API_KEY}`, { timeout });
+  const res = await tmdb.get(`/${type}/${id}/external_ids`, { timeout });
   return res.data;
 };
 
@@ -120,7 +126,7 @@ export const resolveStremioIdToMovie = async (
       // IMDb id form: ttXXXXX -> /find
       const imdbMatch = id.match(/tt\d+/);
       if (imdbMatch) {
-        const res = await tmdb.get(`/find/${imdbMatch[0]}?api_key=${TMDB_API_KEY}&external_source=imdb_id`);
+        const res = await tmdb.get(`/find/${imdbMatch[0]}?external_source=imdb_id`);
         const movie = res.data?.movie_results?.[0];
         const tv = res.data?.tv_results?.[0];
         const chosen = normalizedType === "tv" ? (tv || movie) : (movie || tv);
@@ -132,7 +138,7 @@ export const resolveStremioIdToMovie = async (
       // TVDB id form: tvdb:12345 -> /find
       const tvdbMatch = id.match(/tvdb:(\d+)/i);
       if (tvdbMatch) {
-        const res = await tmdb.get(`/find/${tvdbMatch[1]}?api_key=${TMDB_API_KEY}&external_source=tvdb_id`);
+        const res = await tmdb.get(`/find/${tvdbMatch[1]}?external_source=tvdb_id`);
         const tv = res.data?.tv_results?.[0];
         const movie = res.data?.movie_results?.[0];
         const chosen = normalizedType === "tv" ? (tv || movie) : (movie || tv);
@@ -166,7 +172,7 @@ export const resolveStremioIdToMovie = async (
 
 const fetchTmdbAsMovie = async (tmdbId: number, type: "movie" | "tv"): Promise<TMDBMovie | null> => {
   try {
-    const res = await tmdb.get(`/${type}/${tmdbId}?api_key=${TMDB_API_KEY}&language=en-US`);
+    const res = await tmdb.get(`/${type}/${tmdbId}?language=en-US`);
     const d = res.data;
     return {
       id: d.id,
@@ -189,7 +195,7 @@ const fetchTmdbAsMovie = async (tmdbId: number, type: "movie" | "tv"): Promise<T
 
 export const searchTmdb = async (query: string, year?: string, type: "movie" | "tv" = "movie"): Promise<TMDBMovie | null> => {
   try {
-    let url = `/search/${type}?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}&language=en-US`;
+    let url = `/search/${type}?query=${encodeURIComponent(query)}&language=en-US`;
     if (year) {
       if (type === "movie") url += `&primary_release_year=${year}`;
       if (type === "tv") url += `&first_air_date_year=${year}`;
@@ -221,11 +227,13 @@ export const searchTmdb = async (query: string, year?: string, type: "movie" | "
 
 
 export const TMDB_URLS = {
-  trending: `/trending/all/week?api_key=${TMDB_API_KEY}&language=en-US`,
+  trending: `/trending/all/week?language=en-US`,
 };
 
 export interface TMDBMovie {
-  id: number;
+  id: number | string;
+  addon?: AddonTitleMetadata;
+  logo_path?: string;
   imdb_id?: string;
   title?: string;
   name?: string;
@@ -314,43 +322,43 @@ export function buildTmdbSourceUrl(source: TMDBCollectionSource): { url: string;
   let isPaginatable = true;
   switch ((tmdbSourceType || "DISCOVER").toUpperCase()) {
     case "TRENDING":
-      url = `/trending/${type}/week?api_key=${TMDB_API_KEY}&language=en-US${filterStr}`;
+      url = `/trending/${type}/week?language=en-US${filterStr}`;
       break;
     case "TOP_RATED":
     case "TOPRATED":
-      url = `/${type}/top_rated?api_key=${TMDB_API_KEY}&language=en-US${filterStr}`;
+      url = `/${type}/top_rated?language=en-US${filterStr}`;
       break;
     case "POPULAR":
-      url = `/${type}/popular?api_key=${TMDB_API_KEY}&language=en-US${filterStr}`;
+      url = `/${type}/popular?language=en-US${filterStr}`;
       break;
     case "UPCOMING":
-      url = `/movie/upcoming?api_key=${TMDB_API_KEY}&language=en-US${filterStr}`;
+      url = `/movie/upcoming?language=en-US${filterStr}`;
       break;
     case "NOW_PLAYING":
     case "NOWPLAYING":
-      url = `/movie/now_playing?api_key=${TMDB_API_KEY}&language=en-US${filterStr}`;
+      url = `/movie/now_playing?language=en-US${filterStr}`;
       break;
     case "LIST":
       if (!tmdbId) return null;
-      url = `/list/${tmdbId}?api_key=${TMDB_API_KEY}&language=en-US`;
+      url = `/list/${tmdbId}?language=en-US`;
       break;
     case "MOVIECOLLECTION":
       if (!tmdbId) return null;
-      url = `/collection/${tmdbId}?api_key=${TMDB_API_KEY}&language=en-US`;
+      url = `/collection/${tmdbId}?language=en-US`;
       isPaginatable = false;
       break;
     case "COMPANY":
-      url = `/discover/${type}?api_key=${TMDB_API_KEY}&with_companies=${tmdbId}&sort_by=${sortBy || "popularity.desc"}${filterStr}`;
+      url = `/discover/${type}?with_companies=${tmdbId}&sort_by=${sortBy || "popularity.desc"}${filterStr}`;
       break;
     case "NETWORK":
-      url = `/discover/tv?api_key=${TMDB_API_KEY}&with_networks=${tmdbId}&sort_by=${sortBy || "popularity.desc"}${filterStr}`;
+      url = `/discover/tv?with_networks=${tmdbId}&sort_by=${sortBy || "popularity.desc"}${filterStr}`;
       break;
     case "PERSON":
-      url = `/discover/${type}?api_key=${TMDB_API_KEY}&with_cast=${tmdbId}&sort_by=${sortBy || "popularity.desc"}${filterStr}`;
+      url = `/discover/${type}?with_cast=${tmdbId}&sort_by=${sortBy || "popularity.desc"}${filterStr}`;
       break;
     case "DISCOVER":
     default:
-      url = `/discover/${type}?api_key=${TMDB_API_KEY}&language=en-US&sort_by=${sortBy || "popularity.desc"}${filterStr}`;
+      url = `/discover/${type}?language=en-US&sort_by=${sortBy || "popularity.desc"}${filterStr}`;
       break;
   }
 

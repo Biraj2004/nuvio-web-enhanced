@@ -1,9 +1,11 @@
 "use client";
 
+import { resolveCatalogTitle } from "@/lib/addonMetadata";
+
 import { playerRoute } from "@/lib/playerRoute";
 
 import React, { useState, useEffect, useSyncExternalStore } from "react";
-import { TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
+import { TMDBMovie } from "@/lib/tmdb";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import MovieModal from "./MovieModal";
 
@@ -97,7 +99,7 @@ export default function HeroBanner() {
   const handlePlay = async () => {
     setResolvingId(movie.id);
     try {
-      const tmdbResolved = await resolveStremioIdToMovie(movie.id, movie.type);
+      const tmdbResolved = await resolveCatalogTitle(movie);
       if (tmdbResolved) setSelectedMovie(tmdbResolved);
     } catch { /* ignore */ }
     setResolvingId(null);
@@ -197,20 +199,20 @@ export default function HeroBanner() {
           onPlay={(movie, stream, season, episode) => {
             setSelectedMovie(null);
             const url = stream.url ? encodeURIComponent(stream.url) : "";
-            const tmdbId = movie.id;
+            const tmdbId = encodeURIComponent(movie.id);
             const type = movie.media_type || (movie.title ? "movie" : "tv");
             let route = `/player?id=${tmdbId}&type=${type}&url=${url}`;
             if (stream.headers) {
               route += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
             }
-            if (season && episode) {
+            if (season != null && episode != null) {
               route += `&s=${season}&e=${episode}`;
             }
             try {
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ok */ }
-            window.location.href = playerRoute(route);
+            window.location.href = playerRoute(route, movie.addon ? movie : undefined);
           }}
         />
       )}

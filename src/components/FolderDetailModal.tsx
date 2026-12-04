@@ -1,10 +1,12 @@
 "use client";
 
+import { resolveCatalogTitle } from "@/lib/addonMetadata";
+
 import React, { useEffect, useState } from "react";
 import { CollectionFolder, CollectionSource } from "@/lib/collections";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
-import { fetchTmdbCollectionSource, TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
+import { fetchTmdbCollectionSource, TMDBMovie } from "@/lib/tmdb";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { normalizeGithubUrl } from "@/lib/collections";
 import { extractYear } from "@/lib/searchUtils";
@@ -79,7 +81,7 @@ export default function FolderDetailModal({ folder, onClose, onSelectMovie }: Fo
   const handleCardClick = async (meta: CatalogMeta) => {
     setResolvingId(meta.id);
     try {
-      const movie = await resolveStremioIdToMovie(meta.id, meta.type);
+      const movie = await resolveCatalogTitle(meta);
       if (movie) onSelectMovie(movie);
     } catch (e) {
       console.error(e);

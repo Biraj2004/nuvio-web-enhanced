@@ -13,6 +13,7 @@ The application uses browser storage (`IndexedDB`, `localStorage`, and `sessionS
 - **Player & App Preferences:** Selected player engine, `movi-player` core source, subtitle appearance and timing delay, playback settings, active profile state, and temporary current add-on playback context. Player navigation normally stores the source URL and provider headers in the current tab for up to 12 hours. If tab storage is unavailable, the player uses a URL fragment, which the browser does not send with the page request.
 - **Resume positions and provider connections:** Resume positions are scoped to the Nuvio account and profile. TorBox and Trakt connections are scoped to the account on this browser. See [recovery for older local data](docs/LIBRARY_SYNC.md#recovering-older-local-data).
 - **Session Control:** You can remove all locally stored data at any time by clearing site storage in your browser settings.
+- **Episode Finder:** The filter in title details uses the episodes already loaded in the open dialog. Its text is held in memory until you close the details or change seasons. The app does not send this filter to a provider or analytics service. See [episode search](docs/TITLE_DETAILS.md).
 
 ## 2. Account & Sync Data (Optional Supabase Backend)
 

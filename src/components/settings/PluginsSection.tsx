@@ -29,7 +29,6 @@ import {
   saveScraperSettings,
 } from "@/lib/plugins";
 import { executeGetSettingsLayout } from "@/lib/pluginRuntime";
-import { config } from "@/lib/config";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 
 interface SettingsModalProps {
@@ -260,7 +259,6 @@ export default function PluginsSection() {
   };
 
   const totalProviders = repos.reduce((sum, r) => sum + (r.scrapers?.length || 0), 0);
-  const hasTmdbKey = !!config.tmdbApiKey;
 
   // Flatten all scrapers/providers across repositories
   const allScrapers = repos.flatMap((r) =>
@@ -299,12 +297,6 @@ export default function PluginsSection() {
               : "text-[#888] bg-[#222] border-white/5"
             }`}>
             Plugins {globalEnabled ? "enabled" : "disabled"}
-          </span>
-          <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border ${hasTmdbKey
-              ? "text-emerald-400 bg-emerald-500/10 border-emerald-500/20"
-              : "text-amber-400 bg-amber-500/10 border-amber-500/20"
-            }`}>
-            TMDB API key {hasTmdbKey ? "set" : "missing"}
           </span>
         </div>
 

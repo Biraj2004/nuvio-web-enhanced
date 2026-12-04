@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  adjacentFirstLetterQueries,
   buildFallbackQueries,
   categorizeTmdbSearchResults,
   extractYear,
   formatCatalogSectionTitle,
   getSearchableCatalogs,
+  matchesCorrection,
   normalizeSuggestionTitle,
 } from "../src/lib/searchUtils.ts";
 
@@ -65,6 +67,13 @@ test("buildFallbackQueries and normalizeSuggestionTitle recover common spelling 
   assert.ok(buildFallbackQueries("solo levelling").includes("solo leveling"));
   assert.equal(normalizeSuggestionTitle("Interstellar (film)"), "Interstellar");
   assert.equal(normalizeSuggestionTitle("Daredevil (TV series)"), "Daredevil");
+});
+
+test("a first-letter typo can find Bleach while suggestions require a matching title", () => {
+  assert.ok(adjacentFirstLetterQueries("vleach").includes("bleach"));
+  assert.ok(matchesCorrection("Bleach: Thousand-Year Blood War", "bleach"));
+  assert.ok(matchesCorrection("Solo Leveling", "solo leveling"));
+  assert.equal(matchesCorrection("The Letter for the King", "panchayat"), false);
 });
 
 test("getSearchableCatalogs extracts search-enabled addon catalogs and formats section titles", () => {

@@ -10,8 +10,7 @@ import {
   refreshTraktUserSettings,
 } from "@/lib/trakt";
 import { getTorboxApiKey, setTorboxApiKey, validateTorboxKey } from "@/lib/torbox";
-import { getMdbListApiKey, setMdbListApiKey } from "@/lib/mdblist";
-import { config } from "@/lib/config";
+import { fetchMetadataConfiguration } from "@/lib/mdblist";
 
 function KeyRow({
   title,
@@ -67,12 +66,16 @@ function KeyRow({
 }
 
 export default function IntegrationsSection() {
+  const [metadata, setMetadata] = useState<{ tmdb: boolean; mdblist: boolean } | "unavailable">();
   const [traktConfigured, setTraktConfigured] = useState<boolean>();
   const [traktConnected, setTraktConnected] = useState(() => (typeof window !== "undefined" ? isTraktConnected() : false));
   const [traktUser, setTraktUser] = useState<string | null>(() => (typeof window !== "undefined" ? (loadTraktAuth()?.username ?? null) : null));
 
   useEffect(() => {
     const controller = new AbortController();
+    void fetchMetadataConfiguration(controller.signal).then(setMetadata).catch(() => {
+      if (!controller.signal.aborted) setMetadata("unavailable");
+    });
     void hasTraktCredentials(controller.signal).then((configured) => {
       if (controller.signal.aborted) return;
       setTraktConfigured(configured);
@@ -146,21 +149,15 @@ export default function IntegrationsSection() {
       {/* TMDB + MDBList */}
       <p className="text-xs font-bold text-[#666] uppercase tracking-widest mb-3">Metadata</p>
       <div className="bg-[#1a1a1a] border border-white/5 rounded-2xl overflow-hidden divide-y divide-white/5">
-        <div className="px-5 py-4">
-          <p className="text-white font-semibold text-sm">TMDB API Key</p>
-          <p className="text-[#888] text-xs mt-0.5">
-            {config.tmdbApiKey
-              ? "A TMDB key is configured at the environment level and used for metadata."
-              : "No TMDB key configured. Set NEXT_PUBLIC_TMDB_API_KEY to enable metadata and plugin scrapers."}
-          </p>
-        </div>
-        <KeyRow
-          title="MDBList API Key"
-          description="Adds external ratings (IMDb, TMDB, Rotten Tomatoes, Metacritic) to detail pages."
-          placeholder="MDBList API key"
-          initialValue={getMdbListApiKey()}
-          onSave={setMdbListApiKey}
-        />
+        {([{ label: "TMDB API Key", key: "tmdb", env: "TMDB_API_KEY" }, { label: "MDBList API Key", key: "mdblist", env: "MDBLIST_API_KEY" }] as const).map(({ label, key, env }) => (
+          <div key={key} className="px-5 py-4">
+            <p className="text-white font-semibold text-sm">{label}</p>
+            <p className="text-[#888] text-xs mt-0.5">
+              {metadata === undefined ? "Checking server configuration…" : metadata === "unavailable" ? "Server configuration is unavailable."
+                : metadata[key] ? "Configured on the server." : `Set ${env} in the server environment.`}
+            </p>
+          </div>
+        ))}
       </div>
     </div>
   );

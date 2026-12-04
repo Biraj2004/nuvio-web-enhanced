@@ -1,5 +1,6 @@
 import type { ManagedAddon } from "./addons";
 import type { TMDBMovie } from "./tmdb";
+import type { AddonTitleSource } from "./addonMetadata";
 
 export interface SearchSectionItem {
   key: string;
@@ -9,12 +10,14 @@ export interface SearchSectionItem {
   posterUrl: string | null;
   mediaType: "movie" | "tv";
   tmdbMovie?: TMDBMovie;
+  addon?: AddonTitleSource;
 }
 
 export interface SearchSection {
   id: string;
   title: string;
   kind: "movie" | "series" | "anime" | "addon";
+  catalogType?: string;
   items: SearchSectionItem[];
 }
 
@@ -65,8 +68,8 @@ export function categorizeTmdbSearchResults(
   const movies: SearchSectionItem[] = [];
   const series: SearchSectionItem[] = [];
   const anime: SearchSectionItem[] = [];
-  const seenMovies = new Set<number>();
-  const seenTv = new Set<number>();
+  const seenMovies = new Set<TMDBMovie["id"]>();
+  const seenTv = new Set<TMDBMovie["id"]>();
 
   for (const raw of movieResults) {
     if (!raw?.id || !(raw.title || raw.name) || seenMovies.has(raw.id)) continue;
@@ -123,6 +126,24 @@ export function buildFallbackQueries(query: string): string[] {
   }
 
   return Array.from(candidates);
+}
+
+export function adjacentFirstLetterQueries(query: string): string[] {
+  const trimmed = query.trim();
+  if (!/^[a-z]{4}/i.test(trimmed)) return [];
+  const rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+  const first = trimmed[0].toLowerCase();
+  const row = rows.find((letters) => letters.includes(first));
+  if (!row) return [];
+  const index = row.indexOf(first);
+  return [row[index + 1], row[index - 1]].filter(Boolean).map((letter) => letter + trimmed.slice(1));
+}
+
+export function matchesCorrection(title: string, candidate: string) {
+  const normalize = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const expected = normalize(candidate);
+  const actual = normalize(title);
+  return Boolean(expected) && (actual === expected || actual.startsWith(`${expected} `));
 }
 
 /**

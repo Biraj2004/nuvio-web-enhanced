@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef, useId } from "react";
+import React, { useState, useEffect, useCallback, useRef, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTvDetails, fetchTvSeason, fetchExternalIds } from "@/lib/tmdb";
 import StreamPickerModal from "./StreamPickerModal";
+import EpisodeList, { type EpisodeListItem } from "./EpisodeList";
 import WatchedControl from "./WatchedControl";
 import { StreamItem } from "@/lib/addonService";
 import { config } from "@/lib/config";
+import { metadataImage, resolveAddonTitle } from "@/lib/addonMetadata";
 import { fetchExternalRatings, ExternalRating } from "@/lib/mdblist";
+import { ratingLabels, type MdbListProvider } from "@/lib/ratingPresentation";
+import { rememberAddonTitle } from "@/lib/playerRoute";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import {
@@ -31,6 +35,7 @@ interface TMDBSeasonSummary {
   id: number;
   name: string;
   season_number: number;
+  poster_path?: string | null;
 }
 
 interface TMDBTvDetails {
@@ -39,16 +44,28 @@ interface TMDBTvDetails {
   seasons?: TMDBSeasonSummary[];
 }
 
-interface TMDBEpisodeItem {
-  id: number;
-  name: string;
-  episode_number: number;
-  runtime?: number;
-  still_path?: string | null;
-  overview?: string;
-}
+export default function MovieModal({ movie: inputMovie, onClose, onPlay }: MovieModalProps) {
+  const [updatedMovie, setUpdatedMovie] = useState<TMDBMovie | null>(null);
+  const [retryingDetails, setRetryingDetails] = useState(false);
+  const movie = updatedMovie?.id === inputMovie.id ? updatedMovie : inputMovie;
+  const addon = movie.addon;
+  const tmdbId = addon ? addon.tmdbId : /^\d+$/.test(String(movie.id)) ? movie.id : undefined;
+  const useAddonEpisodes = Boolean(addon && (!config.addonEpisodeEnrichment || !tmdbId));
+  const addonEpisodes = useMemo(() => useAddonEpisodes ? addon?.episodes ?? [] : undefined, [addon, useAddonEpisodes]);
+  const addonSeasons = useMemo(() => [...new Set(addonEpisodes?.map((episode) => episode.season))], [addonEpisodes]);
+  const [openedAt] = useState(Date.now);
+  const watchedEpisodes = useMemo(() => addonEpisodes?.filter((episode) =>
+    episode.season > 0 && episode.released && Date.parse(episode.released) <= openedAt)
+    .map(({ season, episode }) => ({ season, episode })), [addonEpisodes, openedAt]);
+  const backdrop = metadataImage(movie.backdrop_path, TMDB_IMAGE_BASE) ?? metadataImage(movie.poster_path, TMDB_IMAGE_W500);
+  const logo = metadataImage(movie.logo_path, TMDB_IMAGE_W500);
+  async function retryMetadata() {
+    if (!addon || retryingDetails) return;
+    setRetryingDetails(true);
+    try { setUpdatedMovie(await resolveAddonTitle(addon.source)); }
+    finally { setRetryingDetails(false); }
+  }
 
-export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) {
   // Prevent background scrolling when MovieModal is active
   useLockBodyScroll(true);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -57,7 +74,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [episodeState, setEpisodeState] = useState<{
     key: string;
-    episodes: TMDBEpisodeItem[];
+    episodes: EpisodeListItem[];
     error: boolean;
   }>({ key: "", episodes: [], error: false });
   
@@ -79,7 +96,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
   const [pendingLibraryChange, setPendingLibraryChange] = useState<ReturnType<typeof getPendingLibraryChange>>();
   const [retryingLibrary, setRetryingLibrary] = useState(false);
   const libraryRemovalScope = useRef<string | null>(null);
-  const [externalIdentity, setExternalIdentity] = useState<{ movieId: number; imdbId: string }>();
+  const [externalIdentity, setExternalIdentity] = useState<{ movieId: number | string; imdbId: string }>();
   const isSeries = movie.media_type === "tv" || movie.media_type === "series" || (!movie.media_type && !movie.title && !!movie.name);
   const libraryMatchId = (externalIdentity?.movieId === movie.id ? externalIdentity.imdbId : movie.imdb_id) || movie.id;
   const libraryControls = useRef<HTMLDivElement>(null);
@@ -154,7 +171,8 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
           typeof libraryMatchId === "string" && libraryMatchId.startsWith("tt")
             ? libraryMatchId
             : movie.imdb_id;
-        await addToLibrary({ ...movie, imdb_id: resolvedImdb }, targetCat);
+        await addToLibrary({ ...movie, imdb_id: resolvedImdb, tmdbId: addon?.tmdbId }, targetCat);
+        rememberAddonTitle(movie);
       }
     } catch (error) {
       setSaveError(error instanceof Error && error.message.startsWith("The active profile changed")
@@ -181,12 +199,12 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
 
   useEffect(() => {
     let cancelled = false;
-    if (isSeries) {
-      fetchTvDetails(movie.id)
+    if (isSeries && tmdbId != null && (!useAddonEpisodes || config.addonSeasonPosters)) {
+      fetchTvDetails(tmdbId)
         .then((details: TMDBTvDetails) => {
           if (cancelled) return;
           setTvDetails(details);
-          if (details.seasons && details.seasons.length > 0) {
+          if (!useAddonEpisodes && details.seasons && details.seasons.length > 0) {
             const lastSeasonId = sessionStorage.getItem("lastOpenedMovieId");
             const lastSeasonStr = sessionStorage.getItem("lastOpenedSeason");
             const lastSeason = (lastSeasonId === String(movie.id) && lastSeasonStr) ? parseInt(lastSeasonStr) : null;
@@ -208,16 +226,17 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
 
     // Fetch external ID for IMDB specific APIs
     const type = isSeries ? "tv" : "movie";
-    fetchExternalIds(movie.id, type).then(externalIds => {
+    const imdb = movie.imdb_id;
+    const external = imdb ? Promise.resolve({ imdb_id: imdb }) : tmdbId == null ? Promise.resolve(null) : fetchExternalIds(tmdbId, type);
+    const ratingsIdentity = /^tt\d+$|^(?:mal|tvdb|tmdb):\d+$/.test(String(movie.id)) ? String(movie.id)
+      : imdb || (tmdbId != null ? `tmdb:${tmdbId}` : null);
+    if (ratingsIdentity) void fetchExternalRatings(ratingsIdentity, type)
+      .then((ratings) => { if (!cancelled) setExternalRatings(ratings); });
+    external.then(externalIds => {
       if (cancelled) return;
       const imdbId = externalIds?.imdb_id;
       if (!imdbId) return;
       setExternalIdentity({ movieId: movie.id, imdbId });
-
-      // MDBList external ratings (IMDb, TMDB, Rotten Tomatoes, Metacritic).
-      fetchExternalRatings(imdbId, type === "tv" ? "tv" : "movie")
-        .then((ratings) => { if (!cancelled && ratings.length > 0) setExternalRatings(ratings); })
-        .catch(() => {});
 
       if (config.imdbRatingsApiBaseUrl) {
         fetch(`${config.imdbRatingsApiBaseUrl}rating?id=${imdbId}`)
@@ -238,41 +257,54 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
       }
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [movie.id, isSeries]);
+  }, [movie.id, movie.imdb_id, isSeries, tmdbId, useAddonEpisodes]);
 
+  const displayedSeason = addonSeasons.includes(selectedSeason) || !useAddonEpisodes
+    ? selectedSeason : addonSeasons.find((season) => season > 0) ?? addonSeasons[0] ?? selectedSeason;
+  const seasons = useAddonEpisodes ? addonSeasons.map((season) => ({ id: season, name: season ? `Season ${season}` : "Specials", season_number: season }))
+    : tvDetails?.seasons;
+  const seasonPoster = metadataImage(
+    (config.addonSeasonPosters ? tvDetails?.seasons?.find((season) => season.season_number === displayedSeason)?.poster_path : undefined) ||
+      addon?.seasonPosters[displayedSeason], TMDB_IMAGE_W500,
+  );
   const seasonKey = `${movie.id}:${selectedSeason}`;
-  const episodes = episodeState.key === seasonKey ? episodeState.episodes : [];
-  const episodesError = episodeState.key === seasonKey ? episodeState.error : false;
-  const loadingEpisodes = isSeries && selectedSeason !== undefined && episodeState.key !== seasonKey;
+  const episodes = useMemo<EpisodeListItem[]>(() => useAddonEpisodes
+    ? (addonEpisodes ?? []).filter((episode) => episode.season === displayedSeason).map((episode) => ({
+      id: episode.id, name: episode.title, episode_number: episode.episode, runtime: episode.runtime, still_path: episode.thumbnail, overview: episode.overview,
+    }))
+    : episodeState.key === seasonKey ? episodeState.episodes : [], [addonEpisodes, displayedSeason, episodeState, seasonKey, useAddonEpisodes]);
+  const episodesError = !useAddonEpisodes && episodeState.key === seasonKey ? episodeState.error : false;
+  const loadingEpisodes = isSeries && !useAddonEpisodes && selectedSeason !== undefined && episodeState.key !== seasonKey;
 
   const loadSeason = useCallback((seasonNum: number) => {
+    if (tmdbId == null) return;
     const key = `${movie.id}:${seasonNum}`;
-    fetchTvSeason(movie.id, seasonNum)
+    fetchTvSeason(tmdbId, seasonNum)
       .then(seasonData => {
-        setEpisodeState({ key, episodes: (seasonData.episodes || []) as TMDBEpisodeItem[], error: false });
+        setEpisodeState({ key, episodes: (seasonData.episodes || []) as EpisodeListItem[], error: false });
       })
       .catch(err => {
         console.error("Failed to fetch TV season", err);
         setEpisodeState({ key, episodes: [], error: true });
       });
-  }, [movie.id]);
+  }, [movie.id, tmdbId]);
 
   useEffect(() => {
-    if (!isSeries || selectedSeason === undefined) return;
+    if (!isSeries || useAddonEpisodes || tmdbId == null || selectedSeason === undefined) return;
     let active = true;
     sessionStorage.setItem("lastOpenedMovieId", String(movie.id));
     sessionStorage.setItem("lastOpenedSeason", String(selectedSeason));
     const key = `${movie.id}:${selectedSeason}`;
-    fetchTvSeason(movie.id, selectedSeason)
+    fetchTvSeason(tmdbId, selectedSeason)
       .then((seasonData) => {
-        if (active) setEpisodeState({ key, episodes: (seasonData.episodes || []) as TMDBEpisodeItem[], error: false });
+        if (active) setEpisodeState({ key, episodes: (seasonData.episodes || []) as EpisodeListItem[], error: false });
       })
       .catch((err) => {
         console.error("Failed to fetch TV season", err);
         if (active) setEpisodeState({ key, episodes: [], error: true });
       });
     return () => { active = false; };
-  }, [isSeries, selectedSeason, movie.id]);
+  }, [isSeries, selectedSeason, movie.id, tmdbId, useAddonEpisodes]);
 
   // Prevent wheel and touch scrolling on backdrop from propagating to underlying page
   useEffect(() => {
@@ -315,7 +347,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`nuvio-dialog-height slide-up relative bg-[#1a1a1a] rounded-2xl w-full max-w-3xl overflow-x-hidden overflow-y-auto overscroll-contain shadow-2xl ${showStreamPicker ? 'hidden' : ''}`}
+        className={`nuvio-dialog-height slide-up relative bg-[#1a1a1a] rounded-2xl w-full max-w-3xl overflow-x-hidden overflow-y-auto overscroll-contain scroll-pt-16 shadow-2xl ${showStreamPicker ? 'hidden' : ''}`}
         style={{ overscrollBehavior: "contain" }}
       >
         <div className="pointer-events-none sticky top-0 z-40 h-0">
@@ -332,10 +364,10 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
         {saveError && <p role="alert" className="px-5 py-3 text-sm text-red-300">{saveError}</p>}
         {/* Backdrop image */}
         <div className="relative h-[clamp(11rem,40dvh,14rem)] sm:h-[clamp(12rem,46dvh,20rem)] w-full">
-          {movie.backdrop_path ? (
+          {backdrop ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
-              src={`${TMDB_IMAGE_BASE}${movie.backdrop_path}`}
+              src={backdrop}
               alt={title}
               className="w-full h-full object-cover"
               referrerPolicy="no-referrer"
@@ -349,13 +381,14 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
           {/* Action buttons overlaid on image */}
           <div className="absolute inset-x-4 bottom-4 flex flex-wrap items-center gap-3 z-10 sm:inset-x-6">
             <button
-              onClick={() => handlePlayClick(isSeries ? selectedSeason : undefined, isSeries ? (episodes[0]?.episode_number || 1) : undefined)}
+              disabled={useAddonEpisodes && isSeries && !episodes.length}
+              onClick={() => handlePlayClick(isSeries ? displayedSeason : undefined, isSeries ? (episodes[0]?.episode_number || 1) : undefined)}
               className="nuvio-press flex min-h-11 items-center gap-2 bg-white hover:bg-gray-200 text-black font-bold px-4 sm:px-6 rounded-xl transition-colors text-sm cursor-pointer"
             >
               <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
                 <path d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
               </svg>
-              {isSeries ? "Play S" + selectedSeason + " E" + (episodes[0]?.episode_number || 1) : "Play"}
+              {isSeries ? "Play S" + displayedSeason + " E" + (episodes[0]?.episode_number || 1) : "Play"}
             </button>
 
             {/* Library button with category selection & two-step remove confirmation */}
@@ -482,8 +515,9 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
               </div>
               <WatchedControl
                 key={`${isSeries ? "series" : "movie"}:${movie.id}`}
-                identity={{ content_type: isSeries ? "series" : "movie", ids: [libraryMatchId, movie.id] }}
-                tmdbId={movie.id}
+                identity={{ content_type: isSeries ? "series" : "movie", ids: useAddonEpisodes ? [movie.id] : [libraryMatchId, movie.id] }}
+                tmdbId={useAddonEpisodes ? undefined : tmdbId}
+                addonRoster={watchedEpisodes}
                 title={title}
               />
             </div>
@@ -493,14 +527,17 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
         {/* Details */}
         <div className="p-4 sm:p-6">
           <h2 className="text-2xl sm:text-3xl font-bold text-white mb-2 wrap-break-word">{title}</h2>
-          <div className="flex items-center gap-3 mb-4">
+          <div className="mb-4 flex flex-wrap items-center gap-2.5">
+            <span data-media-type={isSeries ? "series" : "movie"} className="nuvio-media-type rounded-lg px-2.5 py-1 text-xs font-semibold">
+              {isSeries ? "Series" : "Movie"}
+            </span>
             {date && <span className="text-green-400 font-semibold text-sm">{date.slice(0, 4)}</span>}
-            {movie.vote_average > 0 && !imdbRating && (
+            {movie.vote_average > 0 && !imdbRating && !externalRatings.some(({ source }) => source === "tmdb") && (
               <span className="text-yellow-400 font-semibold text-sm flex items-center gap-1">
                 ★ {movie.vote_average.toFixed(1)}
               </span>
             )}
-            {imdbRating && (
+            {imdbRating && !externalRatings.some(({ source }) => source === "imdb") && (
               <span className="text-[#f5c518] font-bold text-sm flex items-center gap-1">
                 <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
                 {imdbRating}
@@ -534,40 +571,53 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
           )}
 
           {externalRatings.length > 0 && (
-            <div className="flex flex-wrap items-center gap-4 mb-5">
+            <ul aria-label="External ratings" className="mb-5 flex flex-wrap items-center gap-2">
               {externalRatings.map((r) => (
-                <div key={r.source} className="flex items-center gap-1.5">
-                  <span className="text-[10px] uppercase tracking-wider text-[#888] font-bold">{r.source}</span>
-                  <span className="text-white font-semibold text-sm">{r.value}</span>
-                </div>
+                <li key={r.source} className="flex items-center gap-2 rounded-xl border border-white/10 bg-(--nuvio-bg-elevated) px-3 py-2">
+                  <span className="text-xs font-semibold text-(--nuvio-text-muted)">{ratingLabels[r.source as MdbListProvider]}</span>
+                  <span className="text-sm font-semibold text-(--nuvio-text) tabular-nums">{r.value}</span>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
 
+          {logo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logo} alt="" className="mb-4 max-h-16 max-w-48 object-contain" referrerPolicy="no-referrer" />
+          )}
+          {addon?.detailUnavailable && (
+            <p role="status" className="mb-4 text-sm text-(--nuvio-text-muted)">
+              Add-on details are unavailable. <button type="button" onClick={retryMetadata} disabled={retryingDetails}
+                className="text-(--nuvio-text) underline">{retryingDetails ? "Retrying…" : "Retry"}</button>
+            </p>
+          )}
           {movie.overview && (
             <p className="text-[#aaa] text-sm leading-relaxed mb-6 max-w-2xl">{movie.overview}</p>
           )}
 
           {/* Series Episode Selector */}
-          {isSeries && tvDetails && (
+          {isSeries && (tvDetails || addon) && (
             <div className="mt-8 border-t border-white/10 pt-6">
-              <div className="flex items-center justify-between mb-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xl font-bold text-white">Episodes</h3>
-                
-                {/* Season Dropdown */}
-                <select 
-                  value={selectedSeason}
-                  onChange={(e) => setSelectedSeason(Number(e.target.value))}
-                  className="bg-[#222] text-white border border-white/20 rounded-lg px-3 py-1.5 text-sm outline-none"
-                >
-                  {tvDetails.seasons?.map((s) => (
-                    <option key={s.id} value={s.season_number}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                {Boolean(seasons?.length) && (
+                  <select
+                    aria-label="Season"
+                    value={displayedSeason}
+                    onChange={(event) => setSelectedSeason(Number(event.target.value))}
+                    className="min-h-11 max-w-full rounded-xl border border-white/20 bg-(--nuvio-bg-elevated) px-3 py-1.5 text-base text-(--nuvio-text) sm:text-sm"
+                  >
+                    {seasons?.map((season) => (
+                      <option key={season.id} value={season.season_number}>{season.name}</option>
+                    ))}
+                  </select>
+                )}
               </div>
 
+              {seasonPoster && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={seasonPoster} alt={`Season ${displayedSeason} poster`} className="mb-4 w-20 rounded-lg object-cover" referrerPolicy="no-referrer" />
+              )}
               {loadingEpisodes ? (
                 <div className="flex justify-center py-10">
                   <div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" />
@@ -584,45 +634,14 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
                   <p className="text-[#888]">No episodes available for this season.</p>
                 </div>
               ) : (
-                <div className="flex flex-col gap-3">
-                  {episodes.map((ep) => (
-                    <div 
-                      key={ep.id} 
-                      onClick={() => handlePlayClick(selectedSeason, ep.episode_number)}
-                      className="flex gap-4 p-3 rounded-xl hover:bg-white/5 cursor-pointer transition-colors group"
-                    >
-                      <div className="w-32 h-20 shrink-0 bg-[#222] rounded-lg overflow-hidden relative">
-                        {ep.still_path ? (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            src={`${TMDB_IMAGE_W500}${ep.still_path}`}
-                            alt={ep.name}
-                            className="w-full h-full object-cover"
-                            referrerPolicy="no-referrer"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-[#555]">No Image</div>
-                        )}
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                          <svg viewBox="0 0 24 24" fill="currentColor" className="w-8 h-8 text-white">
-                            <path d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
-                          </svg>
-                        </div>
-                      </div>
-                      <div className="flex-1 pt-1">
-                        <div className="flex justify-between items-start mb-1">
-                          <h4 className="text-white font-semibold text-sm">
-                            {ep.episode_number}. {ep.name}
-                          </h4>
-                          <span className="text-[#666] text-xs whitespace-nowrap ml-2">
-                            {ep.runtime ? `${ep.runtime}m` : ''}
-                          </span>
-                        </div>
-                        <p className="text-[#888] text-xs line-clamp-2">{ep.overview}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <EpisodeList
+                  key={JSON.stringify([movie.id, displayedSeason])}
+                  episodes={episodes}
+                  season={displayedSeason}
+                  imageBase={useAddonEpisodes ? "" : TMDB_IMAGE_W500}
+                  scrollRoot={detailsPanel}
+                  onPlay={(episode) => handlePlayClick(displayedSeason, episode)}
+                />
               )}
             </div>
           )}
@@ -662,6 +681,7 @@ export default function MovieModal({ movie, onClose, onPlay }: MovieModalProps) 
       {showStreamPicker && (
         <StreamPickerModal
           tmdbId={movie.id}
+          metadata={movie.addon ? movie : undefined}
           type={movie.media_type || (movie.title ? "movie" : "tv")}
           season={targetSeason}
           episode={targetEpisode}

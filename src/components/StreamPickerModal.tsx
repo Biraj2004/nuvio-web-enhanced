@@ -26,6 +26,7 @@ import {
 
 interface StreamPickerModalProps {
   tmdbId: number | string;
+  metadata?: TMDBMovie;
   type: string;
   season?: number;
   episode?: number;
@@ -33,7 +34,7 @@ interface StreamPickerModalProps {
   onPlayStream: (stream: StreamItem) => void;
 }
 
-export default function StreamPickerModal({ tmdbId, type: mediaType, season, episode, onClose, onPlayStream }: StreamPickerModalProps) {
+export default function StreamPickerModal({ tmdbId, metadata, type: mediaType, season, episode, onClose, onPlayStream }: StreamPickerModalProps) {
   useLockBodyScroll(true);
   const panel = useDialogFocus(true, onClose);
   const { activeProfileId, loading: profilesLoading } = useProfiles();
@@ -49,6 +50,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
     <StreamPickerModalContent
       key={`${tmdbId}:${mediaType}:${season ?? ""}:${episode ?? ""}:${activeProfileId}:${owner ?? "guest"}`}
       tmdbId={tmdbId}
+      metadata={metadata}
       isSeries={isSeries}
       season={season}
       episode={episode}
@@ -63,6 +65,7 @@ export default function StreamPickerModal({ tmdbId, type: mediaType, season, epi
 
 function StreamPickerModalContent({
   tmdbId,
+  metadata,
   isSeries,
   season,
   episode,
@@ -73,6 +76,7 @@ function StreamPickerModalContent({
   onPlayStream,
 }: {
   tmdbId: number | string;
+  metadata?: TMDBMovie;
   isSeries: boolean;
   season?: number;
   episode?: number;
@@ -83,19 +87,23 @@ function StreamPickerModalContent({
   onPlayStream: (stream: StreamItem) => void;
 }) {
   const resultsPanel = useRef<HTMLDivElement>(null);
+  const source = metadata?.addon;
+  const addonEpisodes = isSeries && source && (!config.addonEpisodeEnrichment || !source.tmdbId) ? source.episodes : undefined;
+  const addonEpisode = addonEpisodes?.find((item) => item.season === (season ?? 1) && item.episode === (episode ?? 1));
   const invalidId = !tmdbId || tmdbId === "NaN";
+  const unavailableEpisode = Boolean(addonEpisodes && !addonEpisode);
   const pluginsEnabledInitial = typeof window !== "undefined" ? getPluginsEnabledGlobal() : false;
   const [sources, setSources] = useState<StreamSource[]>([]);
-  const [loadingAddons, setLoadingAddons] = useState(!invalidId);
-  const [loadingPlugins, setLoadingPlugins] = useState(!invalidId && pluginsEnabledInitial);
-  const [errors, setErrors] = useState<string[]>(() => (invalidId ? ["Invalid metadata ID."] : []));
+  const [loadingAddons, setLoadingAddons] = useState(!invalidId && !unavailableEpisode);
+  const [loadingPlugins, setLoadingPlugins] = useState(!invalidId && !unavailableEpisode && pluginsEnabledInitial);
+  const [errors, setErrors] = useState<string[]>(() => invalidId ? ["Invalid metadata ID."] : unavailableEpisode ? ["This episode is unavailable from your metadata add-on."] : []);
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
-  const [movieData, setMovieData] = useState<TMDBMovie | null>(null);
+  const [movieData, setMovieData] = useState<TMDBMovie | null>(metadata ?? null);
   const [linkStatus, setLinkStatus] = useState("");
   const streamProxyEnabled = config.streamProxyEnabled;
 
   useEffect(() => {
-    if (invalidId) return;
+    if (invalidId || unavailableEpisode) return;
     const controller = new AbortController();
     const { signal } = controller;
     const pluginsEnabled = getPluginsEnabledGlobal();
@@ -104,12 +112,13 @@ function StreamPickerModalContent({
     const addonMediaType = isSeries ? "series" : "movie";
     const safeSeason = season ?? 1;
     const safeEpisode = episode ?? 1;
-    const providedImdbId = typeof tmdbId === "string" && tmdbId.startsWith("tt") ? tmdbId : null;
+    const selectedTmdb = source ? source.tmdbId : /^\d+$/.test(String(tmdbId)) ? tmdbId : undefined;
+    const providedImdbId = metadata?.imdb_id ?? (typeof tmdbId === "string" && /^tt\d+$/.test(tmdbId) ? tmdbId : null);
     const imdbId = providedImdbId
       ? Promise.resolve(providedImdbId)
-      : fetchExternalIds(tmdbId, type).then((ids) => ids?.imdb_id ?? null).catch(() => null);
+      : selectedTmdb == null ? Promise.resolve(null) : fetchExternalIds(selectedTmdb, type).then((ids) => ids?.imdb_id ?? null).catch(() => null);
 
-    void resolveStremioIdToMovie(providedImdbId ?? `tmdb:${tmdbId}`, type).then((meta) => {
+    if (!metadata) void resolveStremioIdToMovie(String(tmdbId), type).then((meta) => {
       if (!signal.aborted && meta) setMovieData(meta);
     }).catch(() => {});
 
@@ -134,13 +143,16 @@ function StreamPickerModalContent({
         setLoadingAddons(false);
         if (!entries.length) return;
 
-        const baseId = await imdbId ?? `tmdb:${tmdbId}`;
+        const baseId = await imdbId ?? (selectedTmdb ? `tmdb:${selectedTmdb}` : String(tmdbId));
         if (signal.aborted) return;
-        const videoId = isSeries ? `${baseId}:${safeSeason}:${safeEpisode}` : baseId;
+        const videoId = addonEpisode?.id ?? (isSeries ? `${baseId}:${safeSeason}:${safeEpisode}` : baseId);
         await Promise.all(entries.map(async ({ addon, id }) => {
           try {
             const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(18000)]);
-            const streams = await fetchStreamsFromAddon(addon, addonMediaType, videoId, requestSignal);
+            let streams = await fetchStreamsFromAddon(addon, addonMediaType, videoId, requestSignal);
+            if (!streams.length && source && !isSeries && source.source.meta.id !== videoId) {
+              streams = await fetchStreamsFromAddon(addon, addonMediaType, source.source.meta.id, requestSignal);
+            }
             const forceProxy = /pengu/i.test(addon.name + addon.url);
             finish(id, streams.map((stream) => ({
               ...stream,
@@ -182,8 +194,9 @@ function StreamPickerModalContent({
         await Promise.all(entries.map(async ({ repo, scrapers, id, name }) => {
           const batches = await Promise.allSettled(scrapers.map(async (scraper) => {
             const usesTmdb = ["anikototv", "hianime", "animepahe", "allanime", "anikoto"].includes(scraper.id);
+            if ((addonEpisode && addonEpisode.id !== `${imdb}:${safeSeason}:${safeEpisode}`) || (usesTmdb && !selectedTmdb)) return [];
             const results = await executeScraper(
-              repo.url, scraper.filename, usesTmdb ? String(tmdbId) : imdb ?? String(tmdbId),
+              repo.url, scraper.filename, usesTmdb ? String(selectedTmdb) : imdb ?? String(selectedTmdb ?? tmdbId),
               type, safeSeason, safeEpisode, scraper.id, loadScraperSettings(repo.url, scraper.id),
               `${owner ?? "guest"}:${activeProfileId}`,
             );
@@ -219,7 +232,7 @@ function StreamPickerModalContent({
     void loadAddons();
     if (pluginsEnabled) void loadPlugins();
     return () => controller.abort();
-  }, [activeProfileId, tmdbId, isSeries, season, episode, streamProxyEnabled, owner, invalidId]);
+  }, [activeProfileId, tmdbId, metadata, isSeries, season, episode, streamProxyEnabled, owner, invalidId, source, unavailableEpisode, addonEpisode]);
 
   const listedSources = loadingAddons ? [] : sources;
   const tabSources = getVisibleStreamSources(listedSources);

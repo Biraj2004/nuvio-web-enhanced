@@ -64,6 +64,7 @@
 ## Features
 
 - **Artwork-Led Discovery & Search:** Browse curated dashboards, collections, TMDB/Cinemeta/MDBList metadata, and optional parental guide or IMDb rating integrations.
+- **Episode Finder:** Tell movies and series apart at a glance. In series details, filter a season by episode number or title and browse long seasons in batches. [Episode search guide](docs/TITLE_DETAILS.md)
 - **Progressive Add-on Stream Picker:** Queries enabled add-ons in your active profile's saved order, reserves source filter positions immediately, and streams results as providers respond.
 - **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
 - **External Player Handoff:** Pauses and mutes browser playback cleanly before handing off title, resume position, subtitles, and supported headers to `mpv`, `VLC`, `PotPlayer`, `IINA`, or system playlists (with optional loopback Windows native handoff).
@@ -111,7 +112,7 @@ On Windows PowerShell:
 Copy-Item .env.example .env.local
 ```
 
-Configure `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `NEXT_PUBLIC_TMDB_API_KEY` in `.env.local`, then open [http://localhost:3000](http://localhost:3000).
+Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local` for account features. Fill in the server-only `TMDB_API_KEY` and optional `MDBLIST_API_KEY` to enable their metadata features, then open [http://localhost:3000](http://localhost:3000).
 
 - Use **Search** to find titles, **Play** to resolve streams, and **Quick Play** to test a direct URL or local media file.
 - For optional Windows native handoff (`NUVIO_NATIVE_HANDOFF=true`) or legacy localhost compatibility routes (`NUVIO_LOCAL_COMPATIBILITY=true`), bind the dev server to loopback (`127.0.0.1`) only. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
@@ -139,7 +140,7 @@ npm test && npm run typecheck && npm run build
 
 Set environment variables in your hosting provider before building, since `NEXT_PUBLIC_*` values are compiled into the client bundle at build time:
 
-1. Required variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_TMDB_API_KEY`.
+1. Set account and metadata variables in the server environment. Signed-in Search defaults to enabled add-on catalogs with typo recovery. See the [deployment guide](docs/DEPLOYMENT.md#configure-services) for all flags and keys.
 2. Optional Trakt OAuth: `NEXT_PUBLIC_TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET` (server-only), `NEXT_PUBLIC_TRAKT_API_URL=https://api.trakt.tv`, and `NEXT_PUBLIC_TRAKT_REDIRECT_URI=https://<your-domain>/trakt/callback`.
 3. Public host security: keep `NUVIO_LOCAL_COMPATIBILITY=false` and `NUVIO_NATIVE_HANDOFF=false` (or unset).
 4. Optional media relay: `NEXT_PUBLIC_STREAM_PROXY=true` and comma-separated extra domains in `NUVIO_MEDIA_HOSTS`.
@@ -171,6 +172,7 @@ Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.m
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Environment variables, Vercel deployment, and localhost integrations |
 | [docs/LIBRARY_SYNC.md](docs/LIBRARY_SYNC.md) | IndexedDB snapshots, sync queue, and Supabase RLS requirements |
 | [docs/PLAYBACK_COMPATIBILITY.md](docs/PLAYBACK_COMPATIBILITY.md) | Media relay policy, external player handoff, and browser matrix |
+| [docs/TITLE_DETAILS.md](docs/TITLE_DETAILS.md) | Movie and Series labels, season selection, episode search, and incremental rendering |
 | [DESIGN.md](DESIGN.md) | Visual tokens, responsive navigation, accessibility, and diagnostics specs |
 | [NuvioCorsExtension/README.md](NuvioCorsExtension/README.md) | Why direct streams fail without CORS headers, cross-OS/Safari relay fallback, extension install, and ZIP release guide |
 | [LICENSE](LICENSE) | Project MIT License |

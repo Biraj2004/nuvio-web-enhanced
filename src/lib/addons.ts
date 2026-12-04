@@ -139,16 +139,18 @@ function writeLocal(key: string, addons: ManagedAddon[]) {
 const activeFetches = new Map<string, Promise<ManagedAddon[]>>();
 
 /** Load addons for the active profile (Supabase first, then local cache, then defaults). */
-export async function fetchAddons(profileId = getActiveProfileId()): Promise<ManagedAddon[]> {
+export async function fetchAddons(profileId = getActiveProfileId(), { installedOnly = false } = {}): Promise<ManagedAddon[]> {
   const { data: { session } } = await supabase.auth.getSession();
   const owner = session?.user.id ?? "guest";
   const key = deviceStorageKey(LOCAL_KEY, `${owner}:${profileId}`, profileId)!;
+  const fetchKey = `${key}:${installedOnly}`;
+  const defaults = installedOnly ? [] : DEFAULT_ADDONS;
   const current = () => {
     const scope = getLibraryScope();
     return scope === null || scope === `${owner}:${getActiveProfileId()}`;
   };
-  if (!current()) return DEFAULT_ADDONS;
-  const activeFetch = activeFetches.get(key);
+  if (!current()) return defaults;
+  const activeFetch = activeFetches.get(fetchKey);
   if (activeFetch) return activeFetch;
   const request = (async () => {
     try {
@@ -157,9 +159,9 @@ export async function fetchAddons(profileId = getActiveProfileId()): Promise<Man
           .eq("profile_id", profileId).order("sort_order", { ascending: true });
         const filtered = await query().eq("user_id", owner);
         const { data, error } = filtered.error?.code === "42703" && current() ? await query() : filtered;
-        if (!current()) return DEFAULT_ADDONS;
+        if (!current()) return defaults;
         if (!error && data) {
-          if (!data.length && readLocal(key) === null) return DEFAULT_ADDONS;
+          if (!data.length && readLocal(key) === null) return defaults;
           interface RawAddonRow {
             url: string;
             name?: string | null;
@@ -179,14 +181,14 @@ export async function fetchAddons(profileId = getActiveProfileId()): Promise<Man
     } catch (e) {
       console.error("fetchAddons supabase error", e);
     }
-    return current() ? (readLocal(key) ?? DEFAULT_ADDONS) : DEFAULT_ADDONS;
+    return current() ? (readLocal(key) ?? defaults) : defaults;
   })();
 
-  activeFetches.set(key, request);
+  activeFetches.set(fetchKey, request);
   try {
     return await request;
   } finally {
-    activeFetches.delete(key);
+    activeFetches.delete(fetchKey);
   }
 }
 

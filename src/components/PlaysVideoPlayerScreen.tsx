@@ -1,10 +1,12 @@
 "use client";
 
 import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
+import { config } from "@/lib/config";
+import { metadataImage, nextAddonEpisode } from "@/lib/addonMetadata";
 
 import { requestPlaybackResolution } from "@/lib/playbackSource";
 
-import React, { useRef, useState, useEffect, useCallback, useMemo, useSyncExternalStore } from "react";
+import React, { useRef, useState, useEffect, useCallback, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 
 import { fetchExternalIds, fetchNextEpisode, fetchTvDetails, fetchTvSeason, NextEpisodeMeta } from "@/lib/tmdb";
@@ -184,7 +186,10 @@ export default function PlaysVideoPlayerScreen() {
 
   const rawMovieId = searchParams.get("id");
   const mediaType = searchParams.get("type");
-  const { url: rawStreamUrl } = readPlayerSource(searchParams);
+  const { url: rawStreamUrl, metadata: playbackMetadata } = readPlayerSource(searchParams);
+  const addon = playbackMetadata?.addon;
+  const addonEpisodes = addon && (!config.addonEpisodeEnrichment || !addon.tmdbId) ? addon.episodes : undefined;
+  const addonSeasons = addonEpisodes && [...new Set(addonEpisodes.map((item) => item.season))];
   const streamUrl = rawStreamUrl ?? "";
   const season = searchParams.get("s");
   const episode = searchParams.get("e");
@@ -433,7 +438,7 @@ export default function PlaysVideoPlayerScreen() {
     meta: null,
   });
   // Strip any "tmdb:" prefix — e.g. "tmdb:12345" → "12345"
-  const movieId = rawMovieId ? rawMovieId.replace(/^tmdb:/, "") : null;
+  const movieId = addon ? playbackMetadata!.id.toString() : rawMovieId ? rawMovieId.replace(/^tmdb:/, "") : null;
   const tmdbKey = movieId ? `${movieId}:${mediaType ?? ""}` : "";
   const resolvedTmdbId = tmdbKey && tmdbResolution.key === tmdbKey ? tmdbResolution.id : null;
   const hasValidTmdbId = resolvedTmdbId !== null;
@@ -442,8 +447,8 @@ export default function PlaysVideoPlayerScreen() {
   const tmdbMetaRef = useRef<TmdbPlaybackMeta | null>(null);
 
   const nextEpisodeKey =
-    movieId && hasValidTmdbId && (mediaType === "series" || mediaType === "tv" || season) && season && episode
-      ? `${movieId}:${resolvedTmdbId}:${season}:${episode}`
+    movieId && (hasValidTmdbId || addonEpisodes) && (mediaType === "series" || mediaType === "tv" || season) && season && episode
+      ? `${movieId}:${addonEpisodes ? "addon" : resolvedTmdbId}:${season}:${episode}`
       : "";
   const [nextEpisodeState, setNextEpisodeState] = useState<{ key: string; next: NextEpisodeMeta | null }>({ key: "", next: null });
   const nextEpisode = nextEpisodeKey && nextEpisodeState.key === nextEpisodeKey ? nextEpisodeState.next : null;
@@ -453,6 +458,20 @@ export default function PlaysVideoPlayerScreen() {
     if (!movieId) {
       tmdbMetaRef.current = null;
       return;
+    }
+
+    if (addon && playbackMetadata) {
+      const meta = {
+        title: playbackMetadata.title || playbackMetadata.name || "",
+        backdrop: metadataImage(playbackMetadata.backdrop_path || playbackMetadata.poster_path, "") || "",
+        imdbId: playbackMetadata.imdb_id || "",
+      };
+      tmdbMetaRef.current = meta;
+      let active = true;
+      void Promise.resolve().then(() => {
+        if (active) setTmdbResolution({ key: tmdbKey, id: addon.tmdbId ?? null, meta });
+      });
+      return () => { active = false; };
     }
 
     let isMounted = true;
@@ -483,11 +502,11 @@ export default function PlaysVideoPlayerScreen() {
           imdbId: imdbId || movieId,
         };
         tmdbMetaRef.current = meta;
-        setTmdbResolution({ key: tmdbKey, id: movie.id ?? null, meta });
+        setTmdbResolution({ key: tmdbKey, id: Number(movie.id) || null, meta });
       }).catch(() => { });
     });
     return () => { isMounted = false; };
-  }, [movieId, mediaType, tmdbKey]);
+  }, [movieId, mediaType, tmdbKey, addon, playbackMetadata]);
 
   // Gate to ignore stale currentTime/duration from the PREVIOUS episode until the
   // newly-loaded stream reports its own fresh time.
@@ -500,7 +519,7 @@ export default function PlaysVideoPlayerScreen() {
     const s = searchParams.get("s");
     return s ? parseInt(s) : 1;
   });
-  const episodesKey = showEpisodesPanel && movieId && hasValidTmdbId ? `${resolvedTmdbId}:${episodesSeasonNum}` : "";
+  const episodesKey = showEpisodesPanel && movieId && (hasValidTmdbId || addonEpisodes) ? `${resolvedTmdbId}:${episodesSeasonNum}` : "";
   const [episodesState, setEpisodesState] = useState<{ key: string; items: PlayerEpisodeItem[]; loaded: boolean }>({
     key: "",
     items: [],
@@ -647,7 +666,7 @@ export default function PlaysVideoPlayerScreen() {
   useEffect(() => {
     if (!nextEpisodeKey) return;
 
-    const fetchId = `${movieId}:${season}:${episode}`;
+    const fetchId = nextEpisodeKey;
     if (lastFetchedNextId.current === fetchId) return;
     lastFetchedNextId.current = fetchId;
 
@@ -657,42 +676,46 @@ export default function PlaysVideoPlayerScreen() {
     const activeKey = nextEpisodeKey;
     (async () => {
       try {
-        const next = await fetchNextEpisode(resolvedTmdbId!, parseInt(season!), parseInt(episode!));
+        const next = addonEpisodes ? nextAddonEpisode(addonEpisodes, Number(season), Number(episode))
+          : await fetchNextEpisode(resolvedTmdbId!, parseInt(season!), parseInt(episode!));
         setNextEpisodeState({ key: activeKey, next });
       } catch (e) {
         console.error("fetchNextEpisode failed", e);
         setNextEpisodeState({ key: activeKey, next: null });
       }
     })();
-  }, [nextEpisodeKey, movieId, resolvedTmdbId, season, episode]);
+  }, [nextEpisodeKey, movieId, resolvedTmdbId, season, episode, addonEpisodes]);
 
   // Fetch total seasons count for the episodes panel
   useEffect(() => {
-    if (!movieId || !hasValidTmdbId) return;
+    if (!movieId || (!hasValidTmdbId && !addonEpisodes)) return;
     const isSeries = mediaType === "series" || mediaType === "tv" || season;
     if (!isSeries) return;
     (async () => {
       try {
-        const details = await fetchTvDetails(resolvedTmdbId!);
-        if (details?.number_of_seasons) setTotalSeasons(details.number_of_seasons);
+        const count = addonEpisodes ? new Set(addonEpisodes.map((item) => item.season)).size
+          : (await fetchTvDetails(resolvedTmdbId!))?.number_of_seasons;
+        if (count) setTotalSeasons(count);
       } catch { /* ignore */ }
     })();
-  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season]);
+  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, addonEpisodes]);
 
   // Fetch episodes when the episodes panel is opened or season changes
   useEffect(() => {
-    if (!episodesKey || !hasValidTmdbId || resolvedTmdbId === null) return;
+    if (!episodesKey || (!addonEpisodes && resolvedTmdbId === null)) return;
     const activeKey = episodesKey;
     (async () => {
       try {
-        const data = await fetchTvSeason(resolvedTmdbId, episodesSeasonNum);
+        const data = addonEpisodes ? { episodes: addonEpisodes.filter((item) => item.season === episodesSeasonNum).map((item) => ({
+          episode_number: item.episode, name: item.title, still_path: item.thumbnail, overview: item.overview,
+        })) } : await fetchTvSeason(resolvedTmdbId!, episodesSeasonNum);
         setEpisodesState({ key: activeKey, items: (data?.episodes as PlayerEpisodeItem[]) || [], loaded: true });
       } catch (e) {
         console.error("Failed to fetch season episodes", e);
         setEpisodesState({ key: activeKey, items: [], loaded: true });
       }
     })();
-  }, [episodesKey, hasValidTmdbId, resolvedTmdbId, episodesSeasonNum]);
+  }, [episodesKey, hasValidTmdbId, resolvedTmdbId, episodesSeasonNum, addonEpisodes]);
 
   // --------------------------------------------------------------------------------
   // 2. STABLE EVENT LISTENERS (Prevents React Re-render Loop Crashes)
@@ -937,8 +960,9 @@ export default function PlaysVideoPlayerScreen() {
       if (isPlayingRef.current && durationRef.current > 0 && movieId && mediaType && hasResumedRef.current) {
         const meta = tmdbMetaRef.current;
         saveWatchProgress({
-          id: meta?.imdbId || movieId,
-          tmdbId: movieId,
+          id: addonEpisodes ? movieId : meta?.imdbId || movieId,
+          videoId: addonEpisodes?.find((item) => item.season === Number(season) && item.episode === Number(episode))?.id,
+          tmdbId: addonEpisodes ? undefined : resolvedTmdbId ?? movieId,
           type: mediaType,
           title: meta?.title || "Stream",
           poster: meta?.backdrop || "",
@@ -951,7 +975,7 @@ export default function PlaysVideoPlayerScreen() {
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [movieId, mediaType, season, episode]);
+  }, [movieId, mediaType, season, episode, addonEpisodes, resolvedTmdbId]);
 
   // Trakt scrobbling — start when playback begins, stop on pause/unmount. Mirrors
   // NuvioMobile's scrobble flow. Uses the TMDB id (movieId) which Trakt accepts.
@@ -1284,7 +1308,7 @@ EventDump: ${JSON.stringify(collected)}`;
         }
       } catch { /* fall back to tmdb id */ }
 
-      const videoId = `${baseId}:${nextEpisode.season}:${nextEpisode.episode}`;
+      const videoId = nextEpisode.id ?? `${baseId}:${nextEpisode.season}:${nextEpisode.episode}`;
       // Prefer the same addon the current episode is playing from. The addon
       // manifest URL is tracked in sessionStorage (not the route) so we never
       // pollute the addon URL with custom query params.
@@ -1299,6 +1323,8 @@ EventDump: ${JSON.stringify(collected)}`;
         autoNextLockRef.current = false;
         setNextSearching(false);
         setDismissedNextStreamUrl(streamUrlRef.current);
+        setStreamPickerSeason(nextEpisode.season);
+        setStreamPickerEpisode(nextEpisode.episode);
         setShowStreamPicker(true);
         return;
       }
@@ -1318,7 +1344,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
       const u = encodeURIComponent(stream.url);
       window.location.replace(
-        playerRoute(`/player?id=${movieId}&type=${mediaType}&url=${u}&s=${nextEpisode.season}&e=${nextEpisode.episode}`)
+        playerRoute(`/player?id=${encodeURIComponent(movieId)}&type=${mediaType}&url=${u}&s=${nextEpisode.season}&e=${nextEpisode.episode}`, playbackMetadata)
       );
     } catch (err) {
       console.error("playNextEpisode failed", err);
@@ -1491,7 +1517,7 @@ EventDump: ${JSON.stringify(collected)}`;
     return () => window.removeEventListener("keydown", handler);
   }, [duration, isMuted, volume, togglePlay, toggleFullscreen, resetControlsTimeout, nextEpisode, nextSearching]);
 
-  const externalMediaMeta = useMemo<ExternalPlayerMediaMeta>(() => {
+  const externalMediaMeta: ExternalPlayerMediaMeta = (() => {
     let title = "Stream";
     if (resolvedTmdbId) {
       if (season && episode) {
@@ -1525,7 +1551,7 @@ EventDump: ${JSON.stringify(collected)}`;
       duration: duration,
       subtitleUrl: subUrl,
     };
-  }, [resolvedSrc, streamUrl, currentTime, duration, activeExternalSub, addonSubtitles, season, episode, resolvedTmdbId]);
+  })();
 
   const handleOpenExternally = (forceModal: boolean = false) => {
     if (!externalMediaMeta.url) return;
@@ -2330,16 +2356,16 @@ EventDump: ${JSON.stringify(collected)}`;
             {/* Season Selector */}
             <div className="flex items-center gap-2 px-4 py-3 border-b border-white/5">
               <button
-                disabled={episodesSeasonNum <= 1}
-                onClick={() => setEpisodesSeasonNum((n) => Math.max(1, n - 1))}
+                disabled={addonSeasons ? addonSeasons.indexOf(episodesSeasonNum) <= 0 : episodesSeasonNum <= 1}
+                onClick={() => setEpisodesSeasonNum((n) => addonSeasons ? addonSeasons[addonSeasons.indexOf(n) - 1] ?? n : Math.max(1, n - 1))}
                 className="w-7 h-7 rounded bg-white/10 text-white hover:bg-white/20 disabled:opacity-30 flex items-center justify-center font-bold text-sm"
               >‹</button>
               <span className="text-white font-semibold text-sm flex-1 text-center">
-                Season {episodesSeasonNum} of {totalSeasons}
+                Season {episodesSeasonNum}{!addonSeasons && ` of ${totalSeasons}`}
               </span>
               <button
-                disabled={episodesSeasonNum >= totalSeasons}
-                onClick={() => setEpisodesSeasonNum((n) => Math.min(totalSeasons, n + 1))}
+                disabled={addonSeasons ? addonSeasons.indexOf(episodesSeasonNum) >= addonSeasons.length - 1 : episodesSeasonNum >= totalSeasons}
+                onClick={() => setEpisodesSeasonNum((n) => addonSeasons ? addonSeasons[addonSeasons.indexOf(n) + 1] ?? n : Math.min(totalSeasons, n + 1))}
                 className="w-7 h-7 rounded bg-white/10 text-white hover:bg-white/20 disabled:opacity-30 flex items-center justify-center font-bold text-sm"
               >›</button>
             </div>
@@ -2401,7 +2427,7 @@ EventDump: ${JSON.stringify(collected)}`;
 
       {showStreamPicker && movieId && (
         <StreamPickerModal
-          tmdbId={movieId} type={mediaType!}
+          tmdbId={movieId} metadata={playbackMetadata} type={mediaType!}
           season={streamPickerSeason ?? (season ? parseInt(season) : undefined)}
           episode={streamPickerEpisode ?? (episode ? parseInt(episode) : undefined)}
           onClose={() => {
@@ -2413,8 +2439,8 @@ EventDump: ${JSON.stringify(collected)}`;
             const url = stream.url ? encodeURIComponent(stream.url) : "";
             const activeSeason = streamPickerSeason ?? (season ? parseInt(season) : undefined);
             const activeEpisode = streamPickerEpisode ?? (episode ? parseInt(episode) : undefined);
-            let route = `/player?id=${movieId}&type=${mediaType}&url=${url}`;
-            if (activeSeason && activeEpisode) route += `&s=${activeSeason}&e=${activeEpisode}`;
+            let route = `/player?id=${encodeURIComponent(movieId)}&type=${mediaType}&url=${url}`;
+            if (activeSeason != null && activeEpisode != null) route += `&s=${activeSeason}&e=${activeEpisode}`;
             // Remember which addon this stream came from (in sessionStorage, NOT the
             // route) so the next episode resolves from the same source without
             // polluting the addon URL with query params.
@@ -2422,7 +2448,7 @@ EventDump: ${JSON.stringify(collected)}`;
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ok */ }
-            window.location.replace(playerRoute(route));
+            window.location.replace(playerRoute(route, playbackMetadata));
             setShowStreamPicker(false);
             setStreamPickerSeason(null);
             setStreamPickerEpisode(null);

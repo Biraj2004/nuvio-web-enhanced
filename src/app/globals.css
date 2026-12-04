@@ -17,6 +17,10 @@
   --nuvio-watched: #b9d9ff;
   --nuvio-watched-hover: #93bef5;
   --nuvio-on-watched: #10263d;
+  --nuvio-type-movie: #f6d18c;
+  --nuvio-type-movie-bg: #332818;
+  --nuvio-type-series: #d4c3ff;
+  --nuvio-type-series-bg: #302644;
   --nuvio-danger: oklch(50.5% 0.213 27.518);
   --nuvio-danger-hover: oklch(57.7% 0.245 27.325);
   --nuvio-on-danger: #ffffff;
@@ -26,6 +30,19 @@
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--nuvio-focus);
   outline-offset: 3px;
+}
+
+.nuvio-media-type {
+  --type-ink: var(--nuvio-type-movie);
+  --type-surface: var(--nuvio-type-movie-bg);
+  color: var(--type-ink);
+  background-color: var(--type-surface);
+  border: 1px solid color-mix(in srgb, var(--type-ink) 35%, var(--type-surface));
+}
+
+.nuvio-media-type[data-media-type="series"] {
+  --type-ink: var(--nuvio-type-series);
+  --type-surface: var(--nuvio-type-series-bg);
 }
 
 .nuvio-watched-button {

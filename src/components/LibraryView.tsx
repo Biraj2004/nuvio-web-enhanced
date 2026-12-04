@@ -1,6 +1,6 @@
 "use client";
 
-import { playerRoute } from "@/lib/playerRoute";
+import { findRecentAddonPlayback, playerRoute } from "@/lib/playerRoute";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
@@ -16,7 +16,7 @@ import {
   isInLibrary,
   deduplicateLibraryItems,
 } from "@/lib/library";
-import { TMDBMovie, TMDB_IMAGE_W500, tmdb, TMDB_API_KEY } from "@/lib/tmdb";
+import { TMDBMovie, TMDB_IMAGE_W500, tmdb } from "@/lib/tmdb";
 import MovieModal from "./MovieModal";
 import WatchedControl from "./WatchedControl";
 import TorboxLibrary from "./TorboxLibrary";
@@ -133,7 +133,7 @@ export default function LibraryView() {
       setAddSearching(true);
       try {
         const res = await tmdb.get(
-          `/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(
+          `/search/multi?query=${encodeURIComponent(
             query
           )}&language=en-US`, { signal: controller.signal }
         );
@@ -159,6 +159,11 @@ export default function LibraryView() {
   const [failedPosters, setFailedPosters] = useState<Record<string, boolean>>({});
 
   const handleCardClick = (item: LibraryItem) => {
+    const addonTitle = findRecentAddonPlayback(String(item.id), item.type === "movie" ? "movie" : "tv");
+    if (addonTitle) {
+      setSelectedMovie(addonTitle);
+      return;
+    }
     const numericId = item.tmdbId
       ? Number(item.tmdbId)
       : !isNaN(Number(item.id))
@@ -166,7 +171,7 @@ export default function LibraryView() {
       : 0;
 
     const movieObj: TMDBMovie = {
-      id: numericId,
+      id: numericId || item.id,
       imdb_id: item.imdbId || (String(item.id).startsWith("tt") ? String(item.id) : undefined),
       title: item.title,
       name: item.title,
@@ -792,14 +797,14 @@ export default function LibraryView() {
           onClose={() => setSelectedMovie(null)}
           onPlay={(movie, stream, season, episode) => {
             const url = stream.url ? encodeURIComponent(stream.url) : "";
-            const tmdbId = movie.id;
+            const tmdbId = encodeURIComponent(movie.id);
             const type = movie.media_type || (movie.title ? "movie" : "tv");
             let route = `/player?id=${tmdbId}&type=${type}&url=${url}`;
             if (stream.infoHash) route += `&hash=${stream.infoHash}`;
             if (stream.headers) {
               route += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
             }
-            if (season && episode) route += `&s=${season}&e=${episode}`;
+            if (season != null && episode != null) route += `&s=${season}&e=${episode}`;
             if (stream.addonUrl) {
               try {
                 sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
@@ -807,7 +812,7 @@ export default function LibraryView() {
                 /* ignore */
               }
             }
-            window.location.href = playerRoute(route);
+            window.location.href = playerRoute(route, movie.addon ? movie : undefined);
           }}
         />
       )}

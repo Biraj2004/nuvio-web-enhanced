@@ -1,11 +1,13 @@
 "use client";
 
+import { resolveCatalogTitle } from "@/lib/addonMetadata";
+
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Collection, CollectionFolder, CollectionSource, pullCollections, loadLocalCollections, normalizeGithubUrl } from "@/lib/collections";
 import { TMDBMovie } from "@/lib/tmdb";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
-import { fetchTmdbCollectionSource, resolveStremioIdToMovie } from "@/lib/tmdb";
+import { fetchTmdbCollectionSource } from "@/lib/tmdb";
 import { extractYear } from "@/lib/searchUtils";
 import MediaPosterCard from "./MediaPosterCard";
 import { useRouter } from "next/navigation";
@@ -338,7 +340,7 @@ function FolderAsMovieRow({
   const handleMovieClick = async (meta: CatalogMeta) => {
     setResolvingId(meta.id);
     try {
-      const movie = await resolveStremioIdToMovie(meta.id, meta.type, {
+      const movie = await resolveCatalogTitle(meta, {
         name: meta.name,
         year: extractYear(meta.releaseInfo) || undefined,
       });

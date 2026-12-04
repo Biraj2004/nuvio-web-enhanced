@@ -1,11 +1,13 @@
 "use client";
 
+import { resolveCatalogTitle } from "@/lib/addonMetadata";
+
 import { playerRoute } from "@/lib/playerRoute";
 
 import React, { useEffect, useState, useCallback, useRef, useSyncExternalStore } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { pullCollections, loadLocalCollections, Collection, CollectionFolder, CollectionSource, normalizeGithubUrl } from "@/lib/collections";
-import { fetchTmdbCollectionSourcePage, resolveStremioIdToMovie, TMDBMovie } from "@/lib/tmdb";
+import { fetchTmdbCollectionSourcePage, TMDBMovie } from "@/lib/tmdb";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import MovieModal from "@/components/MovieModal";
@@ -750,7 +752,7 @@ export default function FolderPage() {
   // â”€â”€ Card click â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const handleCardClick = async (meta: CatalogMeta) => {
     setResolvingId(meta.id);
-    const movie = await resolveStremioIdToMovie(meta.id, meta.type);
+    const movie = await resolveCatalogTitle(meta);
     setResolvingId(null);
     if (movie) handleSelectMovie(movie);
   };
@@ -862,19 +864,19 @@ export default function FolderPage() {
             sessionStorage.setItem(`nuvio_folder_scroll_${folderId}`, String(window.scrollY));
 
             const url = stream.url ? encodeURIComponent(stream.url) : "";
-            const tmdbId = movie.id;
+            const tmdbId = encodeURIComponent(movie.id);
             const type = movie.media_type || (movie.title ? "movie" : "tv");
             let route = `/player?id=${tmdbId}&type=${type}&url=${url}`;
             if (stream.infoHash) route += `&hash=${stream.infoHash}`;
             if (stream.headers) {
               route += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
             }
-            if (season && episode) route += `&s=${season}&e=${episode}`;
+            if (season != null && episode != null) route += `&s=${season}&e=${episode}`;
             try {
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ok */ }
-            window.location.href = playerRoute(route);
+            window.location.href = playerRoute(route, movie.addon ? movie : undefined);
           }}
         />
       )}

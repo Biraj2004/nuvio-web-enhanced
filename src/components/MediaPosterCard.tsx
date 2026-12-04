@@ -5,6 +5,7 @@ import React, { useState } from "react";
 export interface MediaPosterCardProps {
   title: string;
   subtitle?: string;
+  mediaTypeLabel?: "Movie" | "Series";
   posterUrl?: string | null;
   variant?: "poster" | "landscape";
   fullWidth?: boolean;
@@ -22,6 +23,7 @@ export interface MediaPosterCardProps {
 export default function MediaPosterCard({
   title,
   subtitle,
+  mediaTypeLabel,
   posterUrl,
   variant = "poster",
   fullWidth = false,
@@ -46,7 +48,7 @@ export default function MediaPosterCard({
   return (
     <button
       type="button"
-      aria-label={ariaLabel || `View details for ${displayTitle}`}
+      aria-label={ariaLabel || `View details for ${displayTitle}${mediaTypeLabel ? `, ${mediaTypeLabel}` : ""}`}
       onClick={onClick}
       className={`group/card flex flex-col justify-start items-stretch text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white rounded-xl ${sizeClass}`}
     >
@@ -113,9 +115,18 @@ export default function MediaPosterCard({
       <p className="mt-2 text-white text-sm font-semibold line-clamp-1 group-hover/card:text-white/90">
         {displayTitle}
       </p>
-      <p className="mt-0.5 text-xs text-[#888] min-h-4 line-clamp-1">
-        {subtitle && subtitle.trim() ? subtitle : "\u00A0"}
-      </p>
+      {mediaTypeLabel ? (
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-(--nuvio-text-muted)">
+          {subtitle && <span>{subtitle}</span>}
+          <span data-media-type={mediaTypeLabel.toLowerCase()} className="nuvio-media-type rounded-md px-1.5 py-px text-[11px] leading-4 font-semibold">
+            {mediaTypeLabel}
+          </span>
+        </div>
+      ) : (
+        <p className="mt-0.5 text-xs text-[#888] min-h-4 line-clamp-1">
+          {subtitle && subtitle.trim() ? subtitle : "\u00A0"}
+        </p>
+      )}
     </button>
   );
 }

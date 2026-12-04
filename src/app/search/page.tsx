@@ -6,13 +6,18 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Sidebar from "@/components/Sidebar";
 import MovieModal from "@/components/MovieModal";
 import MediaPosterCard from "@/components/MediaPosterCard";
-import { tmdb, TMDB_API_KEY, TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
+import { tmdb, TMDBMovie, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { fetchAddonManifest, fetchAddons } from "@/lib/addons";
 import { searchCollectionCatalog } from "@/lib/catalogs";
 import { normalizeGithubUrl } from "@/lib/collections";
 import { useProfiles } from "@/lib/useProfiles";
+import { useAuth } from "@/lib/useAuth";
+import { config } from "@/lib/config";
+import { resolveAddonTitle } from "@/lib/addonMetadata";
 import {
+  adjacentFirstLetterQueries,
   buildFallbackQueries,
+  matchesCorrection,
   categorizeTmdbSearchResults,
   extractYear,
   formatCatalogSectionTitle,
@@ -23,19 +28,18 @@ import {
   type SearchSectionItem,
 } from "@/lib/searchUtils";
 
-const SEARCH_CACHE_KEY = "lastSearchSectionsV2";
 const suggestionCache = new Map<string, string | null>();
 
 async function searchTmdbRaw(query: string, signal: AbortSignal): Promise<{ movies: TMDBMovie[]; tv: TMDBMovie[] }> {
   const [movieRes, tvRes] = await Promise.all([
     tmdb
-      .get(`/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}&language=en-US`, { signal })
+      .get(`/search/movie?query=${encodeURIComponent(query)}&language=en-US`, { signal })
       .catch((err) => {
         if (signal.aborted) throw err;
         return { data: { results: [] } };
       }),
     tmdb
-      .get(`/search/tv?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}&language=en-US`, { signal })
+      .get(`/search/tv?query=${encodeURIComponent(query)}&language=en-US`, { signal })
       .catch((err) => {
         if (signal.aborted) throw err;
         return { data: { results: [] } };
@@ -97,11 +101,23 @@ async function fetchSpellingSuggestion(query: string, signal: AbortSignal): Prom
 
 export default function SearchPage() {
   const { activeProfileId, loading: profilesLoading } = useProfiles();
+  const { user, loading } = useAuth();
+  if (loading || profilesLoading) return <div role="status" className="p-6 text-white">Loading search…</div>;
+  const addonOnly = Boolean(user) && config.signedInAddonOnlySearch;
+  const scope = `${user?.id ?? "guest"}:${activeProfileId}:${addonOnly ? "addons" : "mixed"}`;
+  return <ScopedSearch key={scope} profileId={activeProfileId} addonOnly={addonOnly} scope={scope} />;
+}
+
+function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profileId: number; addonOnly: boolean; scope: string }) {
+  const searchCacheKey = "nuvio:search:sections:" + scope;
+  const searchQueryKey = "nuvio:search:query:" + scope;
+  const searchMovieKey = "nuvio:search:movie:" + scope;
   const [query, setQuery] = useState("");
   const [sections, setSections] = useState<SearchSection[]>([]);
   const [correctedQuery, setCorrectedQuery] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState(false);
+  const [noCatalogs, setNoCatalogs] = useState(false);
   const [restored, setRestored] = useState(false);
   const [expandedSectionId, setExpandedSectionId] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<"all" | "movie" | "series" | "anime">("all");
@@ -109,17 +125,20 @@ export default function SearchPage() {
   const [resolvingKey, setResolvingKey] = useState<string | null>(null);
 
   const restoredQuery = useRef<string | null>(null);
+  const selection = useRef<AbortController | null>(null);
   const catalogsCache = useRef<{ profileId: number; catalogs: SearchableCatalog[] } | null>(null);
+
+  useEffect(() => () => selection.current?.abort(), []);
 
   // Restore session search when returning through the sidebar or from playback.
   useEffect(() => {
     const timer = setTimeout(() => {
-      const q = sessionStorage.getItem("lastSearchQuery");
-      const cachedRaw = sessionStorage.getItem(SEARCH_CACHE_KEY);
-      const m = sessionStorage.getItem("lastOpenedMovie");
+      const q = sessionStorage.getItem(searchQueryKey);
+      const cachedRaw = sessionStorage.getItem(searchCacheKey);
+      const m = sessionStorage.getItem(searchMovieKey);
       if (q?.trim()) {
         setQuery(q);
-        if (cachedRaw) {
+        if (cachedRaw && !addonOnly) {
           try {
             const parsed = JSON.parse(cachedRaw);
             if (Array.isArray(parsed?.sections)) {
@@ -130,7 +149,7 @@ export default function SearchPage() {
           } catch { /* ignore */ }
         }
       }
-      if (m && q?.trim()) {
+      if (m && q?.trim() && !addonOnly) {
         try {
           setSelectedMovie(JSON.parse(m));
         } catch { /* ignore */ }
@@ -139,11 +158,11 @@ export default function SearchPage() {
     }, 0);
 
     return () => clearTimeout(timer);
-  }, []);
+  }, [addonOnly, searchCacheKey, searchQueryKey, searchMovieKey]);
 
   // Debounced sectioned search + typo fallback + searchable addon catalogs.
   useEffect(() => {
-    if (!restored || profilesLoading) return;
+    if (!restored) return;
     const trimmed = query.trim();
     if (trimmed && restoredQuery.current === trimmed) {
       return;
@@ -156,8 +175,8 @@ export default function SearchPage() {
         setCorrectedQuery(null);
         setSearchError(false);
         setLoading(false);
-        sessionStorage.removeItem("lastSearchQuery");
-        sessionStorage.removeItem(SEARCH_CACHE_KEY);
+        sessionStorage.removeItem(searchQueryKey);
+        sessionStorage.removeItem(searchCacheKey);
       }, 0);
       return () => clearTimeout(clearTimer);
     }
@@ -170,8 +189,8 @@ export default function SearchPage() {
       setSearchError(false);
       setCorrectedQuery(null);
       setExpandedSectionId(null);
-      sessionStorage.removeItem(SEARCH_CACHE_KEY);
-      sessionStorage.setItem("lastSearchQuery", trimmed);
+      sessionStorage.removeItem(searchCacheKey);
+      sessionStorage.setItem(searchQueryKey, trimmed);
 
       try {
         // Resolve searchable catalogs for active profile (cached per profile during session).
@@ -179,7 +198,7 @@ export default function SearchPage() {
           if (catalogsCache.current?.profileId === activeProfileId) {
             return catalogsCache.current.catalogs;
           }
-          const addons = await fetchAddons(activeProfileId);
+          const addons = await fetchAddons(activeProfileId, { installedOnly: addonOnly });
           const enabled = addons.filter((a) => a.enabled !== false);
           const withManifests = await Promise.all(
             enabled.map(async (addon) => ({
@@ -187,6 +206,9 @@ export default function SearchPage() {
               manifest: addon.manifest || (await fetchAddonManifest(addon.url)),
             })),
           );
+          if (addonOnly && enabled.length && !withManifests.some((addon) => addon.manifest)) {
+            throw new Error("Add-on manifests unavailable");
+          }
           const discovered = getSearchableCatalogs(withManifests);
           catalogsCache.current = { profileId: activeProfileId, catalogs: discovered };
           return discovered;
@@ -208,8 +230,8 @@ export default function SearchPage() {
 
         // Start both TMDB search and addon catalog discovery in parallel,
         // rendering TMDB sections immediately so slow external addons never block typing feedback.
-        const catalogsPromise = loadCatalogs().catch(() => [] as SearchableCatalog[]);
-        const rawTmdb = await searchTmdbRaw(trimmed, signal);
+        const catalogsPromise = loadCatalogs().catch(() => null);
+        const rawTmdb = addonOnly ? { movies: [], tv: [] } : await searchTmdbRaw(trimmed, signal);
         if (signal.aborted) return;
 
         let categorized = categorizeTmdbSearchResults(rawTmdb.movies, rawTmdb.tv);
@@ -223,12 +245,16 @@ export default function SearchPage() {
           setCorrectedQuery(null);
         }
 
-        const catalogs = await catalogsPromise;
+        const discoveredCatalogs = await catalogsPromise;
         if (signal.aborted) return;
+        if (addonOnly && !discoveredCatalogs) throw new Error("Search catalogs unavailable");
+        const catalogs = discoveredCatalogs ?? [];
 
-        const addonTimeoutSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+        setNoCatalogs(addonOnly && !catalogs.length);
+        let successfulCatalogRequests = 0;
         const runTimedAddonSearches = async (searchText: string) => {
           if (!catalogs.length) return [];
+          const addonTimeoutSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
           const settled = await Promise.all(
             catalogs.map(async (catalog, index): Promise<SearchSection | null> => {
               const metas = await searchCollectionCatalog(
@@ -237,23 +263,27 @@ export default function SearchPage() {
                 catalog.catalogId,
                 searchText,
                 addonTimeoutSignal,
-              );
+                addonOnly,
+              ).catch(() => null);
+              if (!metas) return null;
+              successfulCatalogRequests++;
               if (signal.aborted || metas.length === 0) return null;
 
-              const isTv = catalog.type === "series" || catalog.type === "tv" || catalog.type === "anime.series";
               const items: SearchSectionItem[] = metas.map((meta, idx) => ({
                 key: `addon:${catalog.manifestUrl}:${catalog.type}:${catalog.catalogId}:${meta.id}:${idx}`,
                 id: meta.id,
                 title: meta.name,
                 year: extractYear(meta.releaseInfo),
                 posterUrl: meta.poster ? normalizeGithubUrl(meta.poster) : null,
-                mediaType: isTv ? "tv" : "movie",
+                mediaType: /^(?:series|tv|anime\.series)$/i.test(meta.type || catalog.type) ? "tv" : "movie",
+                addon: { manifestUrl: catalog.manifestUrl, type: meta.type || catalog.type, meta },
               }));
 
               return {
                 id: `addon:${index}:${catalog.type}:${catalog.catalogId}`,
                 title: formatCatalogSectionTitle(catalog.catalogName, catalog.type),
                 kind: "addon",
+                catalogType: catalog.type,
                 items,
               };
             }),
@@ -265,8 +295,34 @@ export default function SearchPage() {
         if (signal.aborted) return;
 
         // Automatic spelling-mistake recovery when TMDB returns no hits.
-        if (!hasImmediateTmdb) {
-          const candidates = buildFallbackQueries(trimmed);
+        const literalMatch = addonSections.some((section) => section.items.some((item) => matchesCorrection(item.title, trimmed)));
+        if (addonOnly && catalogs.length && successfulCatalogRequests && !literalMatch && trimmed.length >= 4) {
+          const tried = new Set([trimmed.toLowerCase()]);
+          const tryCandidate = async (candidate: string) => {
+            if (signal.aborted || tried.has(candidate.toLowerCase())) return false;
+            tried.add(candidate.toLowerCase());
+            const hits = await runTimedAddonSearches(candidate);
+            if (!hits.some((section) => section.items.some((item) => matchesCorrection(item.title, candidate)))) return false;
+            addonSections = hits.map((section) => ({ ...section, items: section.items.filter((item) => matchesCorrection(item.title, candidate)) }))
+              .filter((section) => section.items.length);
+            usedCorrection = candidate;
+            return true;
+          };
+          for (const candidate of buildFallbackQueries(trimmed)) {
+            if (await tryCandidate(candidate)) break;
+          }
+          if (!usedCorrection) {
+            for (const candidate of adjacentFirstLetterQueries(trimmed)) {
+              if (await tryCandidate(candidate)) break;
+            }
+          }
+          if (!usedCorrection && !signal.aborted && !addonSections.length) {
+            const suggestion = await fetchSpellingSuggestion(trimmed, AbortSignal.any([signal, AbortSignal.timeout(2500)]));
+            if (suggestion) await tryCandidate(suggestion);
+          }
+        }
+        if (!addonOnly && !hasImmediateTmdb) {
+          const candidates = [...buildFallbackQueries(trimmed), ...adjacentFirstLetterQueries(trimmed)];
 
           const addonLeadTitle = addonSections[0]?.items[0]?.title;
           if (addonLeadTitle && addonLeadTitle.toLowerCase() !== trimmed.toLowerCase()) {
@@ -274,11 +330,13 @@ export default function SearchPage() {
           }
 
           let recovered = false;
+          const matchesCandidate = (results: ReturnType<typeof categorizeTmdbSearchResults>, candidate: string) =>
+            [results.movies, results.series, results.anime].some((items) => items.some((item) => matchesCorrection(item.title, candidate)));
           for (const candidate of candidates) {
             if (signal.aborted) return;
             const retry = await searchTmdbRaw(candidate, signal);
             const nextCat = categorizeTmdbSearchResults(retry.movies, retry.tv);
-            if (nextCat.movies.length || nextCat.series.length || nextCat.anime.length) {
+            if (matchesCandidate(nextCat, candidate)) {
               categorized = nextCat;
               usedCorrection = candidate;
               recovered = true;
@@ -291,7 +349,7 @@ export default function SearchPage() {
             if (suggestion && !signal.aborted) {
               const retry = await searchTmdbRaw(suggestion, signal);
               const nextCat = categorizeTmdbSearchResults(retry.movies, retry.tv);
-              if (nextCat.movies.length || nextCat.series.length || nextCat.anime.length) {
+              if (matchesCandidate(nextCat, suggestion)) {
                 categorized = nextCat;
                 usedCorrection = suggestion;
                 recovered = true;
@@ -306,13 +364,14 @@ export default function SearchPage() {
 
         if (signal.aborted) return;
 
-        const nextSections = [...buildTmdbSections(categorized), ...addonSections];
+        const nextSections = addonOnly ? addonSections : [...buildTmdbSections(categorized), ...addonSections];
+        if (addonOnly && catalogs.length && !successfulCatalogRequests) setSearchError(true);
 
         setSections(nextSections);
         setCorrectedQuery(usedCorrection);
         try {
           sessionStorage.setItem(
-            SEARCH_CACHE_KEY,
+            searchCacheKey,
             JSON.stringify({ sections: nextSections, correctedQuery: usedCorrection }),
           );
         } catch { /* ignore storage quota */ }
@@ -330,7 +389,7 @@ export default function SearchPage() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, restored, profilesLoading, activeProfileId]);
+  }, [query, restored, activeProfileId, addonOnly, searchCacheKey, searchQueryKey]);
 
   const handleClear = () => {
     setQuery("");
@@ -339,37 +398,43 @@ export default function SearchPage() {
     setSearchError(false);
     setSelectedCategory("all");
     setExpandedSectionId(null);
-    sessionStorage.removeItem("lastSearchQuery");
-    sessionStorage.removeItem(SEARCH_CACHE_KEY);
+    sessionStorage.removeItem(searchQueryKey);
+    sessionStorage.removeItem(searchCacheKey);
   };
 
   const handleSelectMovie = (movie: TMDBMovie | null) => {
     setSelectedMovie(movie);
     if (movie) {
       try {
-        sessionStorage.setItem("lastOpenedMovie", JSON.stringify(movie));
+        sessionStorage.setItem(searchMovieKey, JSON.stringify(movie));
       } catch { /* ignore */ }
     } else {
-      sessionStorage.removeItem("lastOpenedMovie");
+      sessionStorage.removeItem(searchMovieKey);
     }
   };
 
   const handleItemClick = async (item: SearchSectionItem) => {
+    selection.current?.abort();
+    const request = new AbortController();
+    selection.current = request;
     if (item.tmdbMovie) {
+      setResolvingKey(null);
       handleSelectMovie(item.tmdbMovie);
       return;
     }
     setResolvingKey(item.key);
     try {
-      const resolved = await resolveStremioIdToMovie(item.id, item.mediaType, {
+      const resolved = item.addon ? await resolveAddonTitle(item.addon, request.signal) : await resolveStremioIdToMovie(item.id, item.mediaType, {
         name: item.title,
         year: item.year || undefined,
       });
-      if (resolved) {
+      if (resolved && !request.signal.aborted) {
         handleSelectMovie(resolved);
       }
+    } catch {
+      if (!request.signal.aborted) setSearchError(true);
     } finally {
-      setResolvingKey((current) => (current === item.key ? null : current));
+      if (selection.current === request) setResolvingKey(null);
     }
   };
 
@@ -378,9 +443,9 @@ export default function SearchPage() {
     const tabs: Array<{ id: "all" | "movie" | "series" | "anime"; label: string }> = [
       { id: "all", label: "All" },
     ];
-    if (kinds.has("movie")) tabs.push({ id: "movie", label: "Movies" });
-    if (kinds.has("series")) tabs.push({ id: "series", label: "Series" });
-    if (kinds.has("anime")) tabs.push({ id: "anime", label: "Anime" });
+    if (kinds.has("movie") || sections.some((section) => section.items.some((item) => item.addon?.type === "movie"))) tabs.push({ id: "movie", label: "Movies" });
+    if (kinds.has("series") || sections.some((section) => section.items.some((item) => ["series", "tv"].includes(item.addon?.type || "")))) tabs.push({ id: "series", label: "Series" });
+    if (kinds.has("anime") || sections.some((section) => section.items.some((item) => item.addon?.type.startsWith("anime")))) tabs.push({ id: "anime", label: "Anime" });
     return tabs;
   }, [sections]);
 
@@ -411,7 +476,7 @@ export default function SearchPage() {
           <div className="mb-6">
             <h1 className="text-3xl font-bold text-white tracking-tight">Search</h1>
             <p className="text-[#888] text-sm mt-1">
-              Find movies, series, and anime organized by section across TMDB and installed catalogs.
+              {addonOnly ? "Find movies, series, and anime from your enabled add-ons." : "Find movies, series, and anime across TMDB and installed catalogs."}
             </p>
           </div>
 
@@ -536,11 +601,12 @@ export default function SearchPage() {
                 </svg>
               </div>
               <h3 className="text-white font-bold text-lg mb-1">
-                {searchError ? "Search is unavailable" : "No matching titles"}
+                {searchError ? "Search is unavailable" : noCatalogs ? "No searchable add-ons enabled" : "No matching titles"}
               </h3>
               <p className="text-[#888] text-xs leading-relaxed mb-6">
                 {searchError
                   ? "Check your connection and try searching again."
+                  : noCatalogs ? "Enable an add-on with a search catalog in Settings."
                   : <>We couldn&apos;t find any titles matching &ldquo;{query.trim()}&rdquo;.</>}
               </p>
               <button
@@ -572,20 +638,20 @@ export default function SearchPage() {
           onClose={() => handleSelectMovie(null)}
           onPlay={(movie, stream, season, episode) => {
             const url = stream.url ? encodeURIComponent(stream.url) : "";
-            const id = movie.id;
+            const id = encodeURIComponent(movie.id);
             const type = movie.media_type || (movie.title ? "movie" : "tv");
             let route = `/player?id=${id}&type=${type}&url=${url}`;
             if (stream.headers) {
               route += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
             }
-            if (season && episode) {
+            if (season != null && episode != null) {
               route += `&s=${season}&e=${episode}`;
             }
             try {
               if (stream.addonUrl) sessionStorage.setItem("nuvio.currentAddonUrl", stream.addonUrl);
               else sessionStorage.removeItem("nuvio.currentAddonUrl");
             } catch { /* ignore */ }
-            window.location.href = playerRoute(route);
+            window.location.href = playerRoute(route, movie.addon ? movie : undefined);
           }}
         />
       )}
@@ -670,6 +736,9 @@ function SearchSectionRow({
               key={item.key}
               title={item.title}
               subtitle={item.year}
+              mediaTypeLabel={section.catalogType?.toLowerCase() === "collection" ||
+                (item.addon && !/^(?:movies?|series|tv|anime\.(?:movies?|series))$/i.test(item.addon.type))
+                ? undefined : item.mediaType === "tv" ? "Series" : "Movie"}
               posterUrl={item.posterUrl}
               fullWidth={expanded}
               resolving={resolvingKey === item.key}

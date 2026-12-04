@@ -50,6 +50,7 @@ interface WatchedControlProps {
   tmdbId?: number | string;
   title: string;
   card?: boolean;
+  addonRoster?: EpisodeNumber[];
 }
 
 interface UnmarkRequest {
@@ -59,7 +60,7 @@ interface UnmarkRequest {
   rows: WatchedRow[];
 }
 
-export default function WatchedControl({ identity, tmdbId, title, card = false }: WatchedControlProps) {
+export default function WatchedControl({ identity, tmdbId, title, card = false, addonRoster }: WatchedControlProps) {
   const snapshot = useSyncExternalStore(subscribeWatched, getWatchedSnapshot, () => undefined);
   const [roster, setRoster] = useState<EpisodeNumber[]>();
   const [busy, setBusy] = useState(false);
@@ -71,14 +72,14 @@ export default function WatchedControl({ identity, tmdbId, title, card = false }
   const scope = getLibraryScope();
   const resolvedIdentity = expandWatchedIdentity(identity, snapshot?.aliases);
   const seriesTmdbId = tmdbId ?? resolvedIdentity.ids.find((id) => /^tmdb:\d+$/.test(String(id)))?.toString().slice(5);
-  const status = watchedStatus(getWatchedRows(snapshot), resolvedIdentity, roster);
+  const status = watchedStatus(getWatchedRows(snapshot), resolvedIdentity, addonRoster ?? roster);
   const pending = snapshot?.pending.some((edit) => findWatched(edit.rows, resolvedIdentity).length > 0);
   const checking = !snapshot || (!scope?.startsWith("guest:") && !snapshot.checked && !snapshot.failed && !pending);
   const syncLabel = pending ? (snapshot?.failed ? "Saved here. Retry watched sync." : "Watched sync pending.") : "";
   const hasWatchedEpisodes = status !== "unwatched" && identity.content_type === "series";
 
   useEffect(() => {
-    if (!hasWatchedEpisodes || seriesTmdbId == null) return;
+    if (addonRoster || !hasWatchedEpisodes || seriesTmdbId == null) return;
     let current = true;
     const load = () => { void loadRoster(seriesTmdbId).then((episodes) => {
       if (current) setRoster(episodes);
@@ -94,7 +95,7 @@ export default function WatchedControl({ identity, tmdbId, title, card = false }
       observer.observe(trigger.current);
     } else load();
     return () => { current = false; observer?.disconnect(); };
-  }, [card, hasWatchedEpisodes, seriesTmdbId]);
+  }, [addonRoster, card, hasWatchedEpisodes, seriesTmdbId]);
 
   async function toggle() {
     if (!scope || inFlight.current) return;
@@ -111,6 +112,9 @@ export default function WatchedControl({ identity, tmdbId, title, card = false }
       }
       let episodes: EpisodeNumber[] = [];
       if (target.content_type === "series") {
+        if (addonRoster) {
+          episodes = addonRoster;
+        } else {
         let seriesId = seriesTmdbId;
         if (seriesId == null) {
           const imdb = target.ids.find((value) => /^tt\d+$/i.test(String(value)));
@@ -120,6 +124,7 @@ export default function WatchedControl({ identity, tmdbId, title, card = false }
           target = { ...target, ids: [...target.ids, seriesId] };
         }
         episodes = await loadRoster(seriesId);
+        }
         if (!episodes.length) throw new Error("No aired regular episodes could be verified.");
         setRoster(episodes);
       }

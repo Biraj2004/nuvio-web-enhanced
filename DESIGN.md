@@ -20,6 +20,7 @@ Nuvio uses a dark color scheme with neutral charcoal behind artwork. This sectio
 | Close title details | The white × sits on a 60% black scrim with a 20% white border. Pointer hover uses an opaque fill that mixes brand red and black equally in Oklab, with a 70% brand-red border. Keyboard focus uses the shared warm outline. |
 | Close stream picker | The white × sits on a 5% white fill with a transparent border. Pointer hover adds a 20% brand-red fill and a 30% brand-red border over the dialog surface. Keyboard focus uses the shared warm outline. |
 | Watch history | `--nuvio-watched` (`#B9D9FF`) is the watched fill and the partial-state icon and border. `--nuvio-watched-hover` (`#93BEF5`) deepens the fill on interaction. Use `--nuvio-on-watched` (`#10263D`) on both blue fills. |
+| Media types | Movie uses amber ink (`--nuvio-type-movie`, `#F6D18C`) on warm charcoal (`--nuvio-type-movie-bg`, `#332818`). Series uses lavender ink (`--nuvio-type-series`, `#D4C3FF`) on plum charcoal (`--nuvio-type-series-bg`, `#302644`). The border mixes 35% of the ink with the surface. These static badges always include a text label. |
 | Sync and warnings | Emerald indicates acknowledged cloud state. Amber is used for pending sync, retry, or device-only context where applicable. Always show a text label that identifies the actual state. Yellow ratings encode a score and stay visually attached to the rating. |
 | Errors and destructive actions | Red text carries actionable errors. Use `--nuvio-danger` for a destructive confirmation and `--nuvio-danger-hover` for its hover and the poster trash hover. These use the established Tailwind red 700 and 600 values. `--nuvio-on-danger` is white. |
 
@@ -44,6 +45,7 @@ When changing a color role, update its token and this guide together. Record the
 - Keep filters, search, and sorting available when the Library toolbar wraps. Offer poster actions on touch, mouse hover, and keyboard focus. Each icon-only control needs an accessible name.
 - Keep a visible focus ring. Dialogs have a named panel, focus containment, Escape handling, and return focus to their trigger. Prefer a 44 px hit area for primary touch controls.
 - Show loading, empty, and error states in the affected area. In Library, describe where a save lives and whether it has been acknowledged. Keep TorBox Cloud a separate tab.
+- In title details, use a full-width episode search field below the Episodes heading and season control. Keep the field, clear button, season control, and episode rows keyboard reachable with at least 44 px of height. On narrow screens use smaller 16:9 thumbnails and let titles and runtimes wrap. See [title details and episode search](docs/TITLE_DETAILS.md).
 
 Check the real flows at 390, 768, and 1440 px, plus keyboard navigation, touch, zoom, long titles, and reduced motion. Playback controls need a separate landscape check.
 

@@ -1,0 +1,27 @@
+# Title details and episode search
+
+Search cards and title details identify movies with an amber **Movie** badge and series, including anime series, with a lavender **Series** badge. A recap film such as *Solo Leveling -ReAwakening-* opens as a movie. Open the *Solo Leveling* series to find **Episodes** below the synopsis.
+
+## Find an episode
+
+1. Choose a season using the dropdown next to **Episodes**. Some add-ons publish later seasons as separate series entries.
+2. Enter the displayed episode number or part of the title. Search covers the selected season, including episodes beyond the currently visible rows.
+3. Select an episode to open its stream picker. Changing seasons clears the previous filter.
+
+| Query | Matches |
+| --- | --- |
+| `12`, `012`, `#12`, `ep. 12`, or `episode 12` | Exactly episode 12 as numbered by the provider |
+| `S2E12` or `2x12` | Episode 12 when Season 2 is selected |
+| `used it` | Title text containing both words, such as *I'm Used to It.* |
+
+Title matching ignores case, punctuation, and Latin accent marks. It supports non-Latin titles. Episode numbers match by equality, so `12` never includes episode `120`. A query that specifies another season returns no match until you select that season.
+
+## Rendering and privacy
+
+The episode finder uses the existing title metadata. An add-on series uses the add-on roster by default. A TMDB-native series loads its selected season through the existing metadata route. See [deployment configuration](DEPLOYMENT.md#configure-services).
+
+The app indexes titles once per loaded season. It initially renders up to 16 matching rows, then adds the next 16 as you scroll near the end. **Load more episodes** is available for keyboard access and browsers without automatic loading. Thumbnails use native lazy loading, fixed dimensions, and a no-referrer policy.
+
+The input accepts up to 100 characters. Fixed regular expressions recognize episode number formats. Title words are compared as text, and the app never executes a user-supplied regular expression. The episode filter remains in the open details view. It makes no search API request and writes no query to storage or analytics. Selecting a result uses the original provider episode number and the existing playback path.
+
+See the [visual design guide](../DESIGN.md#color-and-theme), [playback compatibility](PLAYBACK_COMPATIBILITY.md), and [privacy policy](../PRIVACY.md).

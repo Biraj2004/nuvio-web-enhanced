@@ -14,9 +14,11 @@ export interface CatalogMeta {
   poster?: string;
   posterShape?: string;
   background?: string;
+  logo?: string;
   description?: string;
   releaseInfo?: string;
   genres?: string[];
+  manifestUrl?: string;
 }
 
 function baseFromManifest(manifestUrl: string): { base: string; query: string } {
@@ -33,6 +35,7 @@ interface RawCatalogMeta {
   poster?: string;
   posterShape?: string;
   background?: string;
+  logo?: string;
   description?: string;
   releaseInfo?: unknown;
   year?: unknown;
@@ -55,6 +58,7 @@ function normalizeCatalogMetas(metas: unknown, fallbackType: string): CatalogMet
         poster: m.poster,
         posterShape: m.posterShape,
         background: m.background,
+        logo: m.logo,
         description: m.description,
         releaseInfo: rawYear !== undefined && rawYear !== null && String(rawYear).trim()
           ? String(rawYear)
@@ -69,6 +73,7 @@ export async function searchCollectionCatalog(
   catalogId: string,
   searchQuery: string,
   signal?: AbortSignal,
+  reportFailure = false,
 ): Promise<CatalogMeta[]> {
   try {
     const trimmed = searchQuery.trim();
@@ -76,10 +81,14 @@ export async function searchCollectionCatalog(
     const { base, query } = baseFromManifest(manifestUrl);
     const url = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}/search=${encodeURIComponent(trimmed)}.json${query}`;
     const res = await fetch(url, { signal });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      if (reportFailure && res.status !== 404) throw new Error("Catalog search failed");
+      return [];
+    }
     const data = await res.json();
-    return normalizeCatalogMetas(data?.metas, type);
-  } catch {
+    return normalizeCatalogMetas(data?.metas, type).map((item) => ({ ...item, manifestUrl }));
+  } catch (error) {
+    if (reportFailure) throw error;
     return [];
   }
 }
@@ -107,7 +116,7 @@ export async function fetchCollectionCatalog(
     const res = await fetch(url);
     if (!res.ok) return [];
     const data = await res.json();
-    return normalizeCatalogMetas(data?.metas, type);
+    return normalizeCatalogMetas(data?.metas, type).map((item) => ({ ...item, manifestUrl }));
   } catch {
     return [];
   }
