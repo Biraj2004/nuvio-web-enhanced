@@ -56,6 +56,8 @@ Check the real flows at 390, 768, and 1440 px, plus keyboard navigation, touch, 
 
 Keep the Settings section navigation visible while the details pane scrolls. On narrower or shorter screens, put the section buttons in a horizontal row. Start each selected section at its top and remember the selected section per tab.
 
+In Installed Addons, use the external-link icon for opening a URL in a new tab. Show the **Open** label on wide screens. Keep the shared warm keyboard focus outline and use a 44 px target on phones.
+
 Apply playback changes immediately in the browser. Keep the player engine and core source as browser preferences. Sync profile playback changes to the account with the existing settings format, and keep pending edits locally until the account confirms them.
 
 ## Playback diagnostics

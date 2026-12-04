@@ -19,7 +19,7 @@ Related guides: [README](../README.md) · [Title details and episode search](TIT
 | `NUVIO_NATIVE_HANDOFF` | Optional Windows desktop launcher on a server bound to loopback. |
 | `NUVIO_LOCAL_COMPATIBILITY` | Optional public-destination HTTP proxy for legacy scrapers on a loopback-bound server. Leave disabled on public deployments. |
 
-With `MDBLIST_API_KEY` set, title details show available IMDb, TMDB, Metacritic, Trakt, Letterboxd, Rotten Tomatoes, Audience Score, and MyAnimeList ratings. Settings → Integrations shows whether the key is configured. MDBList ratings are independent of the add-on artwork and episode settings. See the [MDBList API documentation](https://api.mdblist.com/docs/).
+With `MDBLIST_API_KEY` set, title details show available IMDb, TMDB, Metacritic, Trakt, Letterboxd, Rotten Tomatoes, Audience Score, and MyAnimeList ratings. Settings → Integrations identifies both metadata keys as managed on the server. MDBList ratings are independent of the add-on artwork and episode settings. See the [MDBList API documentation](https://api.mdblist.com/docs/).
 
 Variables prefixed with `NEXT_PUBLIC_` are visible in the browser and require a rebuild when changed. If a prior deployment used the legacy public Trakt secret variable, rotate that secret in Trakt and configure the replacement only as `TRAKT_CLIENT_SECRET`.
 

@@ -195,7 +195,7 @@ export default function SettingsScreen() {
                   <a href={config.donationsBaseUrl} target="_blank" rel="noreferrer" className="hover:text-white transition-colors">Donate</a>
                 )}
               </div>
-              <p className="mt-4">Version 1.0.0 (web) · Based on Nuvio 0.2.12</p>
+              <p className="mt-4">Version 2.0.0 (web) · Based on NuvioTV v1.1.1</p>
             </div>
           </div>
         </section>

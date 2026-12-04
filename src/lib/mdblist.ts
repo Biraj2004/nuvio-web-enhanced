@@ -7,12 +7,6 @@ export interface ExternalRating {
 
 const cache = new Map<string, ExternalRating[]>();
 
-export async function fetchMetadataConfiguration(signal?: AbortSignal) {
-  const response = await fetch("/api/metadata", { signal, cache: "no-store" });
-  if (!response.ok) throw new Error("Metadata settings unavailable");
-  return await response.json() as { tmdb: boolean; mdblist: boolean };
-}
-
 export async function fetchExternalRatings(
   idOrImdb: string,
   type: string,

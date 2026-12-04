@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { ExternalLink } from "lucide-react";
 import {
   ManagedAddon,
   fetchAddons,
@@ -144,8 +145,9 @@ export default function AddonsSection() {
                 </div>
                 <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0 flex-wrap justify-end">
                   <button
+                    type="button"
                     onClick={() => handleCopyUrl(a.url)}
-                    className="w-9 h-9 flex items-center justify-center text-[#aaa] hover:text-white bg-white/5 hover:bg-white/10 rounded-lg transition-colors"
+                    className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-white/5 text-(--nuvio-text-muted) transition-colors hover:bg-white/10 hover:text-(--nuvio-text) motion-reduce:transition-none sm:size-9"
                     title="Copy URL"
                     aria-label="Copy URL"
                   >
@@ -161,16 +163,14 @@ export default function AddonsSection() {
                     )}
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleOpenAddon(a.url)}
-                    className="w-9 h-9 flex items-center justify-center text-[#aaa] hover:text-white bg-white/5 hover:bg-white/10 rounded-lg transition-colors"
-                    title="Open addon URL"
-                    aria-label="Open addon URL"
+                    className="inline-flex h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2 text-xs font-semibold text-(--nuvio-text) transition-colors hover:border-white/20 hover:bg-white/10 active:bg-white/15 motion-reduce:transition-none sm:h-9 sm:min-w-9 lg:px-2.5"
+                    title="Open add-on URL in a new tab"
+                    aria-label={`Open ${prettyName(a.name)} add-on URL in a new tab`}
                   >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 15.5A3.5 3.5 0 1115.5 12" />
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06A1.65 1.65 0 0015 19.4a1.65 1.65 0 00-1 .6 1.65 1.65 0 01-2 0 1.65 1.65 0 00-1-.6 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.6 15a1.65 1.65 0 00-.6-1 1.65 1.65 0 010-2 1.65 1.65 0 00.6-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-.6 1.65 1.65 0 012 0 1.65 1.65 0 001 .6 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9c.24.31.43.65.55 1" />
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M20 4v6m0 0h-6m6 0l-8 8" />
-                    </svg>
+                    <ExternalLink aria-hidden="true" className="size-4" />
+                    <span className="hidden lg:inline">Open</span>
                   </button>
                   <button
                     onClick={() => handleToggle(a.url)}
