@@ -54,6 +54,7 @@
 
 **Nuvio Web Enhanced** is a full-featured Next.js web client and media player designed to pair with a compatible Nuvio Supabase backend and user-configured streaming add-ons or direct URLs.
 
+- **Web app version:** 2.0.0, based on NuvioTV v1.1.1.
 - **Production Deployment:** [https://nuvio-web-enhanced-rho.vercel.app/](https://nuvio-web-enhanced-rho.vercel.app/)
 - **Source Repository:** [https://github.com/Biraj2004/nuvio-web-enhanced](https://github.com/Biraj2004/nuvio-web-enhanced)
 
@@ -67,7 +68,7 @@
 - **Episode Finder:** Tell movies and series apart at a glance. In series details, filter a season by episode number or title and browse long seasons in batches. [Episode search guide](docs/TITLE_DETAILS.md)
 - **Progressive Add-on Stream Picker:** Queries enabled add-ons in your active profile's saved order, reserves source filter positions immediately, and streams results as providers respond.
 - **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
-- **External Player Handoff:** Pauses and mutes browser playback cleanly before handing off title, resume position, subtitles, and supported headers to `mpv`, `VLC`, `PotPlayer`, `IINA`, or system playlists (with optional loopback Windows native handoff).
+- **External Player Handoff:** Saves the playback position and releases the browser stream before handing it off. Windows opens mpv or VLC directly through the opt-in localhost launcher. The hosted app offers a copyable mpv command, the Play in MPV context-menu link, or a VLC playlist. [External player setup](docs/PLAYBACK_COMPATIBILITY.md#direct-external-handoff)
 - **Offline-First Library Sync:** Writes library updates immediately to browser `IndexedDB` (`dexie`) per account/profile and queues signed-in edits for transactional Supabase sync; TorBox Cloud files are browsed separately.
 - **Media relay and CORS companion:** The [media resolver](docs/PLAYBACK_COMPATIBILITY.md) unwraps add-on redirects to HTTPS. The relay validates upstream destinations, preserves byte-range streaming, filters active content, and uses encrypted browser-bound tickets when a TorBox link embeds an account token. The optional [Nuvio CORS Unlocker](NuvioCorsExtension/README.md) supports direct CDN playback on desktop Chromium. Download it from [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases).
 - **Isolated scraper runtime:** Installed scraper code and settings layouts run in a browser sandbox. See the [security policy](SECURITY.md) and [local compatibility setup](docs/DEPLOYMENT.md#trusted-localhost-integrations).
@@ -140,10 +141,10 @@ npm test && npm run typecheck && npm run build
 
 Set environment variables in your hosting provider before building, since `NEXT_PUBLIC_*` values are compiled into the client bundle at build time:
 
-1. Set account and metadata variables in the server environment. Signed-in Search defaults to enabled add-on catalogs with typo recovery. See the [deployment guide](docs/DEPLOYMENT.md#configure-services) for all flags and keys.
+1. Set account and metadata variables in the server environment. On Vercel, save `TMDB_API_KEY` and `MDBLIST_API_KEY` as **Secret**. Signed-in Search defaults to enabled add-on catalogs with typo recovery. See the [deployment guide](docs/DEPLOYMENT.md#configure-services) for all flags and keys.
 2. Optional Trakt OAuth: `NEXT_PUBLIC_TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET` (server-only), `NEXT_PUBLIC_TRAKT_API_URL=https://api.trakt.tv`, and `NEXT_PUBLIC_TRAKT_REDIRECT_URI=https://<your-domain>/trakt/callback`.
 3. Public host security: keep `NUVIO_LOCAL_COMPATIBILITY=false` and `NUVIO_NATIVE_HANDOFF=false` (or unset).
-4. Optional media relay: `NEXT_PUBLIC_STREAM_PROXY=true` and comma-separated extra domains in `NUVIO_MEDIA_HOSTS`.
+4. The media relay is enabled by default and includes TorBox, Real-Debrid, and other common providers. Add `NUVIO_MEDIA_HOSTS` only if the relay needs extra trusted HTTPS CDN hostnames. [Relay setup](docs/PLAYBACK_COMPATIBILITY.md#configure-the-relay)
 
 Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

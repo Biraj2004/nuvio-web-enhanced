@@ -9,6 +9,8 @@
 - **Security Policy:** [SECURITY.md](../SECURITY.md)
 - **Add-ons after sign-out:** The extension does not load the account or add-on list. Nuvio Web loads signed-in and guest add-ons from separate [account and profile caches](../docs/LIBRARY_SYNC.md#recovering-older-local-data).
 
+The CORS Unlocker supports in-browser playback. For the separate Play in MPV extension, Windows localhost launcher, or hosted VLC playlist, see the [external playback guide](../docs/PLAYBACK_COMPATIBILITY.md#direct-external-handoff). Extra hosts in `NUVIO_MEDIA_HOSTS` apply to the server relay. The extension uses its own provider rules.
+
 ---
 
 ## What It Does
