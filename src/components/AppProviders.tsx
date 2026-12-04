@@ -8,6 +8,7 @@ import { liveQuery } from "dexie";
 import { db } from "@/lib/db";
 import { getLibraryScope, observeLibrarySnapshot, pullLibraryItems, setLibraryOwner } from "@/lib/library";
 import { observeWatchedSnapshot, syncWatchedHistory } from "@/lib/watchedHistory";
+import { hasPendingProgressRemoval, syncWatchProgressFromCloud } from "@/lib/watchProgress";
 
 function LibrarySync() {
   const { user, loading } = useAuth();
@@ -37,6 +38,7 @@ function LibrarySync() {
       if (!document.hidden && getLibraryScope() === scope) {
         void pullLibraryItems().catch(() => { /* persistent storage is unavailable */ });
         void syncWatchedHistory().catch(() => { /* persistent storage is unavailable */ });
+        if (hasPendingProgressRemoval(scope)) void syncWatchProgressFromCloud();
       }
     };
     refresh();

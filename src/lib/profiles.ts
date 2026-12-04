@@ -287,6 +287,7 @@ export async function deleteProfile(profileIndex: number): Promise<boolean> {
     if (typeof window !== "undefined") {
       localStorage.removeItem(deviceStorageKey("nuvio_watch_progress", scope, profileIndex)!);
       localStorage.removeItem(`nuvio_cloud_progress_${scope}`);
+      localStorage.removeItem(`nuvio_progress_removals_${scope}`);
       if (getLibraryScope() === `${owner}:${getActiveProfileId()}`) {
         const cached = localStorage.getItem("nuvio_profiles_cache");
         if (cached) {

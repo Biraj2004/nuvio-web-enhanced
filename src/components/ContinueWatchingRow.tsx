@@ -3,8 +3,13 @@
 import { findRecentAddonPlayback, playerRoute } from "@/lib/playerRoute";
 import { metadataImage } from "@/lib/addonMetadata";
 
-import React, { useEffect, useState, useRef } from "react";
-import { getWatchProgress, WatchProgress, syncWatchProgressFromCloud } from "@/lib/watchProgress";
+import React, { useEffect, useId, useState, useRef } from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
+import { clearContinueWatching, getCloudWatchProgress, getWatchProgress, hasPendingProgressRemoval, WatchProgress, syncWatchProgressFromCloud } from "@/lib/watchProgress";
+import { isRemovedProgress, progressId, progressType } from "@/lib/progressRemoval";
+import { useDialogFocus } from "@/lib/useDialogFocus";
+import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { getLocalPlaybackSettings } from "@/lib/playbackSettings";
 import { getLibraryScope } from "@/lib/library";
 import { getWatchedRows, isResumeHidden, subscribeWatched } from "@/lib/watchedHistory";
@@ -13,16 +18,6 @@ import { extractYear } from "@/lib/searchUtils";
 import MediaPosterCard from "./MediaPosterCard";
 import StreamPickerModal from "./StreamPickerModal";
 import { StreamItem } from "@/lib/addonService";
-
-interface CloudProgressEntry {
-  content_id: string;
-  content_type: string;
-  season?: number | null;
-  episode?: number | null;
-  position: number;
-  duration: number;
-  last_watched: number;
-}
 
 interface TmdbResolutionEntry {
   tmdbData: TMDBMovie | null;
@@ -34,227 +29,291 @@ export interface EnrichedWatchProgress extends WatchProgress {
   tmdbData?: TMDBMovie | null;
 }
 
-let cachedEnrichedItems: { scope: string; items: EnrichedWatchProgress[] } | undefined;
-const tmdbResolutionCache = new Map<string, TmdbResolutionEntry>();
+type ContinueWatchingItem = EnrichedWatchProgress & { scope: string; resumeIds: string[]; through: number; metadataReady: boolean };
 
-function readCloudProgress(): CloudProgressEntry[] {
+let cachedEnrichedItems: { scope: string; items: ContinueWatchingItem[] } | undefined;
+const tmdbResolutionCache = new Map<string, { metadata?: TmdbResolutionEntry; request: Promise<void> }>();
+const METADATA_BATCH_SIZE = 4;
+
+function metadataKey(scope: string, item: WatchProgress) {
+  return JSON.stringify([scope, progressType(item.type), progressId(item.id)]);
+}
+
+function resumeWeight(item: WatchProgress) {
+  return item.updatedAt - (progressType(item.type) === "series" && (item.season == null || item.episode == null)
+    ? 1_000_000_000_000 : 0);
+}
+
+
+async function resolveResumeMetadata(p: WatchProgress, scope: string): Promise<TmdbResolutionEntry> {
+  if (p.id.startsWith("local_")) return { tmdbData: null };
   try {
-    return JSON.parse(localStorage.getItem(`nuvio_cloud_progress_${getLibraryScope()}`) || "[]");
+    if (String(p.id).startsWith("torbox_")) {
+      const parts = String(p.id).split("_");
+      const torrentId = parseInt(parts[1]);
+
+      // Dynamically import to avoid breaking components that don't need torbox.ts
+      const { getTorboxApiKey, getTorboxTorrent } = await import("@/lib/torbox");
+      if (getLibraryScope() !== scope) return { tmdbData: null };
+      const key = getTorboxApiKey();
+      if (key) {
+        const tboxItem = await getTorboxTorrent(key, torrentId);
+        if (tboxItem && tboxItem.name) {
+          const name = tboxItem.name;
+          let cleanTitle = "";
+          let year = "";
+          let isTv = false;
+
+          // Try parsing TV show format (e.g. S01E01)
+          const tvMatch = name.match(/^(.+?)(?:\b[sS]\d{1,2}[eE]\d{1,2}\b)/i);
+          if (tvMatch) {
+            cleanTitle = tvMatch[1].replace(/[\.\_]/g, " ").trim();
+            isTv = true;
+          } else {
+            // Fallback to movie format with Year
+            const movieMatch = name.match(/^(.+?)(?:\b(19\d{2}|20\d{2})\b)/i);
+            if (movieMatch) {
+              cleanTitle = movieMatch[1].replace(/[\.\_]/g, " ").trim();
+              year = movieMatch[2];
+            }
+          }
+
+          let tmdbData = null;
+          if (cleanTitle) {
+            const { searchTmdb } = await import("@/lib/tmdb");
+            tmdbData = await searchTmdb(cleanTitle, year || undefined, isTv ? "tv" : "movie");
+          }
+
+          const resolvedTitle = (tmdbData ? (tmdbData.title || tmdbData.name) : tboxItem.name) || p.title || "Stream";
+          const resVal = { tmdbData, title: resolvedTitle };
+          return resVal;
+        }
+      }
+      const resVal = { tmdbData: null };
+      return resVal;
+    }
+
+    const tmdbType = p.type === "series" ? "tv" : p.type;
+    const rawId = /^(?:tt|tmdb:)/.test(String(p.id)) ? String(p.id) : `tmdb:${p.id}`;
+    const movie = findRecentAddonPlayback(String(p.id), tmdbType) ?? await resolveStremioIdToMovie(rawId, tmdbType);
+    const resVal = { tmdbData: movie, tmdbId: movie?.addon?.tmdbId ?? (typeof movie?.id === "number" ? movie.id : undefined) };
+    return resVal;
   } catch {
-    return [];
+    return { tmdbData: null };
   }
+}
+
+function loadResumeMetadata(key: string, item: WatchProgress, scope: string) {
+  const cached = tmdbResolutionCache.get(key);
+  if (cached) return cached.request;
+  const entry: { metadata?: TmdbResolutionEntry; request: Promise<void> } = {
+    request: resolveResumeMetadata(item, scope).then((metadata) => {
+      entry.metadata = metadata;
+      if (tmdbResolutionCache.size > 256) {
+        for (const [oldKey, old] of tmdbResolutionCache) {
+          if (!old.metadata || oldKey === key) continue;
+          tmdbResolutionCache.delete(oldKey);
+          break;
+        }
+      }
+    }),
+  };
+  tmdbResolutionCache.set(key, entry);
+  return entry.request;
 }
 
 export default function ContinueWatchingRow({ first: _unused }: { first?: boolean }) {
   void _unused;
-  const [enrichedItems, setEnrichedItems] = useState<EnrichedWatchProgress[]>(() =>
+  const [enrichedItems, setEnrichedItems] = useState<ContinueWatchingItem[]>(() =>
     cachedEnrichedItems && cachedEnrichedItems.scope === getLibraryScope() ? cachedEnrichedItems.items : [],
   );
   const [picker, setPicker] = useState<EnrichedWatchProgress | null>(null);
+  const [confirmation, setConfirmation] = useState<{ item: ContinueWatchingItem; title: string } | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pending, setPending] = useState(() => hasPendingProgressRemoval());
   const rowRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+  const confirmPanel = useDialogFocus(Boolean(confirmation), () => setConfirmation(null));
+  useLockBodyScroll(Boolean(confirmation));
 
   useEffect(() => {
     let request = 0;
-    async function loadData(pull = true) {
+    let queued = false;
+    let disposed = false;
+    let lastScope = getLibraryScope();
+
+    function loadCached() {
       const sequence = ++request;
       const scope = getLibraryScope();
       if (!scope) return;
-      // 1. Get local progress
-      let local = getWatchProgress();
       const settings = getLocalPlaybackSettings();
-      if (!settings.localWatchHistoryEnabled) {
-        local = local.filter(p => !String(p.id).startsWith("local_"));
+      const local = getWatchProgress().filter((item) => settings.localWatchHistoryEnabled || !item.id.startsWith("local_"));
+      const cloud: WatchProgress[] = getCloudWatchProgress().map((row) => ({
+        id: String(row.content_id), type: row.content_type, title: "Stream", poster: "",
+        season: row.season ?? undefined, episode: row.episode ?? undefined,
+        currentTime: row.position / 1000, duration: row.duration / 1000, updatedAt: row.last_watched,
+      }));
+      const watched = getWatchedRows();
+      const unique = new Map<string, WatchProgress>();
+      for (const item of [...local, ...cloud]) {
+        if (isResumeHidden(item.id, item.type, item.updatedAt, item.season, item.episode, undefined, watched)) continue;
+        const key = JSON.stringify([metadataKey(scope, item), item.season, item.episode]);
+        const existing = unique.get(key);
+        if (!existing || resumeWeight(item) > resumeWeight(existing)) {
+          unique.set(key, existing && item.title === "Stream" ? { ...item, title: existing.title, poster: existing.poster, tmdbId: existing.tmdbId } : item);
+        }
       }
 
-      const cloudData = ((pull ? await syncWatchProgressFromCloud() : undefined) ?? readCloudProgress()) as CloudProgressEntry[];
-      if (sequence !== request || scope !== getLibraryScope()) return;
-      const watched = getWatchedRows();
-
-      const cloudProgress: WatchProgress[] = cloudData.map((c) => ({
-        id: c.content_id,
-        type: c.content_type === "series" ? "tv" : c.content_type,
-        title: "Stream",
-        poster: "",
-        season: c.season || undefined,
-        episode: c.episode || undefined,
-        currentTime: c.position / 1000,
-        duration: c.duration / 1000,
-        updatedAt: c.last_watched
-      }));
-
-      // Merge and sort by most recently watched (default fallback)
-      const allProgress = [...local, ...cloudProgress].filter((item) =>
-        !isResumeHidden(item.id, item.type, item.updatedAt, item.season, item.episode, undefined, watched));
-
-
-      // Helper to get sort weight for an item (prefers higher season/episode)
-      const getWeight = (p: WatchProgress) => {
-        let weight = p.updatedAt;
-        if ((p.type === "tv" || p.type === "series") && (p.season === undefined || p.episode === undefined)) {
-          weight -= 1000000000000; // Heavy penalty
+      const progress = [...unique.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+      const hiddenByAlias = new WeakMap<WatchProgress, boolean>();
+      const active = () => !disposed && sequence === request && scope === getLibraryScope();
+      const publish = () => {
+        if (!active()) return;
+        const groups = new Map<string, ContinueWatchingItem>();
+        for (const row of progress) {
+          const info = tmdbResolutionCache.get(metadataKey(scope, row))?.metadata;
+          if (!info && row.title === "Stream") continue;
+          const item = { ...row, ...info, tmdbId: info?.tmdbId ?? row.tmdbId };
+          const nativeId = item.tmdbData?.addon || item.id.startsWith("torbox_") ? undefined : item.tmdbData?.id ?? item.tmdbId;
+          if (info && nativeId != null && progressId(nativeId) !== progressId(item.id)) {
+            let hidden = hiddenByAlias.get(row);
+            if (hidden === undefined) {
+              hidden = isResumeHidden(item.id, item.type, item.updatedAt, item.season, item.episode, String(nativeId), watched);
+              hiddenByAlias.set(row, hidden);
+            }
+            if (hidden) continue;
+          }
+          const group = JSON.stringify([progressType(item.type), String(item.tmdbData?.id ?? nativeId ?? progressId(item.id))]);
+          const existing = groups.get(group);
+          const preferred = existing && resumeWeight(existing) >= resumeWeight(item) ? existing : item;
+          groups.set(group, {
+            ...preferred,
+            scope,
+            resumeIds: [...new Set([...(existing?.resumeIds ?? []), item.id,
+              ...(nativeId == null ? [] : [String(nativeId)]), ...(nativeId != null && item.tmdbData?.imdb_id ? [item.tmdbData.imdb_id] : [])])],
+            through: Math.max(existing?.through ?? item.updatedAt, item.updatedAt),
+            metadataReady: Boolean(info) && (existing?.metadataReady ?? true),
+          });
         }
-        return weight;
+        const items = [...groups.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+        cachedEnrichedItems = { scope, items };
+        setEnrichedItems(items);
       };
 
-      // First pass deduplication: group by raw ID and pick the one with max weight
-      const uniqueMap = new Map<string, WatchProgress>();
-      for (const p of allProgress) {
-        const idStr = `${p.type === "movie" ? "movie" : "series"}:${p.id}:${p.season ?? ""}:${p.episode ?? ""}`;
-        if (!uniqueMap.has(idStr)) {
-          uniqueMap.set(idStr, p);
-        } else {
-          const existing = uniqueMap.get(idStr)!;
-          if (getWeight(p) > getWeight(existing)) {
-            uniqueMap.set(idStr, p);
-          }
-        }
+      publish();
+      const missing = new Map<string, WatchProgress>();
+      for (const item of progress) {
+        const key = metadataKey(scope, item);
+        if (!tmdbResolutionCache.get(key)?.metadata && !missing.has(key)) missing.set(key, item);
       }
-
-      const uniqueProgress = Array.from(uniqueMap.values());
-      uniqueProgress.sort((a, b) => b.updatedAt - a.updatedAt);
-
-      if (uniqueProgress.length > 0) {
-
-        // Fetch details from TMDB to get images
-        const enriched = await Promise.all(uniqueProgress.map(async (p) => {
-          const cacheKey = `${p.id}:${p.type}`;
-        if (tmdbResolutionCache.has(cacheKey)) {
-          const cachedData = tmdbResolutionCache.get(cacheKey);
-          return { ...p, ...cachedData };
+      const lookups = [...missing];
+      void (async () => {
+        for (let start = 0; active() && start < lookups.length; start += METADATA_BATCH_SIZE) {
+          await Promise.all(lookups.slice(start, start + METADATA_BATCH_SIZE).map(([key, item]) => loadResumeMetadata(key, item, scope)));
+          publish();
         }
-
-        try {
-          if (String(p.id).startsWith("torbox_")) {
-            const parts = String(p.id).split("_");
-            const torrentId = parseInt(parts[1]);
-
-            // Dynamically import to avoid breaking components that don't need torbox.ts
-            const { getTorboxApiKey, getTorboxTorrent } = await import("@/lib/torbox");
-            const key = getTorboxApiKey();
-            if (key) {
-              const tboxItem = await getTorboxTorrent(key, torrentId);
-              if (tboxItem && tboxItem.name) {
-                const name = tboxItem.name;
-                let cleanTitle = "";
-                let year = "";
-                let isTv = false;
-
-                // Try parsing TV show format (e.g. S01E01)
-                const tvMatch = name.match(/^(.+?)(?:\b[sS]\d{1,2}[eE]\d{1,2}\b)/i);
-                if (tvMatch) {
-                  cleanTitle = tvMatch[1].replace(/[\.\_]/g, " ").trim();
-                  isTv = true;
-                } else {
-                  // Fallback to movie format with Year
-                  const movieMatch = name.match(/^(.+?)(?:\b(19\d{2}|20\d{2})\b)/i);
-                  if (movieMatch) {
-                    cleanTitle = movieMatch[1].replace(/[\.\_]/g, " ").trim();
-                    year = movieMatch[2];
-                  }
-                }
-
-                let tmdbData = null;
-                if (cleanTitle) {
-                  const { searchTmdb } = await import("@/lib/tmdb");
-                  tmdbData = await searchTmdb(cleanTitle, year || undefined, isTv ? "tv" : "movie");
-                }
-
-                const resolvedTitle = (tmdbData ? (tmdbData.title || tmdbData.name) : tboxItem.name) || p.title || "Stream";
-                const resVal = { tmdbData, title: resolvedTitle };
-                tmdbResolutionCache.set(cacheKey, resVal);
-                return { ...p, ...resVal };
-              }
-            }
-            const resVal = { tmdbData: null };
-            tmdbResolutionCache.set(cacheKey, resVal);
-            return { ...p, ...resVal };
-          }
-
-          const tmdbType = p.type === "series" ? "tv" : p.type;
-          const rawId = /^(?:tt|tmdb:)/.test(String(p.id)) ? String(p.id) : `tmdb:${p.id}`;
-          const movie = findRecentAddonPlayback(String(p.id), tmdbType) ?? await resolveStremioIdToMovie(rawId, tmdbType);
-          const resVal = { tmdbData: movie, tmdbId: movie?.addon?.tmdbId ?? (typeof movie?.id === "number" ? movie.id : undefined) };
-          tmdbResolutionCache.set(cacheKey, resVal);
-          return { ...p, ...resVal };
-        } catch {
-          return { ...p, tmdbData: null };
-        }
-      }));
-
-      // Second pass deduplication: cloud uses IMDb IDs, local uses TMDB IDs.
-      // Group by resolved TMDB ID and again pick max weight.
-      const finalMap = new Map<string, EnrichedWatchProgress>();
-
-      if (sequence !== request || scope !== getLibraryScope()) return;
-      for (const item of enriched) {
-        if (isResumeHidden(item.id, item.type, item.updatedAt, item.season, item.episode,
-          item.tmdbData?.addon || item.tmdbData?.id == null ? undefined : String(item.tmdbData.id), watched)) continue;
-        const resolvedId = `${item.type === "movie" ? "movie" : "series"}:${item.tmdbData?.id || item.id}`;
-        if (!finalMap.has(resolvedId)) {
-          finalMap.set(resolvedId, item);
-        } else {
-          const existing = finalMap.get(resolvedId)!;
-          if (getWeight(item) > getWeight(existing)) {
-            finalMap.set(resolvedId, item);
-          }
-        }
-      }
-
-      const finalItems = Array.from(finalMap.values());
-      finalItems.sort((a, b) => b.updatedAt - a.updatedAt);
-      cachedEnrichedItems = { scope, items: finalItems };
-      setEnrichedItems(finalItems);
-    } else {
-      cachedEnrichedItems = { scope, items: [] };
-      setEnrichedItems([]);
+      })();
     }
-  }
 
-  void loadData();
+    const refresh = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (disposed) return;
+        setPending(hasPendingProgressRemoval(lastScope));
+        loadCached();
+      });
+    };
 
-  const handleProfileChange = () => {
-    setEnrichedItems([]);
-    void loadData();
-  };
-  const reloadCached = () => {
-    if (cachedEnrichedItems?.scope !== getLibraryScope()) setEnrichedItems([]);
-    void loadData(false);
-  };
-  const stopWatching = subscribeWatched(reloadCached);
+    const handleProfileChange = () => {
+      const scope = getLibraryScope();
+      if (scope === lastScope) return;
+      lastScope = scope;
+      request++;
+      setEnrichedItems([]);
+      setConfirmation(null);
+      setPicker(null);
+      setNotice("");
+      refresh();
+      void syncWatchProgressFromCloud();
+    };
+    const reloadCached = () => {
+      if (getLibraryScope() !== lastScope) handleProfileChange();
+      else refresh();
+    };
+    const stopWatching = subscribeWatched(reloadCached);
+    const onStorage = (event: StorageEvent) => {
+      if (lastScope && event.key?.endsWith(lastScope) &&
+        /^nuvio_(?:progress_removals_|cloud_progress_|watch_progress:owner:)/.test(event.key)) reloadCached();
+    };
 
-  window.addEventListener("nuvio:profile-changed", handleProfileChange);
-  window.addEventListener("nuvio:watch-progress-updated", reloadCached);
-  return () => {
-    request++;
-    stopWatching();
-    window.removeEventListener("nuvio:profile-changed", handleProfileChange);
-    window.removeEventListener("nuvio:watch-progress-updated", reloadCached);
-  };
+    refresh();
+    void syncWatchProgressFromCloud();
+    window.addEventListener("nuvio:profile-changed", handleProfileChange);
+    window.addEventListener("nuvio:library-updated", handleProfileChange);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("nuvio:watch-progress-updated", reloadCached);
+    return () => {
+      disposed = true;
+      stopWatching();
+      window.removeEventListener("nuvio:profile-changed", handleProfileChange);
+      window.removeEventListener("nuvio:library-updated", handleProfileChange);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("nuvio:watch-progress-updated", reloadCached);
+    };
   }, []);
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(true);
-
-  const checkScroll = () => {
-    if (!rowRef.current) return;
-    const { scrollLeft, scrollWidth, clientWidth } = rowRef.current;
-    setCanScrollLeft(scrollLeft > 10);
-    setCanScrollRight(scrollLeft + clientWidth < scrollWidth - 10);
-  };
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const cardCount = enrichedItems.length;
 
   useEffect(() => {
-    checkScroll();
     const el = rowRef.current;
     if (!el) return;
-    el.addEventListener("scroll", checkScroll, { passive: true });
-    window.addEventListener("resize", checkScroll);
-    return () => {
-      el.removeEventListener("scroll", checkScroll);
-      window.removeEventListener("resize", checkScroll);
+    let frame = 0;
+    const scheduleCheck = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const { scrollLeft, scrollWidth, clientWidth } = el;
+        setCanScrollLeft(scrollLeft > 10);
+        setCanScrollRight(scrollLeft + clientWidth < scrollWidth - 10);
+      });
     };
-  }, [enrichedItems]);
+    scheduleCheck();
+    el.addEventListener("scroll", scheduleCheck, { passive: true });
+    window.addEventListener("resize", scheduleCheck);
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", scheduleCheck);
+      window.removeEventListener("resize", scheduleCheck);
+    };
+  }, [cardCount]);
 
-  if (enrichedItems.length === 0) return null;
+  if (!enrichedItems.length && !notice && !pending && !confirmation) return null;
+
+  function confirmClear() {
+    if (!confirmation) return;
+    const { item, title } = confirmation;
+    try {
+      const removal = { type: item.type, ids: item.resumeIds, through: item.through };
+      if (!clearContinueWatching(item.scope, removal)) {
+        setConfirmation(null);
+        return;
+      }
+      setEnrichedItems((rows) => rows.filter((row) =>
+        row.scope !== item.scope || !isRemovedProgress([removal], row.id, row.type, row.updatedAt)));
+      setConfirmation(null);
+      setNotice(`Cleared progress for ${title}.`);
+      requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+    } catch {
+      setError("Couldn’t clear progress on this device. Try again.");
+    }
+  }
 
   const scrollLeft = () => rowRef.current?.scrollBy({ left: -600, behavior: "smooth" });
   const scrollRight = () => rowRef.current?.scrollBy({ left: 600, behavior: "smooth" });
@@ -301,9 +360,15 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
   return (
     <>
       <div className="mb-8 relative group">
-        <h2 className="text-white font-semibold text-[17px] mb-3 ml-1">Continue Watching</h2>
+        <h2 ref={headingRef} tabIndex={-1} className="text-white font-semibold text-[17px] mb-3 ml-1">Continue Watching</h2>
+        {(notice || pending) && (
+          <div className="mb-2 flex flex-wrap items-center gap-x-3 px-1 text-sm text-(--nuvio-text-muted)">
+            <span role="status">{notice}{pending ? " Cloud sync pending." : ""}</span>
+            {pending && <button type="button" className="min-h-11 rounded-lg px-2 text-white underline" onClick={() => void syncWatchProgressFromCloud()}>Retry sync</button>}
+          </div>
+        )}
 
-        <div className="relative">
+        {enrichedItems.length > 0 && <div className="relative">
           <div
             ref={rowRef}
             className="flex items-start gap-4 overflow-x-auto hide-scrollbar pb-4 pt-2 px-1.5"
@@ -324,8 +389,8 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
               const percent = item.duration > 0 ? (item.currentTime / item.duration) * 100 : 0;
 
               return (
+                <div key={`${item.type}:${item.id}`} className="group/resume relative shrink-0">
                 <MediaPosterCard
-                  key={`${item.id}-${item.season}-${item.episode}`}
                   title={title_}
                   subtitle={subtitle}
                   posterUrl={imgSrc}
@@ -345,6 +410,17 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
                     ) : undefined
                   }
                 />
+                  <button
+                    type="button"
+                    disabled={!item.metadataReady}
+                    aria-label={`Clear progress for ${title_}`}
+                    title="Clear progress"
+                    onClick={() => { setError(""); setConfirmation({ item, title: title_ }); }}
+                    className="absolute end-2 top-2 z-30 grid size-11 place-items-center rounded-full border border-white/20 bg-black/75 text-white transition-colors hover:bg-(--nuvio-danger-hover) focus-visible:bg-(--nuvio-danger-hover) [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/resume:opacity-100 group-focus-within/resume:opacity-100 focus-visible:opacity-100 disabled:hidden"
+                  >
+                    <X aria-hidden="true" className="size-4" strokeWidth={2.5} />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -373,13 +449,40 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
               </svg>
             </button>
           )}
-        </div>
+        </div>}
       </div>
+
+      {confirmation && createPortal(
+        <div
+          className="nuvio-dialog-frame fixed inset-0 z-120 grid place-items-center bg-black/75"
+          onClick={(event) => { if (event.target === event.currentTarget) setConfirmation(null); }}
+        >
+          <div
+            ref={confirmPanel}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            aria-describedby={descriptionId}
+            tabIndex={-1}
+            className="nuvio-dialog-height w-full max-w-sm overflow-y-auto overscroll-contain rounded-3xl border border-white/15 bg-(--nuvio-bg-card) p-5 text-white"
+          >
+            <h2 id={titleId} className="text-lg font-semibold">Clear watch progress?</h2>
+            <p id={descriptionId} className="mt-2 wrap-anywhere text-sm text-white/75">
+              Clear saved resume positions for <strong>{confirmation.title}</strong> on this profile. Your saved library and watched history will stay intact.
+            </p>
+            {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" data-initial-focus onClick={() => setConfirmation(null)} className="min-h-11 rounded-xl bg-white/10 px-4 text-sm font-semibold hover:bg-white/15">Cancel</button>
+              <button type="button" onClick={confirmClear} className="min-h-11 rounded-xl bg-(--nuvio-danger) px-4 text-sm font-semibold text-(--nuvio-on-danger) hover:bg-(--nuvio-danger-hover)">Clear progress</button>
+            </div>
+          </div>
+        </div>, document.body,
+      )}
 
       {picker && (
         <StreamPickerModal
           metadata={picker.tmdbData?.addon ? picker.tmdbData : undefined}
-          tmdbId={picker.tmdbId || parseInt(String(picker.id))}
+          tmdbId={picker.tmdbId ?? picker.id}
           type={picker.type}
           season={picker.season}
           episode={picker.episode}
