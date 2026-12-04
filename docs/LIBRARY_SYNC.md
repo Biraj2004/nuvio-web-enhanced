@@ -36,3 +36,11 @@ Resume progress is stored per account and profile. Signed-in cloud positions con
 TorBox and Trakt connections are stored per Nuvio account, including a separate connection for guest mode. If you connected them in an older version, enter the TorBox key again or reconnect Trakt in **Settings → Integrations**. Older credentials had no account owner, so the app asks you to choose the account by reconnecting.
 
 Add-ons and plugin repositories use separate caches for each account and profile. After logout, guest mode uses its own add-ons and the public defaults. Signing back in reloads your cloud install list. Reinstall a device-only add-on or re-enter any scraper settings saved by an older web build. The old browser-wide cache is excluded from active sources and backups because its owner cannot be verified.
+
+## Local backups and player reset
+
+**Settings → Advanced** shows counts for the active browser profile. A JSON export includes the current account’s cached saved titles and local resume positions across profile slots, the active profile’s cached provider lists, and browser player defaults. Keep the file private because configured add-on URLs can contain access tokens. Account connections, cloud-only watched history, and pending sync queues are outside the backup.
+
+Restore validates the file and shows a preview before merging. Profile slots in the file map to the same slot numbers on the current account or guest session. Previously saved titles and newer resume positions take precedence. The browser keeps existing progress-clear records. New guest add-ons and plugin repositories are restored disabled. Review them and refresh restored repositories in Plugins before enabling them. For signed-in accounts, provider lists come from cloud sync.
+
+**Reset preferences** clears the browser-wide player engine, playback core, and external-player defaults. Saved titles, resume positions, pending edits, account connections, and account settings remain available.
