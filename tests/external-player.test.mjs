@@ -22,7 +22,6 @@ const meta = {
 
 test('handoff preserves the exact signed upstream URL', () => {
   assert.equal(extractDirectStreamUrl(relay), source);
-  assert.equal(buildPlayerProtocolUrl('mpv', { url: source }), 'mpv://' + source);
   assert.equal(buildPlayerProtocolUrl('mpv', { url: 'blob:https://nuvio.example/id' }), '');
   assert.equal(extractDirectStreamUrl('https://api.torbox.app/v1/api/webdl/requestdl?token=private'), '');
 });
@@ -71,7 +70,8 @@ test('the local launcher opens an mpv window immediately with exactly one media 
   assert.deepEqual(args.slice(-2), ['--', source]);
 });
 
-test('mpv remote handoff uses mpv:// protocol instead of downloading an .m3u playlist and builds CLI commands cleanly', async (t) => {
+test('hosted Windows launches neither mpv nor VLC through a raw custom protocol', async (t) => {
+  t.mock.getter(globalThis, 'navigator', () => ({ userAgent: 'Windows' }));
   const previousWindow = globalThis.window;
   const navTarget = { href: '', origin: 'https://nuvio.example' };
   globalThis.window = { location: navTarget };
@@ -80,11 +80,13 @@ test('mpv remote handoff uses mpv:// protocol instead of downloading an .m3u pla
     else globalThis.window = previousWindow;
   });
 
-  const result = await openConfiguredExternalPlayer('mpv', meta);
-  assert.equal(result.success, true);
-  assert.equal(result.delivery, 'protocol');
-  assert.equal(navTarget.href, 'mpv://' + source);
-  assert.match(result.message, /mpv:\/\//);
+  for (const player of ['mpv', 'vlc']) {
+    assert.equal(buildPlayerProtocolUrl(player, { url: source }), '');
+    const result = await openConfiguredExternalPlayer(player, meta);
+    assert.equal(result.success, false);
+    assert.match(result.message, /local launcher/i);
+  }
+  assert.equal(navTarget.href, '');
 
   const cmd = buildMpvCommandLine(meta);
   assert.ok(cmd.includes('--force-media-title='));
@@ -92,4 +94,26 @@ test('mpv remote handoff uses mpv:// protocol instead of downloading an .m3u pla
   assert.ok(cmd.includes('--sub-file='));
   assert.ok(cmd.includes(source));
   assert.ok(!cmd.includes('private'));
+});
+
+test('the same-origin Windows launcher receives the intact stream for mpv and VLC', async (t) => {
+  t.mock.getter(globalThis, 'navigator', () => ({ userAgent: 'Windows' }));
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true, value: { protocol: 'http:', hostname: '127.0.0.1' },
+  });
+  t.after(() => { delete globalThis.location; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response());
+  for (const player of ['mpv', 'vlc']) {
+    const result = await openConfiguredExternalPlayer(player, meta);
+    assert.equal(result.delivery, 'native');
+    const [path, options] = fetch.mock.calls.at(-1).arguments;
+    const body = JSON.parse(options.body);
+    assert.equal(path, '/api/externalPlayer');
+    assert.equal(body.player, player);
+    assert.equal(body.url, source);
+    assert.equal(body.currentTime, 12.8);
+    assert.equal(body.subtitleUrl, meta.subtitleUrl);
+    assert.equal(body.requestHeaders.referer, meta.requestHeaders.Referer);
+    assert.equal(body.requestHeaders.Cookie, undefined);
+  }
 });

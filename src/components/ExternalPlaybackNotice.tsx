@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { ExternalPlayerId } from "@/lib/externalPlayer";
+import { getClientOS, isWindowsLoopbackHandoff, type ExternalPlayerId } from "@/lib/externalPlayer";
 
 export default function ExternalPlaybackNotice({
   status,
@@ -27,7 +27,31 @@ export default function ExternalPlaybackNotice({
   const visibleStatus = actionNotice?.context === contextKey ? actionNotice.message : status;
 
   const isMpv = playerId === "mpv";
-  const openLabel = isMpv ? "Open in mpv" : "Open in external player";
+  const isVlc = playerId === "vlc";
+  const useWindowsFallback = (isMpv || isVlc) && getClientOS() === "windows" && !isWindowsLoopbackHandoff();
+  const copyMpvCommand = async () => {
+    if (!mpvCommand) return;
+    try {
+      await navigator.clipboard.writeText(mpvCommand);
+      setActionNotice({
+        context: contextKey,
+        message: getClientOS() === "windows" ? "mpv command copied. Paste it into PowerShell." : "mpv command copied. Paste it into your terminal.",
+      });
+    } catch {
+      setActionNotice({ context: contextKey, message: "Couldn’t copy the mpv command. Use the stream link or download the playlist." });
+    }
+  };
+  const downloadPlaylist = () => {
+    onDownloadPlaylist?.();
+    setActionNotice({ context: contextKey, message: isVlc ? "Playlist downloaded. Open it in VLC." : "Playlist downloaded. Open it in your media player." });
+  };
+  const copyAsPrimary = useWindowsFallback && isMpv && Boolean(mpvCommand);
+  const downloadAsPrimary = useWindowsFallback && isVlc && Boolean(onDownloadPlaylist);
+  const openLabel = copyAsPrimary ? "Copy mpv command" :
+    downloadAsPrimary ? "Download VLC playlist" :
+    useWindowsFallback ? "Prepare stream" :
+    isMpv ? "Open in mpv" : isVlc ? "Open in VLC" : "Open in external player";
+  const handleOpen = copyAsPrimary ? copyMpvCommand : downloadAsPrimary ? downloadPlaylist : onOpen;
 
   return (
     <div className="pointer-events-none absolute inset-0 z-30 grid place-items-center px-6">
@@ -35,7 +59,7 @@ export default function ExternalPlaybackNotice({
         <h2 className="text-lg font-semibold text-white">External playback</h2>
         <p role="status" className="mt-2 text-sm leading-relaxed text-white/70">{visibleStatus}</p>
         <div className="mt-5 flex flex-wrap justify-center gap-2">
-          <button type="button" disabled={pending} onClick={onOpen} className="nuvio-press min-h-11 rounded-xl bg-white px-4 text-sm font-semibold text-black disabled:opacity-50">
+          <button type="button" disabled={pending} onClick={handleOpen} className="nuvio-press min-h-11 rounded-xl bg-white px-4 text-sm font-semibold text-black disabled:opacity-50">
             <span>{openLabel}</span>
           </button>
           <button type="button" disabled={pending} onClick={onBrowser} className="nuvio-press min-h-11 rounded-xl border border-white/15 bg-white/5 px-4 text-sm font-semibold text-white disabled:opacity-50">
@@ -43,7 +67,7 @@ export default function ExternalPlaybackNotice({
           </button>
         </div>
 
-        {(streamHref || mpvCommand || onDownloadPlaylist) && (
+        {(streamHref || (mpvCommand && !copyAsPrimary) || (onDownloadPlaylist && !downloadAsPrimary)) && (
           <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center justify-center gap-2">
             {streamHref && (
               <a
@@ -71,38 +95,19 @@ export default function ExternalPlaybackNotice({
                 {isMpv ? "Play in MPV link (right-click)" : "Stream link"}
               </a>
             )}
-            {mpvCommand && (
+            {mpvCommand && !copyAsPrimary && (
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(mpvCommand);
-                    setActionNotice({
-                      context: contextKey,
-                      message: "mpv command copied with title, resume time, and subtitles.",
-                    });
-                  } catch {
-                    setActionNotice({
-                      context: contextKey,
-                      message: "Couldn’t copy the mpv command.",
-                    });
-                  }
-                }}
+                onClick={copyMpvCommand}
                 className="nuvio-press inline-flex min-h-9 items-center rounded-lg border border-white/10 bg-white/4 px-3 text-xs font-medium text-white/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
               >
                 Copy mpv command
               </button>
             )}
-            {onDownloadPlaylist && (
+            {onDownloadPlaylist && !downloadAsPrimary && (
               <button
                 type="button"
-                onClick={() => {
-                  onDownloadPlaylist();
-                  setActionNotice({
-                    context: contextKey,
-                    message: "Playlist .m3u downloaded. Open it in your media player.",
-                  });
-                }}
+                onClick={downloadPlaylist}
                 className="nuvio-press inline-flex min-h-9 items-center rounded-lg border border-white/10 bg-white/4 px-3 text-xs font-medium text-white/65 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
               >
                 Download .m3u

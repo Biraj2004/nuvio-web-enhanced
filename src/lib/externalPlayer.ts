@@ -98,6 +98,11 @@ export function getDefaultExternalPlayer(): ExternalPlayerId {
   return "system"; // Default to System Default player
 }
 
+export function isWindowsLoopbackHandoff(): boolean {
+  return typeof location !== "undefined" && location.protocol === "http:" && getClientOS() === "windows" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+}
+
 export async function openConfiguredExternalPlayer(
   player: ExternalPlayerId,
   meta: ExternalPlayerMediaMeta,
@@ -106,21 +111,22 @@ export async function openConfiguredExternalPlayer(
   const selected = player === "chooser" ? "system" : player;
   const url = extractDirectStreamUrl(meta.url);
   if (!url) return { success: false, message: "A playable stream URL is required." };
-  const localWindows = typeof location !== "undefined" && getClientOS() === "windows" &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-  if (localWindows && (selected === "system" || selected === "mpv" || selected === "vlc")) {
+  if (isWindowsLoopbackHandoff() && (selected === "system" || selected === "mpv" || selected === "vlc")) {
     try {
       const response = await fetch("/api/externalPlayer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...meta, url, player: selected, handoffId: attempt?.id, retry: attempt?.retry }),
+        body: JSON.stringify({
+          ...meta, url, player: selected, handoffId: attempt?.id, retry: attempt?.retry,
+          requestHeaders: getExternalRequestHeaders(meta.requestHeaders),
+        }),
         signal: attempt ? AbortSignal.any([attempt.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
       });
       if (response.ok) return {
         success: true, delivery: "native",
         message: selected === "system"
           ? "Windows received the playlist. Check your default player for playback."
-          : `${selected} opened. Check the app for playback.`,
+          : `Stream handed to ${selected}. Check the player for playback.`,
       };
       if (response.status !== 403) {
         const { error } = await response.json();
@@ -132,19 +138,7 @@ export async function openConfiguredExternalPlayer(
   }
 
   if (attempt?.signal.aborted) return { success: false, message: "Opening the player was cancelled." };
-  if (selected === "mpv") {
-    const result = launchExternalPlayer("mpv", { url });
-    return result.success
-      ? {
-        ...result,
-        message: "Sent stream to mpv:// handler. If mpv didn’t open, right-click the stream link below for Play in MPV/VLC or copy the link or copy and run the mpv command.",
-      }
-      : result;
-  }
-  if (selected === "vlc" && getClientOS() === "windows") {
-    return { success: false, message: "VLC direct opening requires the Windows local launcher." };
-  }
-  return launchExternalPlayer(selected, meta);
+  return launchExternalPlayer(selected, { ...meta, url });
 }
 
 export function setDefaultExternalPlayer(player: ExternalPlayerId): void {
@@ -284,7 +278,7 @@ export function buildPlayerProtocolUrl(
 
   switch (playerId) {
     case "mpv": {
-      return "mpv://" + url;
+      return os === "windows" ? "" : "mpv://" + url;
     }
 
     case "vlc": {
@@ -292,9 +286,6 @@ export function buildPlayerProtocolUrl(
         let vlcMac = `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url)}`;
         if (subUrl) vlcMac += `&sub=${encodeURIComponent(subUrl)}`;
         return vlcMac;
-      }
-      if (url.startsWith("http://") || url.startsWith("https://")) {
-        return `vlc://${url}`;
       }
       return "";
     }
@@ -393,6 +384,14 @@ export function launchExternalPlayer(
   const headers = getExternalRequestHeaders(meta.requestHeaders);
   const needsContext = resumeSeconds(meta) > 0 || Boolean(meta.subtitleUrl) || Object.keys(headers).length > 0;
   if (playerId === "chooser") return { success: false, message: "Choose a player or copy a command." };
+  if (getClientOS() === "windows" && (playerId === "mpv" || playerId === "vlc")) {
+    return {
+      success: false,
+      message: playerId === "mpv"
+        ? "Direct mpv playback needs the Windows local launcher. Use Play in MPV from the stream link or copy the mpv command."
+        : "Direct VLC playback needs the Windows local launcher. Download the playlist and open it in VLC.",
+    };
+  }
   if (playerId === "mpv" && needsContext) {
     return { success: false, message: "Copy the mpv command to include resume, subtitles, and request headers." };
   }

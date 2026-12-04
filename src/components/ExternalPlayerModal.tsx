@@ -8,7 +8,7 @@ import {
   getClientOS,
   getDefaultExternalPlayer,
   setDefaultExternalPlayer,
-  launchExternalPlayer,
+  openConfiguredExternalPlayer,
   buildPlayerCommandLine,
   downloadM3UPlaylist,
   extractDirectStreamUrl,
@@ -55,12 +55,18 @@ function ExternalPlayerModalContent({
   const [defaultPlayer, setDefPlayer] = useState<ExternalPlayerId>(() => getDefaultExternalPlayer());
   const [copiedType, setCopiedType] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
   const clientOS = getClientOS();
 
-  const handleLaunch = (id: ExternalPlayerId) => {
-    const result = launchExternalPlayer(id, meta);
-    setStatusMsg(result.message);
-    if (result.delivery === "protocol") onLaunch?.(id);
+  const handleLaunch = async (id: ExternalPlayerId) => {
+    setLaunching(true);
+    try {
+      const result = await openConfiguredExternalPlayer(id, meta);
+      setStatusMsg(result.message);
+      if (result.delivery === "protocol" || result.delivery === "native") onLaunch?.(id);
+    } finally {
+      setLaunching(false);
+    }
   };
 
   const handleSetDefault = (e: React.MouseEvent, id: ExternalPlayerId) => {
@@ -200,7 +206,7 @@ function ExternalPlayerModalContent({
                     : "bg-white/5 border-white/5 hover:bg-white/8 text-[#ccc] hover:text-white"
                 }`}
               >
-                <button type="button" onClick={() => handleLaunch(p.id)} className="min-h-11 min-w-0 flex-1 flex flex-col text-left rounded-md">
+                <button type="button" disabled={launching} onClick={() => void handleLaunch(p.id)} className="min-h-11 min-w-0 flex-1 flex flex-col text-left rounded-md disabled:opacity-50">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm text-white group-hover:text-orange-300 transition-colors">
                       {p.name}

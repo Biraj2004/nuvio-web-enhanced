@@ -436,13 +436,13 @@ function PlaybackSectionContent({
             <p role="status" className="text-xs leading-relaxed text-[#aaa]">
               {nativeLauncher.enabled
                 ? `Windows launcher ready. Detected: ${[nativeLauncher.mpv && "mpv", nativeLauncher.vlc && "VLC"].filter(Boolean).join(", ") || "system player only"}.`
-                : "Uses registered app handlers. Direct VLC opening on Windows requires the local launcher or select mpv for mpv:// protocol, Play in MPV extension link, or mpv CLI command copy without auto-downloading .m3u playlists."}
+                : "Direct mpv and VLC playback on Windows uses the localhost launcher. From the hosted site, use Play in MPV or copy the mpv command, or download a playlist for VLC."}
             </p>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 mt-4">
             {[
-              { id: "mpv", name: "mpv", badge: "Best for mpv", desc: "Uses mpv:// handler, Play in MPV extension link, or local Windows launcher (no auto .m3u)" },
+              { id: "mpv", name: "mpv", badge: "Best for mpv", desc: "Local Windows launch, Play in MPV extension, or command copy" },
               { id: "system", name: "System Default", badge: ".m3u / OS", desc: "Downloads a .m3u playlist remotely or opens OS default player on local Windows" },
               { id: "vlc", name: "VLC media player", badge: "All OS", desc: "Open the installed VLC player" },
               { id: "potplayer", name: "PotPlayer", badge: "Windows", desc: "potplayer:// protocol with full seek" },

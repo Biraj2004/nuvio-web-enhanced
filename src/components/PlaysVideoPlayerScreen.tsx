@@ -19,7 +19,7 @@ import ExternalPlayerModal from "./ExternalPlayerModal";
 import {
   ExternalPlayerMediaMeta,
   getDefaultExternalPlayer,
-  launchExternalPlayer,
+  openConfiguredExternalPlayer,
   extractDirectStreamUrl,
 } from "@/lib/externalPlayer";
 import { PlaysVideoEngine } from "playsvideo";
@@ -1568,7 +1568,9 @@ EventDump: ${JSON.stringify(collected)}`;
       setUserPaused(true);
     }
 
-    launchExternalPlayer(defaultPlayer, externalMediaMeta);
+    void openConfiguredExternalPlayer(defaultPlayer, externalMediaMeta).then((result) => {
+      if (!result.success) setShowExternalPlayer(true);
+    });
   };
 
   // Pause playback and halt active network buffering when tab is hidden (switched tabs / minimized)
