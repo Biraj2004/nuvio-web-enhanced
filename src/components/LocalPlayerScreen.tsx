@@ -42,7 +42,6 @@ import {
 import StreamPickerModal from "./StreamPickerModal";
 import {
   ExternalPlayerMediaMeta,
-  buildMpvCommandLine,
   downloadM3UPlaylist,
   getDefaultExternalPlayer,
   openConfiguredExternalPlayer,
@@ -2627,7 +2626,6 @@ EventDump: ${JSON.stringify(collected)}`;
             pending={openingExternal}
             playerId={activePlayer}
             streamHref={streamHref || undefined}
-            mpvCommand={handoffMeta ? buildMpvCommandLine(handoffMeta) || undefined : undefined}
             onDownloadPlaylist={handoffMeta ? () => downloadM3UPlaylist(handoffMeta) : undefined}
             onOpen={() => { void handleOpenExternally(); }}
             onBrowser={playInBrowser}

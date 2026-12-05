@@ -3,6 +3,7 @@ import { config } from "./config";
 import { normalizeAddonEpisodes, type AddonEpisode } from "./addonEpisodeState";
 export { metadataImage, nextAddonEpisode } from "./addonEpisodeState";
 import { resolveStremioIdToMovie, tmdb, type TMDBMovie } from "./tmdb";
+import { mergeTitleDetails, readAddonTitleDetails } from "./titleDetails";
 
 export interface AddonTitleSource {
   manifestUrl: string;
@@ -19,7 +20,7 @@ export interface AddonTitleMetadata {
   detailUnavailable: boolean;
 }
 
-type AddonDetails = Partial<CatalogMeta> & { runtime?: unknown; videos?: unknown; seasons?: unknown; imdbId?: unknown; tmdbId?: unknown };
+type AddonDetails = Partial<CatalogMeta> & { videos?: unknown; seasons?: unknown; imdbId?: unknown; tmdbId?: unknown; ids?: { tmdb?: unknown; imdb?: unknown } };
 
 export function resolveCatalogTitle(meta: CatalogMeta, fallback?: { name?: string; year?: string }) {
   return meta.manifestUrl
@@ -43,10 +44,10 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
   signal?.throwIfAborted();
   const media = { ...preview, ...Object.fromEntries(Object.entries(details ?? {}).filter(([, value]) => value != null && value !== "")) };
   const type = /^(?:tv|series|anime\.series)$/i.test(source.type) ? "tv" : "movie";
-  const imdb = [/^tt\d+$/.test(preview.id) ? preview.id : undefined, details?.imdbId]
+  const imdb = [/^tt\d+$/.test(preview.id) ? preview.id : undefined, details?.imdbId, details?.ids?.imdb]
     .find((value): value is string => typeof value === "string" && /^tt\d+$/.test(value));
   const namedTmdb = /^(?:tmdb|movie|series):(\d+)$/i.exec(preview.id)?.[1];
-  const explicitTmdb = Number(namedTmdb ?? details?.tmdbId);
+  const explicitTmdb = Number(namedTmdb ?? details?.tmdbId ?? details?.ids?.tmdb);
   const tmdbLookup = Number.isSafeInteger(explicitTmdb) && explicitTmdb > 0 ? `tmdb:${explicitTmdb}`
     : imdb ?? (/^tvdb:\d+$/i.test(preview.id) ? preview.id : undefined);
   const found = tmdbLookup ? await resolveStremioIdToMovie(tmdbLookup, type) : null;
@@ -80,6 +81,8 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
     release_date: type === "movie" ? date || official?.release_date : undefined,
     first_air_date: type === "tv" ? date || official?.first_air_date : undefined,
     vote_average: official?.vote_average ?? 0, genre_ids: official?.genre_ids ?? [], original_language: official?.original_language ?? "",
+    genre_names: Array.isArray(media.genres) ? media.genres.filter((genre): genre is string => typeof genre === "string" && Boolean(genre.trim())).map((genre) => genre.trim()) : undefined,
+    titleDetails: mergeTitleDetails(readAddonTitleDetails(details), preview.titleDetails),
     addon: { source, tmdbId, imdbId: imdb, episodes: normalizeAddonEpisodes(details?.videos), seasonPosters, detailUnavailable: !details },
   };
 }

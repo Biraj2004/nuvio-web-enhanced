@@ -11,6 +11,19 @@ export function orderStreamAddons<T extends { sort_order: number }>(addons: T[])
   return [...addons].sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
 }
 
+export function replaceStreamAddonSources(
+  sources: StreamSource[],
+  addons: Array<Pick<StreamSource, "id" | "name">>,
+): StreamSource[] {
+  const previous = new Map(sources.map((source) => [source.id, source]));
+  const pending = addons.map((addon): StreamSource => ({
+    ...addon,
+    status: "loading",
+    streams: previous.get(addon.id)?.streams ?? [],
+  }));
+  return [...pending, ...sources.filter((source) => !source.id.startsWith("addon:"))];
+}
+
 export function settleStreamSource(sources: StreamSource[], id: string, streams: StreamItem[] | null): StreamSource[] {
   return sources.map((source) => source.id === id
     ? { ...source, status: streams === null ? "failed" : streams.length ? "ready" : "empty", streams: streams ?? [] }

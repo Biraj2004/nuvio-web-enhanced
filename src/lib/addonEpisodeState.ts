@@ -17,7 +17,7 @@ export function metadataImage(path: string | null | undefined, base: string) {
   return /^\/(?!\/)/.test(path) ? base + path : undefined;
 }
 
-function runtimeMinutes(value: unknown) {
+export function runtimeMinutes(value: unknown) {
   if (typeof value === "number" && value > 0 && Number.isFinite(value)) return value;
   const match = typeof value === "string" && /^(?:(\d+)\s*h(?:ours?)?\s*)?(?:(\d+)\s*(?:m(?:in(?:utes?)?)?)?)?$/i.exec(value.trim());
   if (!match) return undefined;

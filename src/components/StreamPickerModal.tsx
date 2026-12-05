@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { RefreshCw } from "lucide-react";
 import { TMDBMovie, fetchExternalIds, resolveStremioIdToMovie } from "@/lib/tmdb";
 import { canRequestAddonStreams, StreamItem, fetchUserAddons, fetchStreamsFromAddon } from "@/lib/addonService";
 import {
@@ -20,9 +21,12 @@ import StreamLinkActions from "./StreamLinkActions";
 import {
   getVisibleStreamSources,
   orderStreamAddons,
+  replaceStreamAddonSources,
   settleStreamSource,
   type StreamSource,
 } from "@/lib/streamPickerState";
+
+const addonLoadError = "Couldn’t load your installed add-ons. Try reloading.";
 
 interface StreamPickerModalProps {
   tmdbId: number | string;
@@ -87,6 +91,7 @@ function StreamPickerModalContent({
   onPlayStream: (stream: StreamItem) => void;
 }) {
   const resultsPanel = useRef<HTMLDivElement>(null);
+  const reloadAddons = useRef<(() => void) | null>(null);
   const source = metadata?.addon;
   const addonEpisodes = isSeries && source && (!config.addonEpisodeEnrichment || !source.tmdbId) ? source.episodes : undefined;
   const addonEpisode = addonEpisodes?.find((item) => item.season === (season ?? 1) && item.episode === (episode ?? 1));
@@ -95,6 +100,7 @@ function StreamPickerModalContent({
   const pluginsEnabledInitial = typeof window !== "undefined" ? getPluginsEnabledGlobal() : false;
   const [sources, setSources] = useState<StreamSource[]>([]);
   const [loadingAddons, setLoadingAddons] = useState(!invalidId && !unavailableEpisode);
+  const [addonRun, setAddonRun] = useState<"initial" | "idle" | "reload">("initial");
   const [loadingPlugins, setLoadingPlugins] = useState(!invalidId && !unavailableEpisode && pluginsEnabledInitial);
   const [errors, setErrors] = useState<string[]>(() => invalidId ? ["Invalid metadata ID."] : unavailableEpisode ? ["This episode is unavailable from your metadata add-on."] : []);
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
@@ -107,6 +113,7 @@ function StreamPickerModalContent({
     const controller = new AbortController();
     const { signal } = controller;
     const pluginsEnabled = getPluginsEnabledGlobal();
+    let addonRunInFlight = false;
 
     const type = isSeries ? "tv" : "movie";
     const addonMediaType = isSeries ? "series" : "movie";
@@ -116,7 +123,7 @@ function StreamPickerModalContent({
     const providedImdbId = metadata?.imdb_id ?? (typeof tmdbId === "string" && /^tt\d+$/.test(tmdbId) ? tmdbId : null);
     const imdbId = providedImdbId
       ? Promise.resolve(providedImdbId)
-      : selectedTmdb == null ? Promise.resolve(null) : fetchExternalIds(selectedTmdb, type).then((ids) => ids?.imdb_id ?? null).catch(() => null);
+      : selectedTmdb == null ? Promise.resolve(null) : fetchExternalIds(selectedTmdb, type, 8000).then((ids) => ids?.imdb_id ?? null).catch(() => null);
 
     if (!metadata) void resolveStremioIdToMovie(String(tmdbId), type).then((meta) => {
       if (!signal.aborted && meta) setMovieData(meta);
@@ -129,17 +136,29 @@ function StreamPickerModalContent({
         setSelectedSourceId((currentId) => (currentId === id ? null : currentId));
       }
     };
-    const register = (items: Array<{ id: string; name: string }>, prepend = false) => {
-      const pending = items.map((item): StreamSource => ({ ...item, status: "loading", streams: [] }));
-      setSources((current) => prepend ? [...pending, ...current] : [...current, ...pending]);
-    };
-
-    async function loadAddons() {
+    async function loadAddons(manual = false) {
+      if (addonRunInFlight || signal.aborted) return;
+      addonRunInFlight = true;
+      setAddonRun(manual ? "reload" : "initial");
+      if (manual) {
+        setErrors((current) => current.filter((error) => error !== addonLoadError));
+        setLinkStatus("");
+      }
+      const discoverySignal = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+      let cancelDiscovery: () => void = () => {};
       try {
-        const addons = orderStreamAddons(await fetchUserAddons(activeProfileId)).filter(canRequestAddonStreams);
-        if (signal.aborted) return;
-        const entries = addons.map((addon) => ({ addon, id: `addon:${addon.url}`, name: addon.name }));
-        register(entries.map(({ id, name }) => ({ id, name })), true);
+        const cancelled = new Promise<never>((_, reject) => {
+          cancelDiscovery = () => reject(discoverySignal.reason);
+          discoverySignal.addEventListener("abort", cancelDiscovery, { once: true });
+        });
+        const installed = await Promise.race([fetchUserAddons(activeProfileId), cancelled]);
+        discoverySignal.throwIfAborted();
+        discoverySignal.removeEventListener("abort", cancelDiscovery);
+        const addons = orderStreamAddons(installed).filter(canRequestAddonStreams);
+        const unique = new Map(addons.map((addon) => [addon.url, addon]));
+        const entries = [...unique.values()].map((addon) => ({ addon, id: `addon:${addon.url}`, name: addon.name }));
+        setSources((current) => replaceStreamAddonSources(current, entries.map(({ id, name }) => ({ id, name }))));
+        setSelectedSourceId((currentId) => currentId?.startsWith("addon:") && !entries.some(({ id }) => id === currentId) ? null : currentId);
         setLoadingAddons(false);
         if (!entries.length) return;
 
@@ -149,9 +168,10 @@ function StreamPickerModalContent({
         await Promise.all(entries.map(async ({ addon, id }) => {
           try {
             const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(18000)]);
-            let streams = await fetchStreamsFromAddon(addon, addonMediaType, videoId, requestSignal);
+            const cache = manual ? "reload" : undefined;
+            let streams = await fetchStreamsFromAddon(addon, addonMediaType, videoId, requestSignal, cache);
             if (!streams.length && source && !isSeries && source.source.meta.id !== videoId) {
-              streams = await fetchStreamsFromAddon(addon, addonMediaType, source.source.meta.id, requestSignal);
+              streams = await fetchStreamsFromAddon(addon, addonMediaType, source.source.meta.id, requestSignal, cache);
             }
             const forceProxy = /pengu/i.test(addon.name + addon.url);
             finish(id, streams.map((stream) => ({
@@ -165,8 +185,14 @@ function StreamPickerModalContent({
         }));
       } catch {
         if (signal.aborted) return;
-        setErrors((current) => [...current, "Couldn’t load your installed add-ons."]);
-        setLoadingAddons(false);
+        setErrors((current) => [...current.filter((error) => error !== addonLoadError), addonLoadError]);
+      } finally {
+        discoverySignal.removeEventListener("abort", cancelDiscovery);
+        addonRunInFlight = false;
+        if (!signal.aborted) {
+          setLoadingAddons(false);
+          setAddonRun("idle");
+        }
       }
     }
 
@@ -185,7 +211,8 @@ function StreamPickerModalContent({
               repo, scrapers: [scraper], id: `scraper:${repo.url}:${scraper.id}`, name: scraper.name,
             }));
         });
-        register(entries.map(({ id, name }) => ({ id, name })));
+        const pending = entries.map(({ id, name }): StreamSource => ({ id, name, status: "loading", streams: [] }));
+        setSources((current) => [...current.filter((source) => source.id.startsWith("addon:")), ...pending]);
         setLoadingPlugins(false);
         if (!entries.length) return;
 
@@ -229,9 +256,13 @@ function StreamPickerModalContent({
       }
     }
 
+    reloadAddons.current = () => { void loadAddons(true); };
     void loadAddons();
     if (pluginsEnabled) void loadPlugins();
-    return () => controller.abort();
+    return () => {
+      reloadAddons.current = null;
+      controller.abort();
+    };
   }, [activeProfileId, tmdbId, metadata, isSeries, season, episode, streamProxyEnabled, owner, invalidId, source, unavailableEpisode, addonEpisode]);
 
   const listedSources = loadingAddons ? [] : sources;
@@ -319,19 +350,34 @@ function StreamPickerModalContent({
               </button>
             ))}
           </div>
-          <p role="status" className="flex min-h-8 items-center gap-2 pb-2 text-xs text-white/65">
-            {loading && <span aria-hidden="true" className="inline-block size-3 shrink-0 rounded-full border-2 border-white/25 border-t-white motion-safe:animate-spin" />}
-            {!selectedSource && loadingAddons ? "Loading your add-ons…"
-              : pending ? (selectedSource ? `Searching ${selectedSource.name}…` : `Searching ${pending} ${pending === 1 ? "source" : "sources"}…`)
-              : discovering ? "Loading plugins…"
-              : hasStreams ? `${streamCount} ${streamCount === 1 ? "stream" : "streams"}${!selectedSource && failed ? ` · ${failed} unavailable` : ""}`
-              : failed ? `${failed} ${failed === 1 ? "source" : "sources"} couldn’t be reached` : ""}
-          </p>
+          <div className="flex min-h-11 items-center justify-between gap-2">
+            <p role="status" className="flex min-w-0 items-center gap-2 text-xs text-white/65">
+              {loading && <span aria-hidden="true" className="inline-block size-3 shrink-0 rounded-full border-2 border-white/25 border-t-white motion-safe:animate-spin" />}
+              {addonRun === "reload" ? "Reloading stream add-ons…"
+                : !selectedSource && loadingAddons ? "Loading your add-ons…"
+                : pending ? (selectedSource ? `Searching ${selectedSource.name}…` : `Searching ${pending} ${pending === 1 ? "source" : "sources"}…`)
+                : discovering ? "Loading plugins…"
+                : hasStreams ? `${streamCount} ${streamCount === 1 ? "stream" : "streams"}${!selectedSource && failed ? ` · ${failed} unavailable` : ""}`
+                : failed ? `${failed} ${failed === 1 ? "source" : "sources"} couldn’t be reached` : ""}
+            </p>
+            {!invalidId && !unavailableEpisode && addonRun !== "initial" && (
+              <button
+                type="button"
+                aria-label="Reload stream add-ons"
+                title="Reload stream add-ons"
+                aria-disabled={addonRun === "reload"}
+                onClick={() => reloadAddons.current?.()}
+                className="nuvio-press flex size-11 shrink-0 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white aria-disabled:cursor-wait aria-disabled:text-white/45"
+              >
+                <RefreshCw aria-hidden="true" className={`size-4 ${addonRun === "reload" ? "motion-safe:animate-spin" : ""}`} />
+              </button>
+            )}
+          </div>
         </div>
 
         <div ref={resultsPanel} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
-          {errors.length > 0 && !selectedSource && (
-            <p className="mb-4 text-sm text-red-300">{errors.join(" ")}</p>
+          {errors.length > 0 && (!selectedSource || errors.includes(addonLoadError)) && (
+            <p className="mb-4 text-sm text-red-300">{selectedSource ? addonLoadError : errors.join(" ")}</p>
           )}
           {loading && !hasStreams ? (
             <div aria-hidden="true" className="space-y-3">

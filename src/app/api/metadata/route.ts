@@ -24,6 +24,11 @@ export async function GET(req: NextRequest) {
       for (const [name, value] of query) {
         if (tmdbParams.has(name) && value.length <= 300) url.searchParams.set(name, value);
       }
+      const append = query.get("append_to_response");
+      if ((/^\/movie\/\d+$/.test(path) && append === "credits,release_dates") ||
+          (/^\/tv\/\d+$/.test(path) && append === "credits,content_ratings")) {
+        url.searchParams.set("append_to_response", append);
+      }
       url.searchParams.set("api_key", tmdbKey);
       const result = await fetch(url, { signal, redirect: "error", next: { revalidate: 120 } });
       return Response.json(result.ok ? await result.json() : {}, { status: result.status, headers: noStore });

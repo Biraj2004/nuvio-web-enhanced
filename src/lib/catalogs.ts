@@ -7,6 +7,8 @@
  *   {baseUrl}/catalog/{type}/{catalogId}/genre={genre}.json
  */
 
+import { readAddonTitleDetails, type TitleDetails } from "./titleDetails";
+
 export interface CatalogMeta {
   id: string;            // Stremio id (often an imdb id like tt..., or tmdb:123)
   type: string;          // movie | series
@@ -18,6 +20,7 @@ export interface CatalogMeta {
   description?: string;
   releaseInfo?: string;
   genres?: string[];
+  titleDetails?: TitleDetails;
   manifestUrl?: string;
 }
 
@@ -39,6 +42,7 @@ interface RawCatalogMeta {
   description?: string;
   releaseInfo?: unknown;
   year?: unknown;
+  genres?: unknown;
 }
 
 function normalizeCatalogMetas(metas: unknown, fallbackType: string): CatalogMeta[] {
@@ -60,6 +64,8 @@ function normalizeCatalogMetas(metas: unknown, fallbackType: string): CatalogMet
         background: m.background,
         logo: m.logo,
         description: m.description,
+        genres: Array.isArray(m.genres) ? m.genres.filter((genre): genre is string => typeof genre === "string" && Boolean(genre.trim())) : undefined,
+        titleDetails: readAddonTitleDetails(m),
         releaseInfo: rawYear !== undefined && rawYear !== null && String(rawYear).trim()
           ? String(rawYear)
           : undefined,

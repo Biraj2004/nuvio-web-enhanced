@@ -81,6 +81,7 @@ export async function fetchStreamsFromAddon(
   type: string,
   videoId: string,
   signal?: AbortSignal,
+  cache?: RequestCache,
 ): Promise<StreamItem[]> {
   try {
     if (!canRequestAddonStreams(addon)) {
@@ -88,7 +89,7 @@ export async function fetchStreamsFromAddon(
     }
 
     const streamUrl = buildStreamUrl(addon.url, type, videoId);
-    const res = await fetch(streamUrl, { signal });
+    const res = await fetch(streamUrl, { signal, cache });
     if (!res.ok) {
       if (signal && res.status !== 404 && res.status !== 410) throw new Error("Addon stream request failed");
       return [];

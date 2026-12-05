@@ -103,6 +103,37 @@ export function isWindowsLoopbackHandoff(): boolean {
     ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 }
 
+const hostedMpvOrigin = "https://nuvio-web-enhanced-rho.vercel.app";
+const hostedMpvFallback = "Update the Play in MPV extension and reload this page, or right-click the stream link and choose Play in MPV.";
+
+function openHostedMpv(meta: ExternalPlayerMediaMeta, signal?: AbortSignal): Promise<{ success: boolean; message: string; delivery?: "native" }> {
+  return new Promise((resolve) => {
+    const id = crypto.randomUUID();
+    const finish = (success: boolean, message: string) => {
+      clearTimeout(timeout);
+      window.removeEventListener("message", receive);
+      signal?.removeEventListener("abort", cancel);
+      resolve({ success, message, delivery: success ? "native" : undefined });
+    };
+    const receive = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== hostedMpvOrigin ||
+          event.data?.type !== "nuvio:mpv-result" || event.data.id !== id) return;
+      if (event.data.success === true) {
+        finish(true, "Stream handed to MPV. Check the player for playback.");
+      } else {
+        finish(false, "Couldn’t open MPV. Check that MPV and the Play in MPV native host are installed.");
+      }
+    };
+    const cancel = () => finish(false, "Opening the player was cancelled.");
+    const timeout = setTimeout(() => finish(false, hostedMpvFallback), 4000);
+    signal?.addEventListener("abort", cancel, { once: true });
+    window.addEventListener("message", receive);
+    window.postMessage({
+      type: "nuvio:open-mpv", id, url: meta.url, time: resumeSeconds(meta), title: singleLine(meta.title),
+    }, hostedMpvOrigin);
+  });
+}
+
 export async function openConfiguredExternalPlayer(
   player: ExternalPlayerId,
   meta: ExternalPlayerMediaMeta,
@@ -138,6 +169,10 @@ export async function openConfiguredExternalPlayer(
   }
 
   if (attempt?.signal.aborted) return { success: false, message: "Opening the player was cancelled." };
+  if (selected === "mpv" && getClientOS() === "windows" && typeof window !== "undefined" &&
+      window.location.origin === hostedMpvOrigin) {
+    return openHostedMpv({ ...meta, url }, attempt?.signal);
+  }
   return launchExternalPlayer(selected, { ...meta, url });
 }
 
@@ -388,12 +423,12 @@ export function launchExternalPlayer(
     return {
       success: false,
       message: playerId === "mpv"
-        ? "Direct mpv playback needs the Windows local launcher. Use Play in MPV from the stream link or copy the mpv command."
+        ? "Direct MPV playback needs the Windows local launcher. You can also right-click the stream link and choose Play in MPV."
         : "Direct VLC playback needs the Windows local launcher. Download the playlist and open it in VLC.",
     };
   }
   if (playerId === "mpv" && needsContext) {
-    return { success: false, message: "Copy the mpv command to include resume, subtitles, and request headers." };
+    return { success: false, message: "This stream has playback options that the MPV protocol can’t carry. Use the playlist or play in your browser." };
   }
   if (playerId === "vlc" && (getClientOS() !== "mac" || needsContext)) {
     downloadM3UPlaylist(sanitizedMeta);

@@ -436,15 +436,15 @@ function PlaybackSectionContent({
             <p role="status" className="text-xs leading-relaxed text-[#aaa]">
               {nativeLauncher.enabled
                 ? `Windows launcher ready. Detected: ${[nativeLauncher.mpv && "mpv", nativeLauncher.vlc && "VLC"].filter(Boolean).join(", ") || "system player only"}.`
-                : "Direct mpv and VLC playback on Windows uses the localhost launcher. From the hosted site, use Play in MPV or copy the mpv command, or download a playlist for VLC."}
+                : "On Windows, the hosted site uses the Play in MPV extension for MPV. For VLC, download a playlist or use the local Windows launcher."}
             </p>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 mt-4">
             {[
-              { id: "mpv", name: "mpv", badge: "Best for mpv", desc: "Local Windows launch, Play in MPV extension, or command copy" },
+              { id: "mpv", name: "mpv", badge: "Best for mpv", desc: "Local Windows launcher or Play in MPV extension on the hosted site" },
               { id: "system", name: "System Default", badge: ".m3u / OS", desc: "Downloads a .m3u playlist remotely or opens OS default player on local Windows" },
-              { id: "vlc", name: "VLC media player", badge: "All OS", desc: "Open the installed VLC player" },
+              { id: "vlc", name: "VLC media player", badge: "All OS", desc: "Direct launch where supported, with a .m3u playlist available" },
               { id: "potplayer", name: "PotPlayer", badge: "Windows", desc: "potplayer:// protocol with full seek" },
               { id: "iina", name: "IINA", badge: "macOS", desc: "iina:// protocol for native macOS playback" },
             ].map((p) => {

@@ -4,8 +4,29 @@ import {
   canRequestAddonStreams,
   getVisibleStreamSources,
   orderStreamAddons,
+  replaceStreamAddonSources,
   settleStreamSource,
 } from "../src/lib/streamPickerState.ts";
+
+test("reloading replaces only add-on sources and keeps their previous results until they settle", () => {
+  const original = [
+    { id: "addon:existing", name: "Existing", status: "ready", streams: [{ title: "Previous stream" }] },
+    { id: "addon:removed", name: "Removed", status: "ready", streams: [] },
+    { id: "repo:keep", name: "Plugin", status: "ready", streams: [{ title: "Plugin stream" }] },
+  ];
+  const reloading = replaceStreamAddonSources(original, [
+    { id: "addon:new", name: "New" },
+    { id: "addon:existing", name: "Existing" },
+  ]);
+  assert.deepEqual(reloading.map(({ id, status }) => [id, status]), [
+    ["addon:new", "loading"], ["addon:existing", "loading"], ["repo:keep", "ready"],
+  ]);
+  assert.deepEqual(reloading[1].streams, original[0].streams);
+  assert.equal(reloading[2], original[2]);
+  assert.deepEqual(settleStreamSource(reloading, "addon:existing", [{ title: "Current stream" }])[1].streams,
+    [{ title: "Current stream" }]);
+  assert.deepEqual(settleStreamSource(reloading, "addon:existing", null)[1].streams, []);
+});
 
 test("account order is independent of response order and same-name addons stay separate", () => {
   const addons = orderStreamAddons([

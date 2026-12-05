@@ -117,3 +117,37 @@ test('the same-origin Windows launcher receives the intact stream for mpv and VL
     assert.equal(body.requestHeaders.Cookie, undefined);
   }
 });
+
+test('hosted MPV handoff sends only stream, title and seek time and waits for native acknowledgement', async (t) => {
+  t.mock.getter(globalThis, 'navigator', () => ({ userAgent: 'Windows' }));
+  const origin = 'https://nuvio-web-enhanced-rho.vercel.app';
+  const previousWindow = globalThis.window;
+  const page = new EventTarget();
+  page.location = { origin };
+  const post = t.mock.method(page, 'dispatchEvent');
+  page.postMessage = (data, targetOrigin) => {
+    const reply = (replyOrigin, id, success) => {
+      const event = new MessageEvent('message', {
+        origin: replyOrigin, data: { type: 'nuvio:mpv-result', id, success },
+      });
+      Object.defineProperty(event, 'source', { value: page });
+      post.call(page, event);
+    };
+    assert.equal(targetOrigin, origin);
+    assert.deepEqual({ ...data, id: typeof data.id }, {
+      type: 'nuvio:open-mpv', id: 'string', url: source, time: 12, title: 'A title #EXTVLCOPT:test',
+    });
+    reply('https://other.example', data.id, false);
+    reply(origin, 'other-request', false);
+    queueMicrotask(() => reply(origin, data.id, true));
+  };
+  globalThis.window = page;
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  });
+
+  const result = await openConfiguredExternalPlayer('mpv', meta);
+  assert.equal(result.delivery, 'native');
+  assert.equal(post.mock.callCount(), 3);
+});

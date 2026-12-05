@@ -1,5 +1,6 @@
 import axios from "axios";
 import type { AddonTitleMetadata } from "./addonMetadata";
+import type { TitleDetails } from "./titleDetails";
 
 export const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/original";
 export const TMDB_IMAGE_W500 = "https://image.tmdb.org/t/p/w500";
@@ -18,6 +19,12 @@ export const fetchTvDetails = async (id: number | string) => {
   const res = await tmdb.get(`/tv/${id}?language=en-US`);
   return res.data;
 };
+
+export async function fetchTmdbTitleDetails(id: number | string, type: "movie" | "tv", signal: AbortSignal) {
+  const append = type === "movie" ? "credits,release_dates" : "credits,content_ratings";
+  const response = await tmdb.get(`/${type}/${id}?language=en-US&append_to_response=${append}`, { signal });
+  return response.data;
+}
 
 export const fetchTvSeason = async (tvId: number | string, seasonNumber: number) => {
   const res = await tmdb.get(`/tv/${tvId}/season/${seasonNumber}?language=en-US`);
@@ -244,6 +251,8 @@ export interface TMDBMovie {
   release_date?: string;
   first_air_date?: string;
   genre_ids: number[];
+  genre_names?: string[];
+  titleDetails?: TitleDetails;
   media_type?: string;
   original_language: string;
 }

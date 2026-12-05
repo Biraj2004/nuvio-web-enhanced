@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTvDetails, fetchTvSeason, fetchExternalIds } from "@/lib/tmdb";
+import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchExternalIds } from "@/lib/tmdb";
 import StreamPickerModal from "./StreamPickerModal";
 import EpisodeList, { type EpisodeListItem } from "./EpisodeList";
 import DetailsScrollTop from "./DetailsScrollTop";
@@ -15,6 +15,7 @@ import { ratingLabels, type MdbListProvider } from "@/lib/ratingPresentation";
 import { rememberAddonTitle } from "@/lib/playerRoute";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
+import { certificationLabel, formatTitleRuntime, mergeTitleDetails, readTmdbTitleDetails, type TitleDetails } from "@/lib/titleDetails";
 import {
   LibraryCategory,
   addToLibrary,
@@ -80,7 +81,8 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   }>({ key: "", episodes: [], error: false });
   
   const [imdbRating, setImdbRating] = useState<string | null>(null);
-  const [parentalGuide, setParentalGuide] = useState<string | null>(null);
+  const [parentalGuide, setParentalGuide] = useState<{ key: string; certification: string }>();
+  const [tmdbDetails, setTmdbDetails] = useState<{ key: string; details: TitleDetails }>();
   const [externalRatings, setExternalRatings] = useState<ExternalRating[]>([]);
   
   const [showStreamPicker, setShowStreamPicker] = useState(false);
@@ -196,16 +198,30 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
 
   const title = movie.title || movie.name || "";
   const date = movie.release_date || movie.first_air_date || "";
-  const genres = getGenreNames(movie.genre_ids || []);
+  const mediaType = isSeries ? "tv" : "movie";
+  const titleKey = JSON.stringify([mediaType, movie.id, tmdbId, addon?.source.manifestUrl]);
+  const details = mergeTitleDetails(movie.titleDetails, tmdbDetails?.key === titleKey ? tmdbDetails.details : undefined);
+  const runtime = formatTitleRuntime(details.runtime);
+  const runtimeLabel = details.latestEpisodeRuntime ? "Latest episode runtime" : isSeries ? "Episode runtime" : "Runtime";
+  const runtimeSuffix = details.latestEpisodeRuntime ? "latest episode" : isSeries ? "/ ep" : undefined;
+  const certification = details.certification ?? (parentalGuide?.key === titleKey ? parentalGuide.certification : undefined);
+  const genres = [...new Set((movie.genre_names?.length ? movie.genre_names : getGenreNames(movie.genre_ids || []))
+    .filter((genre) => genre.toLowerCase() !== certification?.toLowerCase()))];
+  const cast = details.cast.slice(0, 7);
+  const castHeadingId = useId();
 
   useEffect(() => {
     let cancelled = false;
-    if (isSeries && tmdbId != null && (!useAddonEpisodes || config.addonSeasonPosters)) {
-      fetchTvDetails(tmdbId)
-        .then((details: TMDBTvDetails) => {
+    const request = new AbortController();
+    const needsSeasons = isSeries && (!useAddonEpisodes || config.addonSeasonPosters);
+    if (tmdbId != null) {
+      fetchTmdbTitleDetails(tmdbId, mediaType, request.signal)
+        .then((data: TMDBTvDetails) => {
           if (cancelled) return;
-          setTvDetails(details);
-          if (!useAddonEpisodes && details.seasons && details.seasons.length > 0) {
+          setTmdbDetails({ key: titleKey, details: readTmdbTitleDetails(data, mediaType) });
+          if (!needsSeasons) return;
+          setTvDetails(data);
+          if (!useAddonEpisodes && data.seasons && data.seasons.length > 0) {
             const lastSeasonId = sessionStorage.getItem("lastOpenedMovieId");
             const lastSeasonStr = sessionStorage.getItem("lastOpenedSeason");
             const lastSeason = (lastSeasonId === String(movie.id) && lastSeasonStr) ? parseInt(lastSeasonStr) : null;
@@ -213,13 +229,13 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
             if (lastSeason) {
               setSelectedSeason(lastSeason);
             } else {
-              const s1 = details.seasons.find((s) => s.season_number > 0);
-              setSelectedSeason(s1 ? s1.season_number : details.seasons[0].season_number);
+              const s1 = data.seasons.find((s) => s.season_number > 0);
+              setSelectedSeason(s1 ? s1.season_number : data.seasons[0].season_number);
             }
           }
         })
         .catch(err => {
-          if (cancelled) return;
+          if (cancelled || !needsSeasons) return;
           console.error("Failed to fetch TV details", err);
           setEpisodeState({ key: `${movie.id}:1`, episodes: [], error: true });
         });
@@ -252,13 +268,14 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
         fetch(`${config.parentalGuideApiUrl}title/${imdbId}`)
           .then(res => res.json())
           .then(data => {
-            if (!cancelled && data?.contentRating) setParentalGuide(data.contentRating);
+            const certification = certificationLabel(data?.contentRating);
+            if (!cancelled && certification) setParentalGuide({ key: titleKey, certification });
           })
           .catch(() => {});
       }
     }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [movie.id, movie.imdb_id, isSeries, tmdbId, useAddonEpisodes]);
+    return () => { cancelled = true; request.abort(); };
+  }, [movie.id, movie.imdb_id, isSeries, mediaType, tmdbId, titleKey, useAddonEpisodes]);
 
   const displayedSeason = addonSeasons.includes(selectedSeason) || !useAddonEpisodes
     ? selectedSeason : addonSeasons.find((season) => season > 0) ?? addonSeasons[0] ?? selectedSeason;
@@ -348,7 +365,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`nuvio-dialog-height slide-up relative bg-[#1a1a1a] rounded-2xl w-full max-w-3xl overflow-x-hidden overflow-y-auto overscroll-contain scroll-pt-16 shadow-2xl ${showStreamPicker ? 'hidden' : ''}`}
+        className={`nuvio-dialog-height hide-scrollbar slide-up relative bg-[#1a1a1a] rounded-2xl w-full max-w-3xl overflow-x-hidden overflow-y-auto overscroll-contain scroll-pt-16 shadow-2xl ${showStreamPicker ? 'hidden' : ''}`}
         style={{ overscrollBehavior: "contain" }}
       >
         <div className="nuvio-title-actions pointer-events-none sticky top-0 z-40 h-0">
@@ -545,13 +562,8 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
                 {imdbRating}
               </span>
             )}
-            {parentalGuide && (
-              <span className="text-[#888] text-xs font-bold border border-white/20 px-1.5 py-0.5 rounded">
-                {parentalGuide}
-              </span>
-            )}
             {movie.original_language && (
-              <span className="text-[#888] text-sm uppercase border border-white/20 px-2 py-0.5 rounded">
+              <span className="text-[#888] text-sm font-semibold uppercase border border-white/20 px-2 py-0.5 rounded">
                 {movie.original_language}
               </span>
             )}
@@ -560,10 +572,24 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
                 {tvDetails.number_of_seasons} Season{tvDetails.number_of_seasons > 1 ? 's' : ''}
               </span>
             )}
+            {certification && (
+              <span
+                aria-label={`Age rating${details.certificationCountry ? ` (${details.certificationCountry})` : ""}: ${certification}`}
+                title={details.certificationCountry ? `Age rating (${details.certificationCountry})` : "Age rating"}
+                className="rounded-md border border-white/20 px-2 py-0.5 text-xs font-semibold text-(--nuvio-text-muted)"
+              >
+                {certification}
+              </span>
+            )}
+            {runtime && (
+              <span aria-label={`${runtimeLabel}: ${runtime}`} className="whitespace-nowrap text-sm font-medium tabular-nums text-(--nuvio-text-muted)">
+                {runtime}{runtimeSuffix && <span className="ml-1 text-xs">{runtimeSuffix}</span>}
+              </span>
+            )}
           </div>
 
           {genres.length > 0 && (
-            <div className="flex flex-wrap gap-2 mb-4">
+            <div className="mb-4 flex flex-wrap items-center gap-2">
               {genres.map((g) => (
                 <span key={g} className="text-xs text-white bg-white/10 px-2.5 py-1 rounded-full border border-white/5">
                   {g}
@@ -595,6 +621,32 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
           )}
           {movie.overview && (
             <p className="text-[#aaa] text-sm leading-relaxed mb-6 max-w-2xl">{movie.overview}</p>
+          )}
+          {cast.length > 0 && (
+            <section aria-labelledby={castHeadingId} className="mt-6 border-t border-white/10 pt-5">
+              <h3 id={castHeadingId} className="mb-4 text-lg font-semibold text-white">Cast</h3>
+              <ul className="grid grid-cols-3 gap-x-3 gap-y-5 min-[480px]:grid-cols-4 sm:grid-cols-7">
+                {cast.map((person) => {
+                  const portrait = metadataImage(person.portrait, "https://image.tmdb.org/t/p/w185");
+                  const initials = person.name.split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("");
+                  return (
+                    <li key={person.name} className="min-w-0 text-center">
+                      <div className="relative mx-auto mb-2 grid size-14 place-items-center overflow-hidden rounded-full border border-white/10 bg-(--nuvio-bg-elevated) sm:size-16">
+                        <span aria-hidden="true" className="text-sm font-semibold uppercase text-(--nuvio-text-muted)">{initials}</span>
+                        {portrait && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={portrait} alt="" loading="lazy" referrerPolicy="no-referrer"
+                            onError={(event) => { event.currentTarget.hidden = true; }}
+                            className="absolute inset-0 size-full object-cover object-top" />
+                        )}
+                      </div>
+                      <p className="wrap-break-word text-xs font-semibold leading-snug text-white">{person.name}</p>
+                      {person.character && <p className="mt-1 line-clamp-2 wrap-break-word text-xs leading-snug text-(--nuvio-text-muted)" title={person.character}>{person.character}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           )}
 
           {/* Series Episode Selector */}
