@@ -43,7 +43,7 @@ When changing a color role, update its token and this guide together. Record the
 
 ## Layout and interaction
 
-- Below 640 px, use the bottom navigation and account entry with space for safe-area insets. Use the compact rail at 640–1023 px and the labelled sidebar from 1024 px.
+- Below 640 px, keep Home, Search, Library, and More in the bottom bar with space for safe-area insets. More opens a scrollable card for Quick Play, Extensions, Settings, and account actions. Use the compact rail at 640–1023 px and the labelled sidebar from 1024 px.
 - Keep filters, search, and sorting available when the Library toolbar wraps. Offer poster actions on touch, mouse hover, and keyboard focus. Each icon-only control needs an accessible name.
 - Keep a visible focus ring. Dialogs have a named panel, focus containment, Escape handling, and return focus to their trigger. Prefer a 44 px hit area for primary touch controls.
 - Show loading, empty, and error states in the affected area. In Library, describe where a save lives and whether it has been acknowledged. Keep TorBox Cloud a separate tab.

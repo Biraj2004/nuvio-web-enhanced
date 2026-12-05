@@ -156,6 +156,7 @@
 .nuvio-sidebar-profile { border-bottom-width: 1px; }
 .nuvio-sidebar-nav { display: flex; flex-direction: column; flex: 1; padding: 12px; gap: 4px; }
 .nuvio-nav-link { min-height: 44px; padding: 8px 12px; }
+.nuvio-mobile-more, .nuvio-mobile-menu { display: none; }
 .nuvio-profile-menu {
   inset: calc(100% + 6px) auto auto 8px;
   width: max(204px, calc(var(--nuvio-sidebar-width) - 16px));
@@ -211,15 +212,21 @@
     align-items: center;
     border-right-width: 0;
     border-top-width: 1px;
+    box-shadow: 0 1px 0 var(--nuvio-bg);
     padding: 4px max(4px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
   }
-  .nuvio-sidebar-profile { border-bottom-width: 0; }
-  .nuvio-profile-row { padding: 4px; }
-  .nuvio-profile-trigger { min-width: 44px; min-height: 48px; padding-inline: 4px; gap: 4px; justify-content: center; }
-  .nuvio-profile-name { display: none; }
-  .nuvio-profile-menu { inset: auto auto calc(100% + 8px) 4px; width: min(224px, 85vw); }
-  .nuvio-sidebar-account { display: none; }
-  .nuvio-sidebar-nav { flex-direction: row; padding: 0; gap: 1px; }
+  .nuvio-sidebar-profile,
+  .nuvio-sidebar-account,
+  .nuvio-desktop-nav-link { display: none; }
+  .nuvio-sidebar-nav { flex-direction: row; padding: 0; gap: 4px; }
+  .nuvio-mobile-more { display: flex; }
+  .nuvio-mobile-menu {
+    display: block;
+    inset-inline-end: max(8px, env(safe-area-inset-right));
+    inset-block-end: calc(100% + 8px);
+    width: min(22rem, calc(100% - max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right))));
+    max-height: calc(100dvh - 66px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
   .nuvio-nav-link {
     flex: 1 1 0;
     flex-direction: column;
@@ -229,7 +236,7 @@
     min-height: 48px;
     padding: 4px 0;
   }
-  .nuvio-nav-label { font-size: 10px; line-height: 1.2; text-align: center; }
+  .nuvio-nav-label { font-size: 11px; line-height: 1.2; text-align: center; }
   .nuvio-library-remove, .nuvio-library-watched { opacity: 1; }
 }
 

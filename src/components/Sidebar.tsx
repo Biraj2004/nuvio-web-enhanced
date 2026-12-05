@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Check, ChevronDown, ChevronRight, Puzzle, UserRoundCog } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, LogIn, LogOut, Menu, Puzzle, UserRoundCog, X } from "lucide-react";
 import { useAuth, signOutLocal } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
 import ProfileAvatar from "@/components/ProfileAvatar";
@@ -52,7 +52,6 @@ const NAV_ITEMS = [
   {
     href: "/extensions",
     label: "Extensions",
-    compactLabel: "Tools",
     icon: () => <Puzzle aria-hidden="true" className="size-5" />,
   },
   {
@@ -67,6 +66,9 @@ const NAV_ITEMS = [
   },
 ];
 
+const primaryNavCount = 3;
+const mobileBreakpoint = "(width < 640px)";
+
 function subscribeLocationSearch(onStoreChange: () => void) {
   window.addEventListener("popstate", onStoreChange);
   return () => window.removeEventListener("popstate", onStoreChange);
@@ -76,17 +78,42 @@ function getLocalTestingSnapshot(): boolean {
   return window.location.search.includes("localTesting=true");
 }
 
+function ProfileOptions({ profiles, activeId, onSelect }: {
+  profiles: ReturnType<typeof useProfiles>["profiles"];
+  activeId: number;
+  onSelect: (profileIndex: number) => void;
+}) {
+  return profiles.map((profile) => {
+    const active = profile.profile_index === activeId;
+    const name = profile.name || `Profile ${profile.profile_index}`;
+    return (
+      <button key={profile.profile_index} type="button" aria-label={name} aria-pressed={active} title={name}
+        onClick={() => onSelect(profile.profile_index)}
+        className={`${profileMenuItem} cursor-pointer text-(--nuvio-text) ${active ? "bg-white/8 font-semibold hover:bg-white/12" : "hover:bg-white/5"}`}
+      >
+        <ProfileAvatar profile={profile} size={28} />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {active && <Check aria-hidden="true" className="size-4 shrink-0 text-emerald-400" />}
+      </button>
+    );
+  });
+}
+
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const { isAuthenticated, displayName } = useAuth();
   const { profiles, activeProfile, activeProfileId, switchProfile } = useProfiles();
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
+  const [moreOpen, setMoreOpen] = React.useState(false);
   const profileMenuId = React.useId();
+  const moreMenuId = React.useId();
   const sidebar = React.useRef<HTMLElement>(null);
   const profileList = React.useRef<HTMLDivElement>(null);
   const profileControls = React.useRef<HTMLDivElement>(null);
   const profileTrigger = React.useRef<HTMLButtonElement>(null);
+  const moreTrigger = React.useRef<HTMLButtonElement>(null);
+  const morePanel = React.useRef<HTMLDivElement>(null);
   const localTestingActive = React.useSyncExternalStore(subscribeLocationSearch, getLocalTestingSnapshot, () => false);
   const [showSignOutConfirm, setShowSignOutConfirm] = React.useState(false);
   const [signingOut, setSigningOut] = React.useState(false);
@@ -95,8 +122,10 @@ export default function Sidebar() {
     const panel = sidebar.current;
     if (!panel) return;
     const preventPageScroll = (event: WheelEvent) => {
-      const list = profileList.current;
-      if (event.ctrlKey || (list && event.target instanceof Node && list.contains(event.target) && list.scrollHeight > list.clientHeight)) return;
+      const target = event.target;
+      if (event.ctrlKey || (target instanceof Node && [profileList.current, morePanel.current].some((list) =>
+        list?.contains(target) && list.scrollHeight > list.clientHeight,
+      ))) return;
       event.preventDefault();
     };
     panel.addEventListener("wheel", preventPageScroll, { passive: false });
@@ -118,6 +147,35 @@ export default function Sidebar() {
     };
   }, [profileMenuOpen]);
 
+  React.useEffect(() => {
+    const viewport = window.matchMedia(mobileBreakpoint);
+    const closeOnResize = () => {
+      setMoreOpen(false);
+      setProfileMenuOpen(false);
+    };
+    viewport.addEventListener("change", closeOnResize);
+    return () => viewport.removeEventListener("change", closeOnResize);
+  }, []);
+
+  React.useEffect(() => {
+    if (!moreOpen) return;
+    const dismissOutside = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && !morePanel.current?.contains(target) && !moreTrigger.current?.contains(target)) {
+        setMoreOpen(false);
+      }
+    };
+    const dismissBack = () => setMoreOpen(false);
+    document.addEventListener("pointerdown", dismissOutside, true);
+    document.addEventListener("focusin", dismissOutside);
+    window.addEventListener("popstate", dismissBack);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside, true);
+      document.removeEventListener("focusin", dismissOutside);
+      window.removeEventListener("popstate", dismissBack);
+    };
+  }, [moreOpen]);
+
   const handleSignOutConfirm = async () => {
     setSigningOut(true);
     try {
@@ -131,9 +189,28 @@ export default function Sidebar() {
 
   // Prefer the active profile's name when profiles exist; otherwise the account name.
   const shownName = activeProfile?.name || displayName;
+  const navItems = NAV_ITEMS.map((item) => ({
+    ...item,
+    active: item.href.includes("localTesting=true")
+      ? localTestingActive
+      : !localTestingActive && (pathname === item.href || (item.href === "/dashboard" && (pathname === "/" || pathname?.startsWith("/collection")))),
+  }));
+  const moreItems = navItems.slice(primaryNavCount);
+  const closeMoreAndFocus = () => {
+    setMoreOpen(false);
+    moreTrigger.current?.focus({ preventScroll: true });
+  };
+  const selectProfile = (profileIndex: number) => {
+    if (profileIndex !== activeProfileId) switchProfile(profileIndex);
+  };
 
   return (
-    <aside ref={sidebar} className="nuvio-sidebar fixed bg-[#111111] border-white/10 z-40">
+    <aside ref={sidebar} className="nuvio-sidebar fixed bg-[#111111] border-white/10 z-40" onKeyDown={(event) => {
+      if (event.key === "Escape" && moreOpen) {
+        event.stopPropagation();
+        closeMoreAndFocus();
+      }
+    }}>
       {/* User profile at top - with profile quick-switcher */}
       <div
         ref={profileControls}
@@ -170,29 +247,11 @@ export default function Sidebar() {
         {profileMenuOpen && profiles.length > 1 && (
           <div id={profileMenuId} role="group" aria-label="Profiles" className="nuvio-profile-menu absolute z-50 flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-(--nuvio-bg-card) p-1.5 shadow-xl">
             <div ref={profileList} className="min-h-0 space-y-0.5 overflow-y-auto overscroll-contain scrollbar-thin">
-              {profiles.map((profile) => {
-                const active = profile.profile_index === activeProfileId;
-                const name = profile.name || `Profile ${profile.profile_index}`;
-                return (
-                  <button
-                    key={profile.profile_index}
-                    type="button"
-                    aria-label={name}
-                    aria-pressed={active}
-                    title={name}
-                    onClick={() => {
-                      if (!active) switchProfile(profile.profile_index);
-                      setProfileMenuOpen(false);
-                      profileTrigger.current?.focus({ preventScroll: true });
-                    }}
-                    className={`${profileMenuItem} cursor-pointer text-(--nuvio-text) ${active ? "bg-white/8 font-semibold hover:bg-white/12" : "hover:bg-white/5"}`}
-                  >
-                    <ProfileAvatar profile={profile} size={28} />
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
-                    {active && <Check aria-hidden="true" className="size-4 shrink-0 text-emerald-400" />}
-                  </button>
-                );
-              })}
+              <ProfileOptions profiles={profiles} activeId={activeProfileId} onSelect={(index) => {
+                selectProfile(index);
+                setProfileMenuOpen(false);
+                profileTrigger.current?.focus({ preventScroll: true });
+              }} />
             </div>
             <div className="mt-1 shrink-0 border-t border-white/10 pt-1">
               <Link href={profilesSettingsHref} onClick={() => setProfileMenuOpen(false)} className={`${profileMenuItem} font-medium text-(--nuvio-text-muted) hover:bg-white/5 hover:text-(--nuvio-text)`}>
@@ -209,18 +268,15 @@ export default function Sidebar() {
 
       {/* Nav items */}
       <nav aria-label="Main navigation" className="nuvio-sidebar-nav">
-        {NAV_ITEMS.map((item) => {
-          const isItemTesting = item.href.includes("localTesting=true");
-          const isActive = isItemTesting
-            ? localTestingActive
-            : (!localTestingActive && (pathname === item.href || (item.href === "/dashboard" && (pathname === "/" || pathname?.startsWith("/collection")))));
+        {navItems.map((item, index) => {
+          const isActive = item.active;
           return (
             <Link
               key={item.href}
               href={item.href}
               aria-label={item.label}
               aria-current={isActive ? "page" : undefined}
-              className={`nuvio-nav-link flex items-center gap-3 rounded-xl transition-colors duration-150 text-[14px] font-medium group ${isActive
+              className={`nuvio-nav-link flex items-center gap-3 rounded-xl transition-colors duration-150 text-[14px] font-medium group ${index >= primaryNavCount ? "nuvio-desktop-nav-link" : ""} ${isActive
                   ? "sidebar-item-active text-white"
                   : "text-[#888] hover:text-white hover:bg-white/5"
                 }`}
@@ -228,18 +284,63 @@ export default function Sidebar() {
               <span className={isActive ? "text-white" : "text-[#888] group-hover:text-white"}>
                 {item.icon(isActive)}
               </span>
-              <span className="nuvio-nav-label">
-                {item.compactLabel ? (
-                  <>
-                    <span className="max-[359px]:hidden">{item.label}</span>
-                    <span className="hidden max-[359px]:inline">{item.compactLabel}</span>
-                  </>
-                ) : item.label}
-              </span>
+              <span className="nuvio-nav-label">{item.label}</span>
             </Link>
           );
         })}
+        <button
+          ref={moreTrigger}
+          type="button"
+          aria-expanded={moreOpen}
+          aria-controls={moreOpen ? moreMenuId : undefined}
+          onClick={() => setMoreOpen((open) => !open)}
+          className={`nuvio-nav-link nuvio-mobile-more items-center rounded-xl font-medium transition-colors motion-reduce:transition-none ${moreOpen || moreItems.some((item) => item.active) ? "sidebar-item-active text-white" : "text-(--nuvio-text-muted) hover:bg-white/5 hover:text-white"}`}
+        >
+          {moreOpen ? <X aria-hidden="true" className="size-5" /> : <Menu aria-hidden="true" className="size-5" />}
+          <span className="nuvio-nav-label">More</span>
+        </button>
       </nav>
+
+      {moreOpen && (
+        <div id={moreMenuId} ref={morePanel} role="group" aria-label="More navigation" className="nuvio-mobile-menu absolute z-50 overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-(--nuvio-bg-card) p-2 shadow-xl shadow-black/50 scrollbar-thin">
+          <div className="space-y-0.5">
+            {moreItems.map((item) => (
+              <Link key={item.href} href={item.href} aria-current={item.active ? "page" : undefined} onClick={() => setMoreOpen(false)} className={`${profileMenuItem} ${item.active ? "bg-white/8 text-white font-semibold" : "text-(--nuvio-text-muted) hover:bg-white/5 hover:text-white"}`}>
+                <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-white/6">{item.icon(item.active)}</span>
+                <span className="flex-1">{item.label}</span>
+                {item.active && <Check aria-hidden="true" className="size-4 shrink-0 text-(--nuvio-focus)" />}
+              </Link>
+            ))}
+          </div>
+          <div className="mt-2 space-y-0.5 border-t border-white/10 pt-2">
+            {isAuthenticated ? (
+              <>
+                {profiles.length > 1 ? (
+                  <ProfileOptions profiles={profiles} activeId={activeProfileId} onSelect={(index) => {
+                    selectProfile(index);
+                    closeMoreAndFocus();
+                  }} />
+                ) : (
+                  <div className="flex min-w-0 items-center gap-3 px-2.5 py-2">
+                    <ProfileAvatar profile={activeProfile} name={shownName} size={28} />
+                    <span className="truncate text-sm font-semibold text-(--nuvio-text)">{shownName}</span>
+                  </div>
+                )}
+                <Link href={profilesSettingsHref} onClick={() => setMoreOpen(false)} className={`${profileMenuItem} text-(--nuvio-text-muted) hover:bg-white/5 hover:text-white`}>
+                  <UserRoundCog aria-hidden="true" className="mx-1.5 size-5 shrink-0" /> Manage profiles
+                </Link>
+                <button type="button" onClick={() => { closeMoreAndFocus(); setShowSignOutConfirm(true); }} className={`${profileMenuItem} text-(--nuvio-text-muted) hover:bg-white/5 hover:text-white`}>
+                  <LogOut aria-hidden="true" className="mx-1.5 size-5 shrink-0" /> Sign out
+                </button>
+              </>
+            ) : (
+              <Link href="/login" onClick={() => setMoreOpen(false)} className={`${profileMenuItem} text-(--nuvio-text-muted) hover:bg-white/5 hover:text-white`}>
+                <LogIn aria-hidden="true" className="mx-1.5 size-5 shrink-0" /> Sign in
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Sign in / out at bottom */}
       <div className="nuvio-sidebar-account p-3 border-t border-white/5">
