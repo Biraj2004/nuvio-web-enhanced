@@ -5,9 +5,10 @@ on:
     branches:
       - main
     paths:
-      - "NuvioCorsExtension/**"
-      - "!NuvioCorsExtension/README.md"
-      - "!NuvioCorsExtension/_metadata/**"
+      - "NuvioCorsExtension/manifest.json"
+      - "NuvioCorsExtension/rules.json"
+      - "NuvioCorsExtension/status.js"
+      - "NuvioCorsExtension/icons/*.png"
   workflow_dispatch:
     inputs:
       bump:

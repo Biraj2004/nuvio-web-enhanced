@@ -1,4 +1,11 @@
 export const EXTENSION_DIR = "NuvioCorsExtension";
+export const EXTENSION_PATHSPEC = [
+  "--",
+  `${EXTENSION_DIR}/manifest.json`,
+  `${EXTENSION_DIR}/rules.json`,
+  `${EXTENSION_DIR}/status.js`,
+  `:(glob)${EXTENSION_DIR}/icons/*.png`,
+];
 export const TAG_PREFIX = "extension-v";
 export const RELEASE_COMMIT_PREFIX = "chore(extension): release ";
 

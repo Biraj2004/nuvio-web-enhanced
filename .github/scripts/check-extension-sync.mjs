@@ -5,16 +5,10 @@ import {
   compareSemver,
   determineNextVersion,
   EXTENSION_DIR,
+  EXTENSION_PATHSPEC,
   formatSemver,
   TAG_PREFIX,
 } from "./lib/extensionRelease.mjs";
-
-const EXTENSION_PATHSPEC = [
-  "--",
-  EXTENSION_DIR,
-  `:!${EXTENSION_DIR}/README.md`,
-  `:!${EXTENSION_DIR}/_metadata`,
-];
 
 function runGit(args, allowFailure = false) {
   try {
