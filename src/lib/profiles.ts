@@ -230,45 +230,13 @@ export async function createProfile(
   return pushProfiles(payloads);
 }
 
-export async function updateProfile(
-  existing: NuvioProfile[],
-  profileIndex: number,
-  name: string,
-  avatarColorHex: string,
-  avatarId?: string | null,
-  avatarUrl?: string | null,
-): Promise<boolean> {
-  const payloads: ProfilePushPayload[] = existing.map((p) =>
-    p.profile_index === profileIndex
-      ? {
-          profile_index: profileIndex,
-          name,
-          avatar_color_hex: avatarColorHex,
-          uses_primary_addons: p.uses_primary_addons,
-          uses_primary_plugins: p.uses_primary_plugins,
-          avatar_id: avatarId !== undefined ? avatarId : p.avatar_id,
-          avatar_url: avatarUrl !== undefined ? avatarUrl : p.avatar_url,
-        }
-      : {
-          profile_index: p.profile_index,
-          name: p.name,
-          avatar_color_hex: p.avatar_color_hex,
-          uses_primary_addons: p.uses_primary_addons,
-          uses_primary_plugins: p.uses_primary_plugins,
-          avatar_id: p.avatar_id,
-          avatar_url: p.avatar_url,
-        },
-  );
-  return pushProfiles(payloads);
-}
-
-export async function deleteProfile(profileIndex: number): Promise<boolean> {
+export async function deleteProfile(profileIndex: number, expectedOwner: string): Promise<boolean> {
+  if (!Number.isInteger(profileIndex) || profileIndex <= 1 || profileIndex > MAX_PROFILES) return false;
   try {
-    const { data: { session } } = await supabase.auth.getSession();
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
     const { getLibraryScope } = await import("./library");
     const owner = session?.user.id ?? "guest";
-    if (getLibraryScope() !== `${owner}:${getActiveProfileId()}`) return false;
-    if (getActiveProfileId() === profileIndex) setActiveProfileId(1);
+    if (sessionError || owner !== expectedOwner || getLibraryScope() !== `${owner}:${getActiveProfileId()}`) return false;
     if (session) {
       const { error } = await supabase.rpc("sync_delete_profile_data", { p_profile_id: profileIndex });
       if (error) {
@@ -294,6 +262,7 @@ export async function deleteProfile(profileIndex: number): Promise<boolean> {
           const list: NuvioProfile[] = JSON.parse(cached);
           localStorage.setItem("nuvio_profiles_cache", JSON.stringify(list.filter((p) => p.profile_index !== profileIndex)));
         }
+        if (getActiveProfileId() === profileIndex) setActiveProfileId(1);
       }
     }
     return true;

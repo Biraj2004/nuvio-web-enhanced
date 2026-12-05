@@ -73,11 +73,22 @@ export default function Sidebar() {
   const { profiles, activeProfile, activeProfileId, switchProfile } = useProfiles();
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
   const profileMenuId = React.useId();
+  const sidebar = React.useRef<HTMLElement>(null);
   const profileControls = React.useRef<HTMLDivElement>(null);
   const profileTrigger = React.useRef<HTMLButtonElement>(null);
   const localTestingActive = React.useSyncExternalStore(subscribeLocationSearch, getLocalTestingSnapshot, () => false);
   const [showSignOutConfirm, setShowSignOutConfirm] = React.useState(false);
   const [signingOut, setSigningOut] = React.useState(false);
+
+  React.useEffect(() => {
+    const panel = sidebar.current;
+    if (!panel) return;
+    const preventPageScroll = (event: WheelEvent) => {
+      if (!event.ctrlKey) event.preventDefault();
+    };
+    panel.addEventListener("wheel", preventPageScroll, { passive: false });
+    return () => panel.removeEventListener("wheel", preventPageScroll);
+  }, []);
 
   React.useEffect(() => {
     if (!profileMenuOpen) return;
@@ -109,7 +120,7 @@ export default function Sidebar() {
   const shownName = activeProfile?.name || displayName;
 
   return (
-    <aside className="nuvio-sidebar fixed bg-[#111111] border-white/10 z-40">
+    <aside ref={sidebar} className="nuvio-sidebar fixed bg-[#111111] border-white/10 z-40">
       {/* User profile at top - with profile quick-switcher */}
       <div
         ref={profileControls}
