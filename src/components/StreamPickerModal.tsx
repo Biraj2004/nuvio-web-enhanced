@@ -12,6 +12,7 @@ import {
   loadScraperSettings,
 } from "@/lib/plugins";
 import { config } from "@/lib/config";
+import { shouldUseAddonEpisodes } from "@/lib/addonMetadata";
 import { executeScraper } from "@/lib/pluginRuntime";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
@@ -93,7 +94,7 @@ function StreamPickerModalContent({
   const resultsPanel = useRef<HTMLDivElement>(null);
   const reloadAddons = useRef<(() => void) | null>(null);
   const source = metadata?.addon;
-  const addonEpisodes = isSeries && source && (!config.addonEpisodeEnrichment || !source.tmdbId) ? source.episodes : undefined;
+  const addonEpisodes = isSeries && shouldUseAddonEpisodes(source, config.addonEpisodeEnrichment) ? source?.episodes : undefined;
   const addonEpisode = addonEpisodes?.find((item) => item.season === (season ?? 1) && item.episode === (episode ?? 1));
   const invalidId = !tmdbId || tmdbId === "NaN";
   const unavailableEpisode = Boolean(addonEpisodes && !addonEpisode);

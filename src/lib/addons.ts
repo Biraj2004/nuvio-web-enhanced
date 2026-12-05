@@ -99,7 +99,10 @@ export async function fetchAddonManifest(url: string): Promise<AddonManifest | n
   const promise = (async (): Promise<AddonManifest | null> => {
     try {
       const res = await fetch(url);
-      if (!res.ok) { manifestCache.set(url, null); return null; }
+      if (!res.ok) {
+        if (res.status < 500 && res.status !== 429) manifestCache.set(url, null);
+        return null;
+      }
       const manifest = (await res.json()) as AddonManifest;
 
       // Minimal validity check: must have an id and name
@@ -110,7 +113,6 @@ export async function fetchAddonManifest(url: string): Promise<AddonManifest | n
       manifestCache.set(url, manifest);
       return manifest;
     } catch {
-      manifestCache.set(url, null);
       return null;
     } finally {
       manifestFetchPromises.delete(url);

@@ -1,5 +1,6 @@
 import axios from "axios";
 import type { AddonTitleMetadata } from "./addonMetadata";
+import type { TmdbEpisodeGroupDetail, TmdbEpisodeGroupSummary } from "./addonEpisodeState";
 import type { TitleDetails } from "./titleDetails";
 
 export const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/original";
@@ -29,6 +30,16 @@ export async function fetchTmdbTitleDetails(id: number | string, type: "movie" |
 export const fetchTvSeason = async (tvId: number | string, seasonNumber: number) => {
   const res = await tmdb.get(`/tv/${tvId}/season/${seasonNumber}?language=en-US`);
   return res.data;
+};
+
+export const fetchTvEpisodeGroups = async (tvId: number | string, signal?: AbortSignal): Promise<TmdbEpisodeGroupSummary[]> => {
+  const res = await tmdb.get(`/tv/${tvId}/episode_groups?language=en-US`, { signal });
+  return Array.isArray(res.data?.results) ? res.data.results : [];
+};
+
+export const fetchTvEpisodeGroup = async (groupId: string, signal?: AbortSignal): Promise<TmdbEpisodeGroupDetail | null> => {
+  const res = await tmdb.get(`/tv/episode_group/${encodeURIComponent(groupId)}?language=en-US`, { signal });
+  return res.data && Array.isArray(res.data.groups) ? res.data : null;
 };
 
 export interface NextEpisodeMeta {

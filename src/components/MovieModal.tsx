@@ -2,17 +2,27 @@
 
 import React, { useState, useEffect, useCallback, useRef, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchExternalIds } from "@/lib/tmdb";
+import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds } from "@/lib/tmdb";
 import StreamPickerModal from "./StreamPickerModal";
 import EpisodeList, { type EpisodeListItem } from "./EpisodeList";
 import DetailsScrollTop from "./DetailsScrollTop";
 import WatchedControl from "./WatchedControl";
 import { StreamItem } from "@/lib/addonService";
 import { config } from "@/lib/config";
-import { metadataImage, resolveAddonTitle } from "@/lib/addonMetadata";
+import { clearManifestCache } from "@/lib/addons";
+import type { TmdbEpisodeGroupDetail } from "@/lib/addonEpisodeState";
+import {
+  buildAddonArcOptions,
+  filterAiredEpisodeEntries,
+  metadataImage,
+  resolveAddonTitle,
+  selectPreferredEpisodeGroup,
+  shouldUseAddonEpisodes,
+} from "@/lib/addonMetadata";
 import { fetchExternalRatings, ExternalRating } from "@/lib/mdblist";
 import { ratingLabels, type MdbListProvider } from "@/lib/ratingPresentation";
 import { rememberAddonTitle } from "@/lib/playerRoute";
+import { isAnimeMovie } from "@/lib/searchUtils";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { certificationLabel, formatTitleRuntime, mergeTitleDetails, readTmdbTitleDetails, type TitleDetails } from "@/lib/titleDetails";
@@ -46,15 +56,30 @@ interface TMDBTvDetails {
   seasons?: TMDBSeasonSummary[];
 }
 
+function filterTmdbSeasonEpisodes(seasonNum: number, raw: unknown): EpisodeListItem[] {
+  if (!Array.isArray(raw)) return [];
+  return filterAiredEpisodeEntries(
+    (raw as EpisodeListItem[]).map((ep) => ({
+      ...ep,
+      season: seasonNum,
+      episode: ep.episode_number,
+      title: ep.name,
+      released: ep.air_date,
+    })),
+  );
+}
+
 export default function MovieModal({ movie: inputMovie, onClose, onPlay }: MovieModalProps) {
   const [updatedMovie, setUpdatedMovie] = useState<TMDBMovie | null>(null);
   const [retryingDetails, setRetryingDetails] = useState(false);
   const movie = updatedMovie?.id === inputMovie.id ? updatedMovie : inputMovie;
   const addon = movie.addon;
   const tmdbId = addon ? addon.tmdbId : /^\d+$/.test(String(movie.id)) ? movie.id : undefined;
-  const useAddonEpisodes = Boolean(addon && (!config.addonEpisodeEnrichment || !tmdbId));
+  const useAddonEpisodes = shouldUseAddonEpisodes(addon, config.addonEpisodeEnrichment);
   const addonEpisodes = useMemo(() => useAddonEpisodes ? addon?.episodes ?? [] : undefined, [addon, useAddonEpisodes]);
   const addonSeasons = useMemo(() => [...new Set(addonEpisodes?.map((episode) => episode.season))], [addonEpisodes]);
+  const regularAddonEpisodes = useMemo(() => addonEpisodes?.filter((episode) => episode.season > 0) ?? [], [addonEpisodes]);
+  const regularAddonSeasonCount = useMemo(() => new Set(regularAddonEpisodes.map((episode) => episode.season)).size, [regularAddonEpisodes]);
   const [openedAt] = useState(Date.now);
   const watchedEpisodes = useMemo(() => addonEpisodes?.filter((episode) =>
     episode.season > 0 && episode.released && Date.parse(episode.released) <= openedAt)
@@ -64,7 +89,10 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   async function retryMetadata() {
     if (!addon || retryingDetails) return;
     setRetryingDetails(true);
-    try { setUpdatedMovie(await resolveAddonTitle(addon.source)); }
+    try {
+      clearManifestCache(addon.source.manifestUrl);
+      setUpdatedMovie(await resolveAddonTitle(addon.source));
+    }
     finally { setRetryingDetails(false); }
   }
 
@@ -74,6 +102,8 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
 
   const [tvDetails, setTvDetails] = useState<TMDBTvDetails | null>(null);
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
+  const [episodeGroup, setEpisodeGroup] = useState<{ key: string; detail: TmdbEpisodeGroupDetail }>();
+  const [selectedArcKey, setSelectedArcKey] = useState<string>("");
   const [episodeState, setEpisodeState] = useState<{
     key: string;
     episodes: EpisodeListItem[];
@@ -241,6 +271,18 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
         });
     }
 
+    const needsEpisodeGroups = isSeries && useAddonEpisodes && tmdbId != null
+      && regularAddonSeasonCount === 1 && regularAddonEpisodes.length >= 30;
+    if (needsEpisodeGroups) {
+      void fetchTvEpisodeGroups(tmdbId, request.signal)
+        .then((groups) => selectPreferredEpisodeGroup(groups, regularAddonEpisodes.length))
+        .then((preferred) => preferred ? fetchTvEpisodeGroup(preferred.id, request.signal) : null)
+        .then((detail) => {
+          if (!cancelled && detail) setEpisodeGroup({ key: titleKey, detail });
+        })
+        .catch(() => {});
+    }
+
     // Fetch external ID for IMDB specific APIs
     const type = isSeries ? "tv" : "movie";
     const imdb = movie.imdb_id;
@@ -275,22 +317,49 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       }
     }).catch(() => {});
     return () => { cancelled = true; request.abort(); };
-  }, [movie.id, movie.imdb_id, isSeries, mediaType, tmdbId, titleKey, useAddonEpisodes]);
+  }, [movie.id, movie.imdb_id, isSeries, mediaType, tmdbId, titleKey, useAddonEpisodes, regularAddonSeasonCount, regularAddonEpisodes.length]);
 
-  const displayedSeason = addonSeasons.includes(selectedSeason) || !useAddonEpisodes
-    ? selectedSeason : addonSeasons.find((season) => season > 0) ?? addonSeasons[0] ?? selectedSeason;
-  const seasons = useAddonEpisodes ? addonSeasons.map((season) => ({ id: season, name: season ? `Season ${season}` : "Specials", season_number: season }))
-    : tvDetails?.seasons;
+  const arcOptions = useMemo(() => (
+    useAddonEpisodes && episodeGroup?.key === titleKey && addonEpisodes
+      ? buildAddonArcOptions(addonEpisodes, episodeGroup.detail)
+      : []
+  ), [addonEpisodes, episodeGroup, titleKey, useAddonEpisodes]);
+  const isAnime = isAnimeMovie(movie)
+    || /^anime/i.test(addon?.source.type ?? "")
+    || Boolean(movie.genre_names?.some((genre) => /^anime$/i.test(genre)));
+  const activeArc = useMemo(() => (
+    arcOptions.length
+      ? arcOptions.find((option) => option.key === selectedArcKey)
+        ?? (isAnime ? arcOptions[0] : arcOptions.find((option) => option.key.startsWith("arc:")) ?? arcOptions[0])
+      : undefined
+  ), [arcOptions, isAnime, selectedArcKey]);
+  const displayedSeason = activeArc?.season ?? (addonSeasons.includes(selectedSeason) || !useAddonEpisodes
+    ? selectedSeason : addonSeasons.find((season) => season > 0) ?? addonSeasons[0] ?? selectedSeason);
+  const seasons = useAddonEpisodes ? addonSeasons.map((season) => ({
+    id: season,
+    name: addon?.seasonNames?.[season] || (season ? `Season ${season}` : "Specials"),
+    season_number: season,
+  })) : tvDetails?.seasons;
   const seasonPoster = metadataImage(
     (config.addonSeasonPosters ? tvDetails?.seasons?.find((season) => season.season_number === displayedSeason)?.poster_path : undefined) ||
       addon?.seasonPosters[displayedSeason], TMDB_IMAGE_W500,
   );
   const seasonKey = `${movie.id}:${selectedSeason}`;
-  const episodes = useMemo<EpisodeListItem[]>(() => useAddonEpisodes
-    ? (addonEpisodes ?? []).filter((episode) => episode.season === displayedSeason).map((episode) => ({
-      id: episode.id, name: episode.title, episode_number: episode.episode, runtime: episode.runtime, still_path: episode.thumbnail, overview: episode.overview,
-    }))
-    : episodeState.key === seasonKey ? episodeState.episodes : [], [addonEpisodes, displayedSeason, episodeState, seasonKey, useAddonEpisodes]);
+  const episodes = useMemo<EpisodeListItem[]>(() => {
+    if (useAddonEpisodes) {
+      const sourceList = activeArc ? activeArc.episodes : (addonEpisodes ?? []).filter((episode) => episode.season === displayedSeason);
+      return sourceList.map((episode) => ({
+        id: episode.id,
+        name: episode.title,
+        episode_number: episode.episode,
+        season_number: episode.season,
+        runtime: episode.runtime,
+        still_path: episode.thumbnail,
+        overview: episode.overview,
+      }));
+    }
+    return episodeState.key === seasonKey ? episodeState.episodes : [];
+  }, [activeArc, addonEpisodes, displayedSeason, episodeState, seasonKey, useAddonEpisodes]);
   const episodesError = !useAddonEpisodes && episodeState.key === seasonKey ? episodeState.error : false;
   const loadingEpisodes = isSeries && !useAddonEpisodes && selectedSeason !== undefined && episodeState.key !== seasonKey;
 
@@ -299,7 +368,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     const key = `${movie.id}:${seasonNum}`;
     fetchTvSeason(tmdbId, seasonNum)
       .then(seasonData => {
-        setEpisodeState({ key, episodes: (seasonData.episodes || []) as EpisodeListItem[], error: false });
+        setEpisodeState({ key, episodes: filterTmdbSeasonEpisodes(seasonNum, seasonData.episodes), error: false });
       })
       .catch(err => {
         console.error("Failed to fetch TV season", err);
@@ -315,7 +384,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     const key = `${movie.id}:${selectedSeason}`;
     fetchTvSeason(tmdbId, selectedSeason)
       .then((seasonData) => {
-        if (active) setEpisodeState({ key, episodes: (seasonData.episodes || []) as EpisodeListItem[], error: false });
+        if (active) setEpisodeState({ key, episodes: filterTmdbSeasonEpisodes(selectedSeason, seasonData.episodes), error: false });
       })
       .catch((err) => {
         console.error("Failed to fetch TV season", err);
@@ -355,9 +424,8 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   return (
     <div
       ref={backdropRef}
-      className="nuvio-dialog-frame modal-backdrop fixed inset-0 z-50 flex items-center justify-center overscroll-contain"
+      className="nuvio-dialog-frame modal-backdrop fixed inset-0 z-50 flex items-center justify-center overscroll-contain backdrop-blur-[6px]"
       style={{ background: "rgba(0,0,0,0.75)", overscrollBehavior: "contain" }}
-      onClick={(e) => { if (e.target === e.currentTarget && !showStreamPicker) onClose(); }}
     >
       <div
         ref={detailsPanel}
@@ -401,13 +469,13 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
           <div className="absolute inset-x-4 bottom-4 flex flex-wrap items-center gap-3 z-10 sm:inset-x-6">
             <button
               disabled={useAddonEpisodes && isSeries && !episodes.length}
-              onClick={() => handlePlayClick(isSeries ? displayedSeason : undefined, isSeries ? (episodes[0]?.episode_number || 1) : undefined)}
+              onClick={() => handlePlayClick(isSeries ? (episodes[0]?.season_number ?? displayedSeason) : undefined, isSeries ? (episodes[0]?.episode_number || 1) : undefined)}
               className="nuvio-press flex min-h-11 items-center gap-2 bg-white hover:bg-gray-200 text-black font-bold px-4 sm:px-6 rounded-xl transition-colors text-sm cursor-pointer"
             >
               <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
                 <path d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
               </svg>
-              {isSeries ? "Play S" + displayedSeason + " E" + (episodes[0]?.episode_number || 1) : "Play"}
+              {isSeries ? "Play S" + (episodes[0]?.season_number ?? displayedSeason) + " E" + (episodes[0]?.episode_number || 1) : "Play"}
             </button>
 
             {/* Library button with category selection & two-step remove confirmation */}
@@ -654,12 +722,23 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
             <div className="mt-8 border-t border-white/10 pt-6">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xl font-bold text-white">Episodes</h3>
-                {Boolean(seasons?.length) && (
+                {activeArc ? (
+                  <select
+                    aria-label="Arc or season"
+                    value={activeArc.key}
+                    onChange={(event) => setSelectedArcKey(event.target.value)}
+                    className="min-h-11 max-w-[min(100%,14rem)] truncate rounded-xl border border-white/20 bg-(--nuvio-bg-elevated) px-3 py-1.5 text-base text-(--nuvio-text) sm:text-sm"
+                  >
+                    {arcOptions.map((option) => (
+                      <option key={option.key} value={option.key}>{option.label}</option>
+                    ))}
+                  </select>
+                ) : Boolean(seasons?.length) && (
                   <select
                     aria-label="Season"
                     value={displayedSeason}
                     onChange={(event) => setSelectedSeason(Number(event.target.value))}
-                    className="min-h-11 max-w-full rounded-xl border border-white/20 bg-(--nuvio-bg-elevated) px-3 py-1.5 text-base text-(--nuvio-text) sm:text-sm"
+                    className="min-h-11 max-w-[min(100%,14rem)] truncate rounded-xl border border-white/20 bg-(--nuvio-bg-elevated) px-3 py-1.5 text-base text-(--nuvio-text) sm:text-sm"
                   >
                     {seasons?.map((season) => (
                       <option key={season.id} value={season.season_number}>{season.name}</option>
@@ -689,12 +768,12 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
                 </div>
               ) : (
                 <EpisodeList
-                  key={JSON.stringify([movie.id, displayedSeason])}
+                  key={JSON.stringify([movie.id, activeArc ? activeArc.key : displayedSeason])}
                   episodes={episodes}
                   season={displayedSeason}
                   imageBase={useAddonEpisodes ? "" : TMDB_IMAGE_W500}
                   scrollRoot={detailsPanel}
-                  onPlay={(episode) => handlePlayClick(displayedSeason, episode)}
+                  onPlay={(episode, seasonNum) => handlePlayClick(seasonNum ?? displayedSeason, episode)}
                 />
               )}
             </div>

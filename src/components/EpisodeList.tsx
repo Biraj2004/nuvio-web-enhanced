@@ -9,6 +9,8 @@ export interface EpisodeListItem {
   id: string | number;
   name: string;
   episode_number: number;
+  season_number?: number;
+  air_date?: string | null;
   runtime?: number;
   still_path?: string | null;
   overview?: string;
@@ -19,7 +21,7 @@ interface EpisodeListProps {
   season: number;
   imageBase: string;
   scrollRoot: RefObject<HTMLDivElement | null>;
-  onPlay: (episodeNumber: number) => void;
+  onPlay: (episodeNumber: number, seasonNumber?: number) => void;
 }
 
 export default function EpisodeList({ episodes, season, imageBase, scrollRoot, onPlay }: EpisodeListProps) {
@@ -93,7 +95,7 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
                 <button
                   type="button"
                   aria-label={`Play episode ${episode.episode_number}, ${episode.name}`}
-                  onClick={() => onPlay(episode.episode_number)}
+                  onClick={() => onPlay(episode.episode_number, episode.season_number)}
                   className="group flex min-h-11 w-full min-w-0 items-start gap-2.5 rounded-xl p-2 text-start hover:bg-white/5 focus-visible:bg-white/5 sm:gap-4 sm:p-3"
                 >
                   <span className="relative grid aspect-video w-20 shrink-0 place-items-center overflow-hidden rounded-lg bg-(--nuvio-bg-elevated) sm:w-32">

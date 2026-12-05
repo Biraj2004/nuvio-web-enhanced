@@ -24,7 +24,68 @@ export function runtimeMinutes(value: unknown) {
   return Number(match[1] || 0) * 60 + Number(match[2] || 0) || undefined;
 }
 
-export function normalizeAddonEpisodes(videos: unknown): AddonEpisode[] {
+const ISO_DATE_PREFIX = /^(\d{4}-\d{2}-\d{2})/;
+const GENERIC_EPISODE_TITLE = /^(?:episode|ep\.?)\s*#?\s*\d+$/i;
+const TBA_EPISODE_TITLE = /^(?:tba|tbd|to be announced|unannounced|untitled)$/i;
+
+export function currentLocalDate(now = new Date()): string {
+  return new Intl.DateTimeFormat("sv-SE").format(now);
+}
+
+/** True when an air/release date string is valid and strictly in the future relative to `today`. */
+export function isFutureReleaseDate(released: string | null | undefined, today = currentLocalDate()): boolean {
+  if (typeof released !== "string") return false;
+  const trimmed = released.trim();
+  if (!trimmed) return false;
+  const iso = ISO_DATE_PREFIX.exec(trimmed);
+  if (iso) return iso[1] > today;
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) && parsed > Date.parse(`${today}T23:59:59.999Z`);
+}
+
+function hasValidAirDate(released: string | null | undefined, today: string): boolean {
+  if (typeof released !== "string") return false;
+  const trimmed = released.trim();
+  if (!trimmed) return false;
+  if (ISO_DATE_PREFIX.test(trimmed)) return !isFutureReleaseDate(trimmed, today);
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) && !isFutureReleaseDate(trimmed, today);
+}
+
+function isUnannouncedEpisodeTitle(title: string | undefined): boolean {
+  const trimmed = (title ?? "").trim();
+  return !trimmed || GENERIC_EPISODE_TITLE.test(trimmed) || TBA_EPISODE_TITLE.test(trimmed);
+}
+
+/**
+ * Filter out future-dated episodes, undated TBA entries, and trailing undated
+ * generic placeholder slots (e.g. Ep 1181-1410 after the latest aired episode).
+ */
+export function filterAiredEpisodeEntries<T extends { season: number; episode: number; title?: string; released?: string | null }>(
+  episodes: readonly T[],
+  today = currentLocalDate(),
+): T[] {
+  let latestAired: { season: number; episode: number } | null = null;
+  for (const ep of episodes) {
+    if (ep.season < 1 || !hasValidAirDate(ep.released, today)) continue;
+    if (!latestAired || ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode)) {
+      latestAired = { season: ep.season, episode: ep.episode };
+    }
+  }
+  return episodes.filter((ep) => {
+    if (isFutureReleaseDate(ep.released, today)) return false;
+    if (hasValidAirDate(ep.released, today)) return true;
+    const trimmedTitle = (ep.title ?? "").trim();
+    if (TBA_EPISODE_TITLE.test(trimmedTitle)) return false;
+    if (latestAired && ep.season >= 1) {
+      const afterLatest = ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode);
+      if (afterLatest && isUnannouncedEpisodeTitle(trimmedTitle)) return false;
+    }
+    return true;
+  });
+}
+
+export function normalizeAddonEpisodes(videos: unknown, today = currentLocalDate()): AddonEpisode[] {
   if (!Array.isArray(videos)) return [];
   const result = new Map<string, AddonEpisode>();
   const ids = new Set<string>();
@@ -46,7 +107,171 @@ export function normalizeAddonEpisodes(videos: unknown): AddonEpisode[] {
       });
     }
   }
-  return [...result.values()].sort((a, b) => a.season - b.season || a.episode - b.episode);
+  const sorted = [...result.values()].sort((a, b) => a.season - b.season || a.episode - b.episode);
+  return filterAiredEpisodeEntries(sorted, today);
+}
+
+export interface TmdbEpisodeGroupSummary {
+  id: string;
+  name: string;
+  type: number;
+  group_count: number;
+  episode_count: number;
+}
+
+export interface TmdbEpisodeGroupMember {
+  season_number: number;
+  episode_number: number;
+  order?: number;
+}
+
+export interface TmdbEpisodeGroupBucket {
+  id: string;
+  name: string;
+  order: number;
+  episodes: TmdbEpisodeGroupMember[];
+}
+
+export interface TmdbEpisodeGroupDetail {
+  id: string;
+  name: string;
+  type: number;
+  groups: TmdbEpisodeGroupBucket[];
+}
+
+export interface EpisodeArcOption {
+  key: string;
+  label: string;
+  season: number;
+  episodes: AddonEpisode[];
+}
+
+const EXCLUDED_EPISODE_GROUP = /^(?:spanish|french|italian|german|chinese|japanese|portuguese|russian|korean)\b|\b(?:openings|rebuild|ka[iï]|dvd|blu-?ray)\b/i;
+
+/** Pick the best multi-part TMDB episode group (preferring full-coverage Story Arcs). */
+export function selectPreferredEpisodeGroup(
+  groups: readonly TmdbEpisodeGroupSummary[],
+  regularEpisodeCount: number,
+): TmdbEpisodeGroupSummary | null {
+  const candidates = groups.filter((group) =>
+    group.group_count > 1 && group.episode_count > 0 && !EXCLUDED_EPISODE_GROUP.test(group.name),
+  );
+  if (!candidates.length) return null;
+  const target = Math.max(regularEpisodeCount, 1);
+  return [...candidates].sort((a, b) => {
+    const aFull = a.episode_count >= target * 0.95 ? 1 : 0;
+    const bFull = b.episode_count >= target * 0.95 ? 1 : 0;
+    if (aFull !== bFull) return bFull - aFull;
+    const aArc = a.type === 5 ? 1 : 0;
+    const bArc = b.type === 5 ? 1 : 0;
+    if (aArc !== bArc) return bArc - aArc;
+    if (a.type === 5 && b.type === 5) {
+      const aStory = /\barc\b/i.test(a.name) && !/\bofficial\b/i.test(a.name) ? 1 : 0;
+      const bStory = /\barc\b/i.test(b.name) && !/\bofficial\b/i.test(b.name) ? 1 : 0;
+      if (aStory !== bStory) return bStory - aStory;
+    }
+    const aCoverage = Math.min(a.episode_count, target) / target;
+    const bCoverage = Math.min(b.episode_count, target) / target;
+    if (Math.abs(aCoverage - bCoverage) > 0.02) return bCoverage - aCoverage;
+    return b.group_count - a.group_count;
+  })[0] ?? null;
+}
+
+function formatEpisodeRangeLabel(name: string, episodes: readonly AddonEpisode[]): string {
+  const first = episodes[0]?.episode;
+  const last = episodes[episodes.length - 1]?.episode;
+  if (first == null || last == null) return name;
+  return first === last ? `${name} (Ep ${first})` : `${name} (Ep ${first}–${last})`;
+}
+
+/** Group single-season add-on episodes into TMDB story arcs while keeping real episode IDs/numbers. */
+export function buildAddonArcOptions(
+  episodes: readonly AddonEpisode[],
+  groupDetail: TmdbEpisodeGroupDetail,
+): EpisodeArcOption[] {
+  const specials = episodes.filter((ep) => ep.season === 0);
+  const regular = episodes.filter((ep) => ep.season > 0);
+  const regularSeasons = [...new Set(regular.map((ep) => ep.season))];
+  if (regularSeasons.length !== 1 || regular.length === 0) return [];
+  const mainSeason = regularSeasons[0];
+  const byEpisodeNumber = new Map(regular.map((ep) => [ep.episode, ep]));
+
+  const regularMembers = groupDetail.groups
+    .flatMap((bucket) => bucket.episodes.filter((member) => member.season_number > 0));
+  const uniqueMemberNumbers = new Set(regularMembers.map((member) => member.episode_number));
+  const directHits = [...uniqueMemberNumbers].filter((num) => byEpisodeNumber.has(num)).length;
+  const useDirectNumbers = uniqueMemberNumbers.size === regularMembers.length && directHits >= Math.min(regular.length, uniqueMemberNumbers.size) * 0.5;
+
+  const sequentialMap = new Map<string, AddonEpisode>();
+  if (!useDirectNumbers) {
+    const orderedKeys = [...new Set(
+      [...regularMembers]
+        .sort((a, b) => a.season_number - b.season_number || a.episode_number - b.episode_number)
+        .map((member) => `${member.season_number}:${member.episode_number}`),
+    )];
+    orderedKeys.forEach((key, index) => {
+      const target = regular[index];
+      if (target) sequentialMap.set(key, target);
+    });
+  }
+
+  const assigned = new Set<number>();
+  const arcOptions: EpisodeArcOption[] = [];
+  const sortedBuckets = [...groupDetail.groups].sort((a, b) => a.order - b.order);
+  for (const bucket of sortedBuckets) {
+    const matched = new Map<number, AddonEpisode>();
+    for (const member of bucket.episodes) {
+      if (member.season_number < 1) continue;
+      const ep = useDirectNumbers
+        ? byEpisodeNumber.get(member.episode_number)
+        : sequentialMap.get(`${member.season_number}:${member.episode_number}`);
+      if (ep && !assigned.has(ep.episode)) {
+        matched.set(ep.episode, ep);
+        assigned.add(ep.episode);
+      }
+    }
+    if (!matched.size) continue;
+    const bucketEpisodes = [...matched.values()].sort((a, b) => a.episode - b.episode);
+    arcOptions.push({
+      key: `arc:${bucket.id || arcOptions.length}`,
+      label: formatEpisodeRangeLabel(bucket.name, bucketEpisodes),
+      season: mainSeason,
+      episodes: bucketEpisodes,
+    });
+  }
+
+  if (!arcOptions.length) return [];
+
+  const uncovered = regular.filter((ep) => !assigned.has(ep.episode));
+  if (uncovered.length) {
+    const maxAssigned = Math.max(...assigned);
+    const trailing = uncovered.every((ep) => ep.episode > maxAssigned);
+    arcOptions.push({
+      key: `arc:uncovered`,
+      label: formatEpisodeRangeLabel(trailing ? "Latest Episodes" : "Other Episodes", uncovered),
+      season: mainSeason,
+      episodes: uncovered,
+    });
+  }
+
+  const options: EpisodeArcOption[] = [
+    {
+      key: `season:${mainSeason}:all`,
+      label: formatEpisodeRangeLabel("All Episodes", regular),
+      season: mainSeason,
+      episodes: regular,
+    },
+    ...arcOptions,
+  ];
+  if (specials.length) {
+    options.push({
+      key: "season:0",
+      label: "Specials",
+      season: 0,
+      episodes: specials,
+    });
+  }
+  return options;
 }
 
 export function nextAddonEpisode(episodes: AddonEpisode[], season: number, episode: number): NextEpisodeMeta | null {
@@ -56,4 +281,80 @@ export function nextAddonEpisode(episodes: AddonEpisode[], season: number, episo
   const airTime = next.released ? Date.parse(next.released) : null;
   return { ...next, thumbnail: metadataImage(next.thumbnail, "") ?? null, overview: next.overview ?? null,
     airDate: next.released ?? null, hasAired: airTime === null || (Number.isFinite(airTime) && airTime <= Date.now()) };
+}
+
+export interface AddonMetaManifest {
+  resources?: unknown[];
+  types?: unknown[];
+  idPrefixes?: unknown[];
+}
+
+function stringList(value: unknown, nonEmpty = false): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string" && (!nonEmpty || item.length > 0));
+}
+
+/** True when the add-on manifest supports the Stremio `meta` resource for this type and ID. */
+export function supportsAddonMeta(
+  manifest: AddonMetaManifest | null | undefined,
+  type: string,
+  id: string,
+): boolean {
+  if (!manifest || !Array.isArray(manifest.resources)) return true;
+  const topTypes = stringList(manifest.types);
+  const topPrefixes = stringList(manifest.idPrefixes, true);
+  return manifest.resources.some((resource) => {
+    if (resource === "meta") {
+      return (!topTypes || topTypes.includes(type))
+        && (!topPrefixes?.length || topPrefixes.some((prefix) => id.startsWith(prefix)));
+    }
+    if (typeof resource !== "object" || resource === null || (resource as { name?: unknown }).name !== "meta") {
+      return false;
+    }
+    const descriptor = resource as { types?: unknown; idPrefixes?: unknown };
+    const types = stringList(descriptor.types) ?? topTypes;
+    const prefixes = stringList(descriptor.idPrefixes, true) ?? topPrefixes;
+    return (!types || types.includes(type))
+      && (!prefixes?.length || prefixes.some((prefix) => id.startsWith(prefix)));
+  });
+}
+
+const STANDARD_ADDON_ID = /^(?:(?:imdb:)?tt\d+|(?:tmdb|movie|series|tvdb|kitsu|mal|anilist|trakt|simkl):\d+)$/i;
+
+/** Validate an add-on `/meta/` object, allowing omitted IDs and cross-provider ID mappings. */
+export function readAddonMetaPayload<T extends Record<string, unknown>>(data: unknown, previewId: string): T | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const meta = data as Record<string, unknown>;
+  if (Object.keys(meta).length === 0) return null;
+  const metaId = typeof meta.id === "string" ? meta.id.trim() : "";
+  if (!metaId || metaId === previewId) return data as T;
+  const ids = meta.ids && typeof meta.ids === "object" && !Array.isArray(meta.ids)
+    ? meta.ids as Record<string, unknown>
+    : undefined;
+  if (meta.imdbId === previewId || meta.imdb_id === previewId || ids?.imdb === previewId) return data as T;
+  const previewTmdb = /^(?:tmdb|movie|series):(\d+)$/i.exec(previewId)?.[1];
+  if (previewTmdb && (String(meta.tmdbId ?? "") === previewTmdb || String(ids?.tmdb ?? "") === previewTmdb)) {
+    return data as T;
+  }
+  return STANDARD_ADDON_ID.test(metaId) ? data as T : null;
+}
+
+/** True when series episode lists should come from the add-on rather than TMDB. */
+export function shouldUseAddonEpisodes(
+  addon: { tmdbId?: number; metaSupported?: boolean } | null | undefined,
+  enrichAddonEpisodes: boolean,
+): boolean {
+  return Boolean(addon && ((addon.metaSupported !== false && !enrichAddonEpisodes) || !addon.tmdbId));
+}
+
+export function isAddonDetailUnavailable(options: {
+  metaSupported: boolean;
+  hasDetails: boolean;
+  hasOfficialTmdb: boolean;
+  isSeries: boolean;
+  useAddonEpisodes: boolean;
+}): boolean {
+  if (options.hasDetails || !options.metaSupported) return false;
+  if (!options.hasOfficialTmdb) return true;
+  return options.isSeries && options.useAddonEpisodes;
 }

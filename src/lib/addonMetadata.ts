@@ -1,7 +1,22 @@
 import type { CatalogMeta } from "./catalogs";
+import { fetchAddonManifest } from "./addons";
 import { config } from "./config";
-import { normalizeAddonEpisodes, type AddonEpisode } from "./addonEpisodeState";
-export { metadataImage, nextAddonEpisode } from "./addonEpisodeState";
+import {
+  isAddonDetailUnavailable,
+  normalizeAddonEpisodes,
+  readAddonMetaPayload,
+  shouldUseAddonEpisodes,
+  supportsAddonMeta,
+  type AddonEpisode,
+} from "./addonEpisodeState";
+export {
+  buildAddonArcOptions,
+  filterAiredEpisodeEntries,
+  metadataImage,
+  nextAddonEpisode,
+  selectPreferredEpisodeGroup,
+  shouldUseAddonEpisodes,
+} from "./addonEpisodeState";
 import { resolveStremioIdToMovie, tmdb, type TMDBMovie } from "./tmdb";
 import { mergeTitleDetails, readAddonTitleDetails } from "./titleDetails";
 
@@ -15,12 +30,32 @@ export interface AddonTitleMetadata {
   source: AddonTitleSource;
   tmdbId?: number;
   imdbId?: string;
+  metaSupported?: boolean;
   episodes: AddonEpisode[];
   seasonPosters: Record<number, string>;
+  seasonNames?: Record<number, string>;
   detailUnavailable: boolean;
 }
 
-type AddonDetails = Partial<CatalogMeta> & { videos?: unknown; seasons?: unknown; imdbId?: unknown; tmdbId?: unknown; ids?: { tmdb?: unknown; imdb?: unknown } };
+type AddonDetails = Partial<CatalogMeta> & { videos?: unknown; seasons?: unknown; imdbId?: unknown; imdb_id?: unknown; tmdbId?: unknown; ids?: { tmdb?: unknown; imdb?: unknown } };
+
+async function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 export function resolveCatalogTitle(meta: CatalogMeta, fallback?: { name?: string; year?: string }) {
   return meta.manifestUrl
@@ -32,21 +67,33 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
   const requestSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(6000)]);
   const preview = source.meta;
   let details: AddonDetails | null = null;
+  let metaSupported = true;
   try {
     const url = new URL(source.manifestUrl);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("Invalid add-on URL");
-    url.pathname = url.pathname.replace(/\/manifest\.json\/?$/, "") +
-      `/meta/${encodeURIComponent(source.type)}/${encodeURIComponent(preview.id)}.json`;
-    const response = await fetch(url, { signal: requestSignal, credentials: "omit" });
-    const data = response.ok ? (await response.json())?.meta : null;
-    if (data && typeof data === "object" && !Array.isArray(data) && data.id === preview.id) details = data;
+    const manifest = await awaitWithSignal(fetchAddonManifest(url.toString()), requestSignal).catch(() => null);
+    signal?.throwIfAborted();
+    metaSupported = supportsAddonMeta(manifest, source.type, preview.id);
+    if (metaSupported) {
+      url.pathname = url.pathname.replace(/\/manifest\.json\/?$/, "") +
+        `/meta/${encodeURIComponent(source.type)}/${encodeURIComponent(preview.id)}.json`;
+      const response = await fetch(url, { signal: requestSignal, credentials: "omit" });
+      const data = response.ok ? (await response.json())?.meta : null;
+      details = readAddonMetaPayload<AddonDetails>(data, preview.id);
+    }
   } catch { /* The catalog preview remains available. */ }
   signal?.throwIfAborted();
   const media = { ...preview, ...Object.fromEntries(Object.entries(details ?? {}).filter(([, value]) => value != null && value !== "")) };
   const type = /^(?:tv|series|anime\.series)$/i.test(source.type) ? "tv" : "movie";
-  const imdb = [/^tt\d+$/.test(preview.id) ? preview.id : undefined, details?.imdbId, details?.ids?.imdb]
-    .find((value): value is string => typeof value === "string" && /^tt\d+$/.test(value));
-  const namedTmdb = /^(?:tmdb|movie|series):(\d+)$/i.exec(preview.id)?.[1];
+  const imdb = [
+    /^tt\d+$/.test(preview.id) ? preview.id : undefined,
+    typeof details?.id === "string" && /^tt\d+$/.test(details.id) ? details.id : undefined,
+    details?.imdbId,
+    details?.imdb_id,
+    details?.ids?.imdb,
+  ].find((value): value is string => typeof value === "string" && /^tt\d+$/.test(value));
+  const namedTmdb = (/^(?:tmdb|movie|series):(\d+)$/i.exec(preview.id)
+    ?? (typeof details?.id === "string" ? /^(?:tmdb|movie|series):(\d+)$/i.exec(details.id) : null))?.[1];
   const explicitTmdb = Number(namedTmdb ?? details?.tmdbId ?? details?.ids?.tmdb);
   const tmdbLookup = Number.isSafeInteger(explicitTmdb) && explicitTmdb > 0 ? `tmdb:${explicitTmdb}`
     : imdb ?? (/^tvdb:\d+$/i.test(preview.id) ? preview.id : undefined);
@@ -62,14 +109,26 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
   }
   signal?.throwIfAborted();
   const seasonPosters: Record<number, string> = {};
+  const seasonNames: Record<number, string> = {};
   if (Array.isArray(details?.seasons)) {
     for (const season of details.seasons) {
       const number = Number(season?.season ?? season?.season_number ?? season?.number);
       const poster = season?.poster ?? season?.poster_path;
-      if (Number.isSafeInteger(number) && number >= 0 && typeof poster === "string") seasonPosters[number] = poster;
+      const seasonName = typeof season?.name === "string" ? season.name.trim() : "";
+      if (Number.isSafeInteger(number) && number >= 0) {
+        if (typeof poster === "string") seasonPosters[number] = poster;
+        if (seasonName) seasonNames[number] = seasonName;
+      }
     }
   }
   const date = /^(\d{4}(?:-\d{2}-\d{2})?)/.exec(media.releaseInfo ?? "")?.[1] || "";
+  const detailUnavailable = isAddonDetailUnavailable({
+    metaSupported,
+    hasDetails: Boolean(details),
+    hasOfficialTmdb: Boolean(official),
+    isSeries: type === "tv",
+    useAddonEpisodes: shouldUseAddonEpisodes({ tmdbId, metaSupported }, config.addonEpisodeEnrichment),
+  });
   return {
     ...official,
     id: preview.id, imdb_id: imdb,
@@ -83,6 +142,6 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
     vote_average: official?.vote_average ?? 0, genre_ids: official?.genre_ids ?? [], original_language: official?.original_language ?? "",
     genre_names: Array.isArray(media.genres) ? media.genres.filter((genre): genre is string => typeof genre === "string" && Boolean(genre.trim())).map((genre) => genre.trim()) : undefined,
     titleDetails: mergeTitleDetails(readAddonTitleDetails(details), preview.titleDetails),
-    addon: { source, tmdbId, imdbId: imdb, episodes: normalizeAddonEpisodes(details?.videos), seasonPosters, detailUnavailable: !details },
+    addon: { source, tmdbId, imdbId: imdb, metaSupported, episodes: normalizeAddonEpisodes(details?.videos), seasonPosters, seasonNames, detailUnavailable },
   };
 }

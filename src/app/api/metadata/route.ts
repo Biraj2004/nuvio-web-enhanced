@@ -3,7 +3,7 @@ import { MDBLIST_PROVIDERS, normalizeExternalRatings } from "@/lib/ratingPresent
 
 export const dynamic = "force-dynamic";
 
-const tmdbRoute = /^\/(?:(?:search\/(?:multi|movie|tv))|(?:discover\/(?:movie|tv))|(?:trending\/(?:all|movie|tv)\/(?:day|week))|(?:movie\/(?:upcoming|now_playing))|(?:(?:movie|tv)\/(?:top_rated|popular|\d+(?:\/(?:external_ids|images))?))|(?:tv\/\d+\/season\/\d+)|(?:(?:list|collection)\/\d+)|(?:find\/(?:tt)?\d+))$/;
+const tmdbRoute = /^\/(?:(?:search\/(?:multi|movie|tv))|(?:discover\/(?:movie|tv))|(?:trending\/(?:all|movie|tv)\/(?:day|week))|(?:movie\/(?:upcoming|now_playing))|(?:(?:movie|tv)\/(?:top_rated|popular|\d+(?:\/(?:external_ids|images|episode_groups))?))|(?:tv\/\d+\/season\/\d+)|(?:tv\/episode_group\/[a-zA-Z0-9]+)|(?:(?:list|collection)\/\d+)|(?:find\/(?:tt)?\d+))$/;
 const tmdbParams = new Set(["language", "query", "page", "external_source", "with_genres", "without_genres", "with_original_language", "with_origin_country", "with_companies", "with_networks", "with_cast", "sort_by", "vote_average.gte", "vote_count.gte", "primary_release_year", "first_air_date_year", "year", "include_adult", "include_image_language", "region", "primary_release_date.gte", "primary_release_date.lte", "first_air_date.gte", "first_air_date.lte", "with_watch_providers", "watch_region"]);
 const noStore = { "Cache-Control": "no-store" };
 

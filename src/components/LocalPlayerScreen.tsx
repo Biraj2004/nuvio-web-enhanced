@@ -1,7 +1,7 @@
 "use client";
 
 import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
-import { metadataImage, nextAddonEpisode } from "@/lib/addonMetadata";
+import { metadataImage, nextAddonEpisode, shouldUseAddonEpisodes } from "@/lib/addonMetadata";
 
 import { playbackRelayUrl, resolveExternalTicket, selectPlaybackSource } from "@/lib/playbackSource";
 import { observeBrowserPlayerFailure, releaseBrowserMedia } from "@/lib/playbackLifecycle";
@@ -432,7 +432,7 @@ export default function LocalPlayerScreen() {
   const mediaType = searchParams.get("type");
   const { url: streamUrl, headers: streamHeadersStr, metadata: playbackMetadata } = readPlayerSource(searchParams);
   const addon = playbackMetadata?.addon;
-  const addonEpisodes = addon && (!config.addonEpisodeEnrichment || !addon.tmdbId) ? addon.episodes : undefined;
+  const addonEpisodes = shouldUseAddonEpisodes(addon, config.addonEpisodeEnrichment) ? addon?.episodes : undefined;
   const addonSeasons = addonEpisodes && [...new Set(addonEpisodes.map((item) => item.season))];
   const forceProxy = searchParams.get("proxy") === "1";
   const streamProxyEnabled = config.streamProxyEnabled;
