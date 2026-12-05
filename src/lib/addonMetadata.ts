@@ -80,7 +80,18 @@ export async function fetchKitsuResumeMetadata(id: string, isActive: () => boole
         const type = ["series", "anime.series"].find((value) => supportsAddonMeta(manifest, value, id));
         if (!type) return null;
         const response = await fetch(addonMetaUrl(url, type, id), { signal, credentials: "omit" });
-        return response.ok && isActive() ? readKitsuResumeMetadata((await response.json())?.meta, id) : null;
+        if (!response.ok || !isActive()) return null;
+        const payload: unknown = (await response.json())?.meta;
+        const display = readKitsuResumeMetadata(payload, id);
+        const details = readAddonMetaPayload<AddonDetails>(payload, id);
+        if (!display || !details || !isActive()) return null;
+        const source = { manifestUrl: addon.url, type, meta: { id, type, name: display.title } };
+        const resumeDetails = { ...details, videos: display.episodes };
+        return {
+          ...display,
+          resolveDetails: (signal: AbortSignal) => buildAddonTitle(source, resumeDetails, true,
+            AbortSignal.any([signal, AbortSignal.timeout(6000)]), signal),
+        };
       } catch {
         return null;
       }
@@ -123,7 +134,15 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
       details = readAddonMetaPayload<AddonDetails>(data, preview.id);
     }
   } catch { /* The catalog preview remains available. */ }
+  return buildAddonTitle(source, details, metaSupported, requestSignal, signal);
+}
+
+async function buildAddonTitle(
+  source: AddonTitleSource, details: AddonDetails | null, metaSupported: boolean,
+  requestSignal: AbortSignal, signal?: AbortSignal,
+): Promise<TMDBMovie> {
   signal?.throwIfAborted();
+  const preview = source.meta;
   const media = { ...preview, ...Object.fromEntries(Object.entries(details ?? {}).filter(([, value]) => value != null && value !== "")) };
   const type = /^(?:tv|series|anime\.series)$/i.test(source.type) ? "tv" : "movie";
   const imdb = [

@@ -99,7 +99,7 @@ export default function Dashboard() {
         {/* Content rows */}
         <div className="px-4 pt-2 pb-12 sm:px-6 lg:px-8">
           <BrowserPlaybackSetup />
-          <ContinueWatchingRow first />
+          <ContinueWatchingRow first onSelectMovie={handleSelectMovie} />
           <CollectionRows onSelectMovie={handleSelectMovie} />
         </div>
 

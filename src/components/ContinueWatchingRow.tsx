@@ -6,7 +6,7 @@ import { isKitsuSeriesId, selectKitsuResumeEpisode } from "@/lib/addonEpisodeSta
 
 import React, { useEffect, useId, useState, useRef } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Info, LoaderCircle, X } from "lucide-react";
 import { clearContinueWatching, getCloudWatchProgress, getWatchProgress, hasPendingProgressRemoval, WatchProgress, syncWatchProgressFromCloud } from "@/lib/watchProgress";
 import { isRemovedProgress, progressId, progressType } from "@/lib/progressRemoval";
 import { useDialogFocus } from "@/lib/useDialogFocus";
@@ -37,6 +37,8 @@ type ResumeMetadataCacheEntry = { metadata?: TmdbResolutionEntry; request: Promi
 let cachedEnrichedItems: { scope: string; items: ContinueWatchingItem[] } | undefined;
 const tmdbResolutionCache = new Map<string, ResumeMetadataCacheEntry>();
 const METADATA_BATCH_SIZE = 4;
+// Dialog dismissal restores focus to its trigger. Reveal the row actions only for visible keyboard focus or hover.
+const cornerAction = "absolute top-2 z-30 grid size-10 place-items-center rounded-full border border-white/20 bg-black/75 text-white transition-colors [@media(pointer:coarse)]:size-11 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/resume:opacity-100 group-has-[:focus-visible]/resume:opacity-100 focus-visible:opacity-100";
 
 function needsResumeMetadata(entry: ResumeMetadataCacheEntry | undefined) {
   return !entry?.metadata || (entry.retryAt !== undefined && entry.retryAt <= Date.now());
@@ -135,12 +137,15 @@ function loadResumeMetadata(key: string, item: WatchProgress, scope: string) {
   return entry.request;
 }
 
-export default function ContinueWatchingRow({ first: _unused }: { first?: boolean }) {
+export default function ContinueWatchingRow({ first: _unused, onSelectMovie }: { first?: boolean; onSelectMovie: (movie: TMDBMovie) => void }) {
   void _unused;
   const [enrichedItems, setEnrichedItems] = useState<ContinueWatchingItem[]>(() =>
     cachedEnrichedItems && cachedEnrichedItems.scope === getLibraryScope() ? cachedEnrichedItems.items : [],
   );
   const [picker, setPicker] = useState<EnrichedWatchProgress | null>(null);
+  const [loadingDetails, setLoadingDetails] = useState<string | null>(null);
+  const [detailsError, setDetailsError] = useState("");
+  const detailsRequest = useRef<AbortController | null>(null);
   const [confirmation, setConfirmation] = useState<{ item: ContinueWatchingItem; title: string } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ message: string } | null>(null);
@@ -258,6 +263,10 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
       setEnrichedItems([]);
       setConfirmation(null);
       setPicker(null);
+      detailsRequest.current?.abort();
+      detailsRequest.current = null;
+      setLoadingDetails(null);
+      setDetailsError("");
       setNotice(null);
       refresh();
       void syncWatchProgressFromCloud();
@@ -280,6 +289,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
     window.addEventListener("nuvio:watch-progress-updated", reloadCached);
     return () => {
       disposed = true;
+      detailsRequest.current?.abort();
       stopWatching();
       window.removeEventListener("nuvio:profile-changed", handleProfileChange);
       window.removeEventListener("nuvio:library-updated", handleProfileChange);
@@ -339,7 +349,41 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
   const scrollLeft = () => rowRef.current?.scrollBy({ left: -600, behavior: "smooth" });
   const scrollRight = () => rowRef.current?.scrollBy({ left: 600, behavior: "smooth" });
 
+  const cancelDetails = () => {
+    detailsRequest.current?.abort();
+    detailsRequest.current = null;
+    setLoadingDetails(null);
+    setDetailsError("");
+  };
+
+  const handleDetails = async (item: ContinueWatchingItem) => {
+    const key = metadataKey(item.scope, item);
+    if (loadingDetails === key || getLibraryScope() !== item.scope) return;
+    cancelDetails();
+    if (item.tmdbData) {
+      onSelectMovie(item.tmdbData);
+      return;
+    }
+    if (!item.kitsuDisplay) return;
+
+    const request = new AbortController();
+    detailsRequest.current = request;
+    setLoadingDetails(key);
+    try {
+      const movie = await item.kitsuDisplay.resolveDetails(request.signal);
+      if (!request.signal.aborted && getLibraryScope() === item.scope) onSelectMovie(movie);
+    } catch {
+      if (!request.signal.aborted) setDetailsError("Couldn’t load title details. Try again.");
+    } finally {
+      if (detailsRequest.current === request) {
+        detailsRequest.current = null;
+        setLoadingDetails(null);
+      }
+    }
+  };
+
   const handlePlay = async (item: EnrichedWatchProgress) => {
+    cancelDetails();
     if (String(item.id).startsWith("torbox_")) {
       const parts = String(item.id).split("_");
       if (parts.length >= 3) {
@@ -382,6 +426,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
     <>
       <div className="mb-8 relative group">
         <h2 ref={headingRef} tabIndex={-1} className="text-white font-semibold text-[17px] mb-3 ml-1">Continue Watching</h2>
+        {detailsError && <p role="status" className="mb-2 ml-1 text-sm text-(--nuvio-text-muted)">{detailsError}</p>}
         {(notice || pending) && (
           <div className="mb-2 flex flex-wrap items-center gap-x-3 px-1 text-sm text-(--nuvio-text-muted)">
             <span role="status">
@@ -413,6 +458,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
                 [episodeBadge, episode?.title || rawYear].filter(Boolean).join(" · ") ||
                 (isTorbox ? "TorBox Cloud" : "");
               const percent = item.duration > 0 ? (item.currentTime / item.duration) * 100 : 0;
+              const detailsBusy = loadingDetails === metadataKey(item.scope, item);
 
               return (
                 <div key={`${item.type}:${item.id}`} className="group/resume relative shrink-0">
@@ -436,13 +482,26 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
                     ) : undefined
                   }
                 />
+                  {(data || item.kitsuDisplay) && (
+                    <button
+                      type="button"
+                      aria-label={`View details for ${title_}`}
+                      aria-haspopup="dialog"
+                      aria-busy={detailsBusy}
+                      title="View details"
+                      onClick={() => void handleDetails(item)}
+                      className={`${cornerAction} start-2 hover:bg-(--nuvio-bg-elevated) focus-visible:bg-(--nuvio-bg-elevated)`}
+                    >
+                      {detailsBusy ? <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" /> : <Info aria-hidden="true" className="size-4" />}
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={!item.metadataReady}
                     aria-label={`Clear progress for ${title_}`}
                     title="Clear progress"
-                    onClick={() => { setError(""); setConfirmation({ item, title: title_ }); }}
-                    className="absolute end-2 top-2 z-30 grid size-11 place-items-center rounded-full border border-white/20 bg-black/75 text-white transition-colors hover:bg-(--nuvio-danger-hover) focus-visible:bg-(--nuvio-danger-hover) [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/resume:opacity-100 group-focus-within/resume:opacity-100 focus-visible:opacity-100 disabled:hidden"
+                    onClick={() => { cancelDetails(); setError(""); setConfirmation({ item, title: title_ }); }}
+                    className={`${cornerAction} end-2 hover:bg-(--nuvio-danger-hover) focus-visible:bg-(--nuvio-danger-hover) disabled:hidden`}
                   >
                     <X aria-hidden="true" className="size-4" strokeWidth={2.5} />
                   </button>
