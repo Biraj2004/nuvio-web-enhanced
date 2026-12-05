@@ -127,14 +127,14 @@ function CollectionRow({
   };
 
   useEffect(() => {
-    checkScroll();
     const el = rowRef.current;
     if (!el) return;
+    const observer = new ResizeObserver(checkScroll);
+    observer.observe(el);
     el.addEventListener("scroll", checkScroll, { passive: true });
-    window.addEventListener("resize", checkScroll);
     return () => {
       el.removeEventListener("scroll", checkScroll);
-      window.removeEventListener("resize", checkScroll);
+      observer.disconnect();
     };
   }, [folders]);
 
@@ -144,7 +144,7 @@ function CollectionRow({
   if (folders.length === 0) return null;
 
   return (
-    <div className="mb-8 relative group">
+    <div className="mb-8 relative group [content-visibility:auto] [contain-intrinsic-block-size:auto_18rem]">
       <div className="flex items-center gap-2 mb-3 ml-1">
         <h2 className="text-white font-bold text-lg tracking-wide">{collection.title}</h2>
         <span className="text-[11px] bg-white/10 text-gray-300 font-semibold px-2 py-0.5 rounded-full border border-white/5">
@@ -187,6 +187,7 @@ function CollectionRow({
                       alt={folder.title}
                       className="absolute inset-0 w-full h-full object-cover transition-opacity duration-700 opacity-0"
                       loading="lazy"
+                      decoding="async"
                       onLoad={(e) => (e.currentTarget.style.opacity = '1')}
                       ref={(img) => { if (img?.complete) { img.style.transition = 'none'; img.style.opacity = '1'; } }}
                     />
@@ -230,7 +231,7 @@ function CollectionRow({
         {canScrollLeft && (
           <button
             onClick={scrollLeft}
-            className="absolute left-2 top-1/2 -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/30 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-110 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
+            className="absolute left-2 top-1/2 -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black group-hover:backdrop-blur-md border border-white/30 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-110 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
             aria-label="Scroll left"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4">
@@ -242,7 +243,7 @@ function CollectionRow({
         {canScrollRight && (
           <button
             onClick={scrollRight}
-            className="absolute right-2 top-1/2 -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/30 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-110 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
+            className="absolute right-2 top-1/2 -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black group-hover:backdrop-blur-md border border-white/30 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-110 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
             aria-label="Scroll right"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4">
@@ -363,14 +364,14 @@ function FolderAsMovieRow({
   };
 
   useEffect(() => {
-    checkScroll();
     const el = rowRef.current;
     if (!el) return;
+    const observer = new ResizeObserver(checkScroll);
+    observer.observe(el);
     el.addEventListener("scroll", checkScroll, { passive: true });
-    window.addEventListener("resize", checkScroll);
     return () => {
       el.removeEventListener("scroll", checkScroll);
-      window.removeEventListener("resize", checkScroll);
+      observer.disconnect();
     };
   }, [metas]);
 
@@ -383,7 +384,9 @@ function FolderAsMovieRow({
   const landscape = shape === "landscape" || shape === "wide";
 
   return (
-    <div className="mb-8 relative group">
+    <div className={`mb-8 relative group [content-visibility:auto] ${landscape
+      ? "[contain-intrinsic-block-size:auto_14.625rem] sm:[contain-intrinsic-block-size:auto_15.75rem]"
+      : "[contain-intrinsic-block-size:auto_20.25rem] sm:[contain-intrinsic-block-size:auto_21.75rem]"}`}>
       <div
         onClick={handleHeaderClick}
         className="flex items-center gap-2 cursor-pointer group/header w-fit mb-3 ml-1"
@@ -428,7 +431,7 @@ function FolderAsMovieRow({
         {canScrollLeft && (
           <button
             onClick={scrollLeft}
-            className="hidden sm:flex absolute left-2 top-[calc(50%-1.5rem)] -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/25 rounded-full items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-105 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
+            className="hidden sm:flex absolute left-2 top-[calc(50%-1.5rem)] -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black group-hover:backdrop-blur-md border border-white/25 rounded-full items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-105 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
             aria-label="Scroll left"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4">
@@ -440,7 +443,7 @@ function FolderAsMovieRow({
         {canScrollRight && (
           <button
             onClick={scrollRight}
-            className="hidden sm:flex absolute right-2 top-[calc(50%-1.5rem)] -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black backdrop-blur-md border border-white/25 rounded-full items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-105 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
+            className="hidden sm:flex absolute right-2 top-[calc(50%-1.5rem)] -translate-y-1/2 z-40 w-10 h-10 bg-black/85 hover:bg-black group-hover:backdrop-blur-md border border-white/25 rounded-full items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-all hover:scale-105 active:scale-95 shadow-2xl cursor-pointer pointer-events-auto"
             aria-label="Scroll right"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4">

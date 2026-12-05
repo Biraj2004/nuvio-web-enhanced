@@ -4,7 +4,7 @@ import { resolveCatalogTitle } from "@/lib/addonMetadata";
 
 import { playerRoute } from "@/lib/playerRoute";
 
-import React, { useState, useEffect, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { TMDBMovie } from "@/lib/tmdb";
 import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import MovieModal from "./MovieModal";
@@ -38,6 +38,7 @@ export default function HeroBanner() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedMovie, setSelectedMovie] = useState<TMDBMovie | null>(null);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const heroRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,13 +66,29 @@ export default function HeroBanner() {
   const movies = liveMovies ?? cachedMovies ?? [];
   const loading = liveMovies === null && cachedMovies === null && !fetchFailed;
 
-  // Auto-rotate hero every 8s
+  // Avoid fetching and decoding a new hero image while the user is browsing lower rows.
   useEffect(() => {
-    if (movies.length === 0) return;
-    const timer = setInterval(() => {
-      setCurrentIndex((i) => (i + 1) % movies.length);
-    }, 8000);
-    return () => clearInterval(timer);
+    const hero = heroRef.current;
+    if (!hero || movies.length < 2) return;
+    let inView = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const updateRotation = () => {
+      clearInterval(timer);
+      if (inView && !document.hidden) {
+        timer = setInterval(() => setCurrentIndex((i) => (i + 1) % movies.length), 8000);
+      }
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      updateRotation();
+    });
+    observer.observe(hero);
+    document.addEventListener("visibilitychange", updateRotation);
+    return () => {
+      observer.disconnect();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateRotation);
+    };
   }, [movies.length]);
 
   if (loading) {
@@ -107,7 +124,7 @@ export default function HeroBanner() {
 
   return (
     <>
-      <div className="relative h-[68dvh] min-h-104 max-h-184 overflow-hidden">
+      <div ref={heroRef} className="relative h-[68dvh] min-h-104 max-h-184 overflow-hidden">
         {movie.background && (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img

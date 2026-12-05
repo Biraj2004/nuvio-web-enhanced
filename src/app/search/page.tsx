@@ -29,6 +29,8 @@ import {
 } from "@/lib/searchUtils";
 
 const suggestionCache = new Map<string, string | null>();
+const emptySections: SearchSection[] = [];
+const searchDelayMs = 200;
 
 async function searchTmdbRaw(query: string, signal: AbortSignal): Promise<{ movies: TMDBMovie[]; tv: TMDBMovie[] }> {
   const [movieRes, tvRes] = await Promise.all([
@@ -93,8 +95,10 @@ async function fetchSpellingSuggestion(query: string, signal: AbortSignal): Prom
     }
   } catch {
     // Ignore transient network errors during spell suggestion lookup.
+    return null;
   }
 
+  if (signal.aborted) return null;
   suggestionCache.set(key, null);
   return null;
 }
@@ -114,6 +118,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
   const searchMovieKey = "nuvio:search:movie:" + scope;
   const [query, setQuery] = useState("");
   const [sections, setSections] = useState<SearchSection[]>([]);
+  const [resultsQuery, setResultsQuery] = useState("");
   const [correctedQuery, setCorrectedQuery] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState(false);
@@ -126,7 +131,11 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
 
   const restoredQuery = useRef<string | null>(null);
   const selection = useRef<AbortController | null>(null);
-  const catalogsCache = useRef<{ profileId: number; catalogs: SearchableCatalog[] } | null>(null);
+  const catalogsCache = useRef<Promise<SearchableCatalog[]> | null>(null);
+  const trimmedQuery = query.trim();
+  const currentSections = resultsQuery === trimmedQuery ? sections : emptySections;
+  const currentCorrection = resultsQuery === trimmedQuery ? correctedQuery : null;
+  const searchPending = Boolean(trimmedQuery) && (loading || resultsQuery !== trimmedQuery);
 
   useEffect(() => () => selection.current?.abort(), []);
 
@@ -143,6 +152,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
             const parsed = JSON.parse(cachedRaw);
             if (Array.isArray(parsed?.sections)) {
               setSections(parsed.sections);
+              setResultsQuery(q.trim());
               setCorrectedQuery(typeof parsed.correctedQuery === "string" ? parsed.correctedQuery : null);
               restoredQuery.current = q.trim();
             }
@@ -163,7 +173,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
   // Debounced sectioned search + typo fallback + searchable addon catalogs.
   useEffect(() => {
     if (!restored) return;
-    const trimmed = query.trim();
+    const trimmed = trimmedQuery;
     if (trimmed && restoredQuery.current === trimmed) {
       return;
     }
@@ -172,6 +182,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
     if (!trimmed) {
       const clearTimer = setTimeout(() => {
         setSections([]);
+        setResultsQuery("");
         setCorrectedQuery(null);
         setSearchError(false);
         setLoading(false);
@@ -184,36 +195,38 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
     const controller = new AbortController();
     const { signal } = controller;
 
+    // Discovery is scoped to this mounted profile and can overlap the input debounce.
+    const catalogsPromise = (catalogsCache.current ??= fetchAddons(activeProfileId, { installedOnly: addonOnly })
+      .then(async (addons) => {
+        const enabled = addons.filter((addon) => addon.enabled !== false);
+        const withManifests = await Promise.all(enabled.map(async (addon) => ({
+          ...addon,
+          manifest: addon.manifest || (await fetchAddonManifest(addon.url)),
+        })));
+        if (addonOnly && enabled.length && !withManifests.some((addon) => addon.manifest)) {
+          throw new Error("Add-on manifests unavailable");
+        }
+        const catalogs = getSearchableCatalogs(withManifests);
+        // Use any available manifests now, while allowing failed providers to recover on the next query.
+        if (withManifests.some((addon) => !addon.manifest)) catalogsCache.current = null;
+        return catalogs;
+      }).catch((error: unknown) => {
+        catalogsCache.current = null;
+        throw error;
+      })).catch(() => null);
+
     const timer = setTimeout(async () => {
       setLoading(true);
+      setResultsQuery(trimmed);
+      setSections([]);
       setSearchError(false);
+      setNoCatalogs(false);
       setCorrectedQuery(null);
       setExpandedSectionId(null);
       sessionStorage.removeItem(searchCacheKey);
       sessionStorage.setItem(searchQueryKey, trimmed);
 
       try {
-        // Resolve searchable catalogs for active profile (cached per profile during session).
-        const loadCatalogs = async (): Promise<SearchableCatalog[]> => {
-          if (catalogsCache.current?.profileId === activeProfileId) {
-            return catalogsCache.current.catalogs;
-          }
-          const addons = await fetchAddons(activeProfileId, { installedOnly: addonOnly });
-          const enabled = addons.filter((a) => a.enabled !== false);
-          const withManifests = await Promise.all(
-            enabled.map(async (addon) => ({
-              ...addon,
-              manifest: addon.manifest || (await fetchAddonManifest(addon.url)),
-            })),
-          );
-          if (addonOnly && enabled.length && !withManifests.some((addon) => addon.manifest)) {
-            throw new Error("Add-on manifests unavailable");
-          }
-          const discovered = getSearchableCatalogs(withManifests);
-          catalogsCache.current = { profileId: activeProfileId, catalogs: discovered };
-          return discovered;
-        };
-
         const buildTmdbSections = (cat: ReturnType<typeof categorizeTmdbSearchResults>): SearchSection[] => {
           const list: SearchSection[] = [];
           if (cat.movies.length > 0) {
@@ -228,35 +241,18 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
           return list;
         };
 
-        // Start both TMDB search and addon catalog discovery in parallel,
-        // rendering TMDB sections immediately so slow external addons never block typing feedback.
-        const catalogsPromise = loadCatalogs().catch(() => null);
-        const rawTmdb = addonOnly ? { movies: [], tv: [] } : await searchTmdbRaw(trimmed, signal);
-        if (signal.aborted) return;
-
-        let categorized = categorizeTmdbSearchResults(rawTmdb.movies, rawTmdb.tv);
-        let usedCorrection: string | null = null;
-        const hasImmediateTmdb =
-          categorized.movies.length > 0 || categorized.series.length > 0 || categorized.anime.length > 0;
-
-        if (hasImmediateTmdb) {
-          const initialTmdbSections = buildTmdbSections(categorized);
-          setSections(initialTmdbSections);
-          setCorrectedQuery(null);
-        }
-
-        const discoveredCatalogs = await catalogsPromise;
-        if (signal.aborted) return;
-        if (addonOnly && !discoveredCatalogs) throw new Error("Search catalogs unavailable");
-        const catalogs = discoveredCatalogs ?? [];
-
-        setNoCatalogs(addonOnly && !catalogs.length);
         let successfulCatalogRequests = 0;
-        const runTimedAddonSearches = async (searchText: string) => {
-          if (!catalogs.length) return [];
+        const runTimedAddonSearches = async (
+          catalogs: SearchableCatalog[],
+          searchText: string,
+          onResults?: (sections: SearchSection[]) => void,
+        ) => {
+          if (signal.aborted || !catalogs.length) return [];
           const addonTimeoutSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
-          const settled = await Promise.all(
-            catalogs.map(async (catalog, index): Promise<SearchSection | null> => {
+          const results: (SearchSection | undefined)[] = Array(catalogs.length);
+          const availableResults = () => results.filter((section): section is SearchSection => section !== undefined);
+          await Promise.all(
+            catalogs.map(async (catalog, index) => {
               const metas = await searchCollectionCatalog(
                 catalog.manifestUrl,
                 catalog.type,
@@ -265,9 +261,9 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
                 addonTimeoutSignal,
                 addonOnly,
               ).catch(() => null);
-              if (!metas) return null;
+              if (!metas || signal.aborted) return;
               successfulCatalogRequests++;
-              if (signal.aborted || metas.length === 0) return null;
+              if (metas.length === 0) return;
 
               const items: SearchSectionItem[] = metas.map((meta, idx) => ({
                 key: `addon:${catalog.manifestUrl}:${catalog.type}:${catalog.catalogId}:${meta.id}:${idx}`,
@@ -279,20 +275,48 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
                 addon: { manifestUrl: catalog.manifestUrl, type: meta.type || catalog.type, meta },
               }));
 
-              return {
+              results[index] = {
                 id: `addon:${index}:${catalog.type}:${catalog.catalogId}`,
                 title: formatCatalogSectionTitle(catalog.catalogName, catalog.type),
                 kind: "addon",
                 catalogType: catalog.type,
                 items,
               };
+              onResults?.(availableResults());
             }),
           );
-          return settled.filter((section): section is SearchSection => section !== null);
+          return availableResults();
         };
 
-        let addonSections = await runTimedAddonSearches(trimmed);
+        let initialTmdbSections: SearchSection[] = [];
+        let initialAddonSections: SearchSection[] = [];
+        const publishResults = () => {
+          if (!signal.aborted) setSections([...initialTmdbSections, ...initialAddonSections]);
+        };
+        const [initialCategories, addonResults] = await Promise.all([
+          (addonOnly ? Promise.resolve({ movies: [], tv: [] }) : searchTmdbRaw(trimmed, signal)).then((raw) => {
+            const categories = categorizeTmdbSearchResults(raw.movies, raw.tv);
+            initialTmdbSections = buildTmdbSections(categories);
+            if (initialTmdbSections.length) publishResults();
+            return categories;
+          }),
+          catalogsPromise.then(async (discovered) => {
+            if (addonOnly && !discovered) throw new Error("Search catalogs unavailable");
+            const catalogs = discovered ?? [];
+            if (!signal.aborted) setNoCatalogs(addonOnly && !catalogs.length);
+            const sections = await runTimedAddonSearches(catalogs, trimmed, (partial) => {
+              initialAddonSections = partial;
+              publishResults();
+            });
+            return { catalogs, sections };
+          }),
+        ]);
         if (signal.aborted) return;
+        const { catalogs } = addonResults;
+        let categorized = initialCategories;
+        let addonSections = addonResults.sections;
+        let usedCorrection: string | null = null;
+        const hasImmediateTmdb = initialTmdbSections.length > 0;
 
         // Automatic spelling-mistake recovery when TMDB returns no hits.
         const literalMatch = addonSections.some((section) => section.items.some((item) => matchesCorrection(item.title, trimmed)));
@@ -301,7 +325,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
           const tryCandidate = async (candidate: string) => {
             if (signal.aborted || tried.has(candidate.toLowerCase())) return false;
             tried.add(candidate.toLowerCase());
-            const hits = await runTimedAddonSearches(candidate);
+            const hits = await runTimedAddonSearches(catalogs, candidate);
             if (!hits.some((section) => section.items.some((item) => matchesCorrection(item.title, candidate)))) return false;
             addonSections = hits.map((section) => ({ ...section, items: section.items.filter((item) => matchesCorrection(item.title, candidate)) }))
               .filter((section) => section.items.length);
@@ -358,7 +382,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
           }
 
           if (recovered && usedCorrection && addonSections.length === 0 && catalogs.length > 0 && !signal.aborted) {
-            addonSections = await runTimedAddonSearches(usedCorrection);
+            addonSections = await runTimedAddonSearches(catalogs, usedCorrection);
           }
         }
 
@@ -383,13 +407,13 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
       } finally {
         if (!signal.aborted) setLoading(false);
       }
-    }, 350);
+    }, searchDelayMs);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, restored, activeProfileId, addonOnly, searchCacheKey, searchQueryKey]);
+  }, [trimmedQuery, restored, activeProfileId, addonOnly, searchCacheKey, searchQueryKey]);
 
   const handleClear = () => {
     setQuery("");
@@ -439,19 +463,19 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
   };
 
   const availableCategories = useMemo(() => {
-    const kinds = new Set(sections.map((s) => s.kind));
+    const kinds = new Set(currentSections.map((s) => s.kind));
     const tabs: Array<{ id: "all" | "movie" | "series" | "anime"; label: string }> = [
       { id: "all", label: "All" },
     ];
-    if (kinds.has("movie") || sections.some((section) => section.items.some((item) => item.addon?.type === "movie"))) tabs.push({ id: "movie", label: "Movies" });
-    if (kinds.has("series") || sections.some((section) => section.items.some((item) => ["series", "tv"].includes(item.addon?.type || "")))) tabs.push({ id: "series", label: "Series" });
-    if (kinds.has("anime") || sections.some((section) => section.items.some((item) => item.addon?.type.startsWith("anime")))) tabs.push({ id: "anime", label: "Anime" });
+    if (kinds.has("movie") || currentSections.some((section) => section.items.some((item) => item.addon?.type === "movie"))) tabs.push({ id: "movie", label: "Movies" });
+    if (kinds.has("series") || currentSections.some((section) => section.items.some((item) => ["series", "tv"].includes(item.addon?.type || "")))) tabs.push({ id: "series", label: "Series" });
+    if (kinds.has("anime") || currentSections.some((section) => section.items.some((item) => item.addon?.type.startsWith("anime")))) tabs.push({ id: "anime", label: "Anime" });
     return tabs;
-  }, [sections]);
+  }, [currentSections]);
 
   const displayedSections = useMemo(() => {
-    if (selectedCategory === "all") return sections;
-    return sections.filter((section) => {
+    if (selectedCategory === "all") return currentSections;
+    return currentSections.filter((section) => {
       if (section.kind === selectedCategory) return true;
       if (section.kind === "addon") {
         const lower = section.title.toLowerCase();
@@ -461,7 +485,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
       }
       return false;
     });
-  }, [sections, selectedCategory]);
+  }, [currentSections, selectedCategory]);
 
   const activeCategory = availableCategories.some((tab) => tab.id === selectedCategory)
     ? selectedCategory
@@ -511,7 +535,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
               placeholder="Search movies, series, anime..."
               className="w-full bg-[#1a1a1a] border border-white/10 focus:border-white/30 rounded-2xl pl-12 pr-12 py-3.5 text-white placeholder-[#555] outline-none transition-colors text-base shadow-lg"
             />
-            {loading ? (
+            {searchPending ? (
               <div className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
             ) : query.trim() ? (
               <button
@@ -529,11 +553,11 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
           </div>
 
           {/* Spelling correction notice + optional category filter */}
-          {query.trim() && (correctedQuery || availableCategories.length > 2) && (
+          {trimmedQuery && (currentCorrection || availableCategories.length > 2) && (
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-              {correctedQuery ? (
+              {currentCorrection ? (
                 <p className="text-xs text-white/70">
-                  Showing results for <strong className="text-white">&ldquo;{correctedQuery}&rdquo;</strong>
+                  Showing results for <strong className="text-white">&ldquo;{currentCorrection}&rdquo;</strong>
                   <span className="text-[#777]"> (searched &ldquo;{query.trim()}&rdquo;)</span>
                 </p>
               ) : (
@@ -566,7 +590,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
           )}
 
           {/* Sectioned Results */}
-          {query.trim() && displayedSections.length > 0 ? (
+          {trimmedQuery && displayedSections.length > 0 ? (
             <div className="space-y-8">
               {displayedSections.map((section) => (
                 <SearchSectionRow
@@ -581,7 +605,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
                 />
               ))}
             </div>
-          ) : query.trim() && loading ? (
+          ) : searchPending ? (
             <div aria-hidden="true" className="space-y-8">
               {[0, 1].map((row) => (
                 <div key={row}>
@@ -598,7 +622,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
                 </div>
               ))}
             </div>
-          ) : query.trim() && !loading ? (
+          ) : trimmedQuery ? (
             <div role="status" className="bg-[#181818] border border-white/5 rounded-3xl px-6 py-10 sm:p-12 text-center max-w-md mx-auto my-12">
               <div className="w-16 h-16 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mx-auto mb-4 text-[#888]">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="w-8 h-8">

@@ -62,6 +62,7 @@ export default function MediaPosterCard({
             alt={displayTitle}
             className="w-full h-full object-cover"
             loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setFailedSrc(posterUrl ?? null)}
           />
