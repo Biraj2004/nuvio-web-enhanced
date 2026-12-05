@@ -48,7 +48,7 @@ function releaseLinks(id: ReleaseId, tag: string, version: string, files: string
 
 export const knownReleases: ExtensionReleases = {
   mpv: releaseLinks("mpv", "v1.1.0", "1.1.0", ["play-in-mpv-v1.1.0.zip"], false),
-  cors: releaseLinks("cors", "extension-v1.2.3", "1.2.3", ["nuvio-cors-extension-v1.2.3.zip"], false),
+  cors: releaseLinks("cors", "extension-v1.3.0", "1.3.0", ["nuvio-cors-extension-v1.3.0.zip"], false),
   search: releaseLinks("search", "v1.1.0", "1.1.0", [
     "nuvio-google-search-chromium-v1.1.0.zip", "nuvio-google-search-firefox-v1.1.0.zip",
   ], false),
