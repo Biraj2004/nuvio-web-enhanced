@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import ExternalLink from "@/components/ExternalLink";
 import {
   Collection,
   pullCollections,
@@ -61,9 +62,9 @@ export default function CollectionsSection() {
       <p className="text-xs text-[#888] mb-5">
         Collections are custom home layouts made of folders backed by catalog, TMDB, or Trakt sources.
         Build a collection in the{" "}
-        <a href="https://imkaptain.github.io/Kaptain-Collection/" target="_blank" rel="noreferrer" className="text-white underline">
+        <ExternalLink href="https://imkaptain.github.io/Kaptain-Collection/" className="rounded-sm text-white underline underline-offset-4 transition-colors hover:text-(--nuvio-focus)">
           Kaptain Collection editor
-        </a>
+        </ExternalLink>
         , then paste the exported JSON below. Imported collections sync across your devices.
       </p>
 

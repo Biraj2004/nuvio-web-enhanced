@@ -29,20 +29,20 @@ export default function BrowserPlaybackSetup() {
   if (!showReminder || dismissed) return null;
 
   return (
-    <aside aria-labelledby="browser-playback-setup-title" className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-(--nuvio-focus)/25 bg-(--nuvio-bg-card) px-4 py-3">
-      <ShieldCheck aria-hidden="true" className="size-5 shrink-0 text-(--nuvio-focus)" />
-      <div className="min-w-0 flex-1 basis-52">
+    <aside aria-labelledby="browser-playback-setup-title" className="mb-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-2xl border border-(--nuvio-focus)/25 bg-(--nuvio-bg-card) px-4 py-3 xl:grid-cols-[auto_minmax(0,1fr)_auto] xl:gap-x-4">
+      <ShieldCheck aria-hidden="true" className="mt-0.5 size-5 self-start text-(--nuvio-focus) xl:mt-0 xl:self-center" />
+      <div className="min-w-0">
         <h2 id="browser-playback-setup-title" className="text-sm font-semibold">Set up direct browser playback</h2>
-        <p className="mt-1 text-sm text-(--nuvio-text-muted)">Install CORS Unlocker to play and seek supported streams directly. Some streams may fail or fall back to the relay without it.</p>
+        <p className="mt-1 text-sm leading-relaxed text-(--nuvio-text-muted)">Install CORS Unlocker for direct playback and seeking. Without it, some streams may fail to start or use the relay.</p>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3">
-        <Link href={corsSetupPath} className="inline-flex min-h-11 items-center rounded-xl bg-(--nuvio-focus) px-3 text-sm font-semibold text-(--nuvio-on-warm) hover:bg-[#ffc69e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)">
+      <div className="col-start-2 flex flex-wrap items-center gap-2 xl:col-auto">
+        <Link href={corsSetupPath} className="inline-flex min-h-11 items-center rounded-xl bg-(--nuvio-focus) px-3 text-sm font-semibold text-(--nuvio-on-warm) transition-colors hover:bg-[#ffc69e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)">
           Set up CORS Unlocker
         </Link>
         <button type="button" onClick={() => {
           writeBrowserPreference(dismissalKey, "1");
           setDismissed(true);
-        }} className="min-h-11 rounded-lg px-2 text-sm text-(--nuvio-text-muted) hover:text-white focus-visible:outline-2 focus-visible:outline-(--nuvio-focus)">
+        }} className="min-h-11 rounded-xl px-3 text-sm text-(--nuvio-text-muted) transition-colors hover:bg-white/8 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)">
           Dismiss
         </button>
       </div>

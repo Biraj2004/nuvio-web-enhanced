@@ -27,7 +27,7 @@
   --nuvio-press-release: cubic-bezier(.22, 1, .36, 1);
 }
 
-:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--nuvio-focus);
   outline-offset: 3px;
 }
@@ -255,19 +255,35 @@
   box-sizing: border-box;
 }
 
-button,
-[role="button"],
-input[type="button"],
-input[type="submit"] {
-  cursor: pointer;
+@layer base {
+  :where(a[href], button, summary, select, [role="button"], [role="tab"], [role="menuitem"],
+    input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"],
+    label:has(:is(input[type="checkbox"], input[type="radio"]):enabled)) {
+    cursor: pointer;
+    -webkit-tap-highlight-color: color-mix(in srgb, var(--nuvio-focus) 22%, transparent);
+  }
+
+  :where(button, summary, [role="button"], [role="tab"], [role="menuitem"]) {
+    user-select: none;
+  }
+
+  :where(a[href], button, summary, [role="button"], [role="tab"], [role="menuitem"],
+    input[type="button"], input[type="submit"], input[type="reset"]):where(
+      :not(:disabled, [aria-disabled="true"], [aria-busy="true"], .nuvio-press:has(> span))
+    ):active {
+    filter: brightness(.88);
+  }
 }
 
-button:disabled,
-[role="button"]:disabled,
-input:disabled {
+:where(button, input, select, textarea):disabled,
+:where(a[href], button, [role="button"], [role="tab"], [role="menuitem"])[aria-disabled="true"],
+:where(label:has(:is(input[type="checkbox"], input[type="radio"]):disabled)) {
   cursor: not-allowed;
 }
 
+:where(button, input):disabled[aria-busy="true"] {
+  cursor: wait;
+}
 
 html, body {
   background: var(--nuvio-bg);

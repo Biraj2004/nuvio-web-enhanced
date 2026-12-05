@@ -3,6 +3,7 @@ import Image from "next/image";
 import { ArrowDown, ArrowUpRight } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
 import ExtensionTools from "@/components/ExtensionTools";
+import ExternalLink from "@/components/ExternalLink";
 import { profileLinks } from "@/lib/extensionCatalog";
 
 export const metadata: Metadata = {
@@ -59,12 +60,12 @@ export default function ExtensionsPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <a href={profileLinks.portfolio} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-sm font-semibold hover:bg-white/8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)">
+              <ExternalLink href={profileLinks.portfolio} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-sm font-semibold transition-colors hover:border-white/25 hover:bg-white/8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)">
                 Portfolio <ArrowUpRight aria-hidden="true" className="size-3.5" />
-              </a>
-              <a href={profileLinks.github} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-sm font-semibold hover:bg-white/8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)">
+              </ExternalLink>
+              <ExternalLink href={profileLinks.github} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-sm font-semibold transition-colors hover:border-white/25 hover:bg-white/8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)">
                 GitHub <ArrowUpRight aria-hidden="true" className="size-3.5" />
-              </a>
+              </ExternalLink>
             </div>
           </footer>
         </div>

@@ -5,6 +5,7 @@ import { Download, Link2 } from "lucide-react";
 import type { StreamItem } from "@/lib/addonService";
 import { getExternalStreamLink } from "@/lib/externalPlayer";
 import { resolveExternalTicket } from "@/lib/playbackSource";
+import ExternalLink from "./ExternalLink";
 
 const actionClass = "flex-1 flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white disabled:opacity-50";
 
@@ -58,9 +59,8 @@ export default function StreamLinkActions({ stream, title, onStatus }: {
   return (
     <div className="flex w-12 shrink-0 flex-col border-l border-white/5">
       {url ? (
-        <a
+        <ExternalLink
           href={url}
-          rel="noreferrer"
           aria-label="Copy link"
           title="Copy link · Right-click to play in MPV"
           className={`${actionClass} border-b border-white/5`}
@@ -78,7 +78,7 @@ export default function StreamLinkActions({ stream, title, onStatus }: {
           }}
         >
           <Link2 size={16} aria-hidden="true" />
-        </a>
+        </ExternalLink>
       ) : (
         <button
           type="button"
@@ -92,17 +92,15 @@ export default function StreamLinkActions({ stream, title, onStatus }: {
         </button>
       )}
       {url ? (
-        <a
+        <ExternalLink
           href={url}
-          target="_blank"
-          rel="noopener noreferrer"
           download={title ? `${title}.mp4` : "video.mp4"}
           aria-label="Download stream"
           title="Download stream"
           className={actionClass}
         >
           <Download size={20} aria-hidden="true" />
-        </a>
+        </ExternalLink>
       ) : (
         <span aria-hidden="true" className="flex-1" />
       )}

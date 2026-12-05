@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useRouter, useSearchParams } from "next/navigation";
 import { signOutLocal } from "@/lib/useAuth";
 import Sidebar from "./Sidebar";
+import ExternalLink from "./ExternalLink";
+import { ArrowUpRight } from "lucide-react";
 import { config } from "@/lib/config";
 import { useAuth } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
@@ -31,6 +33,7 @@ const CATEGORIES = [
 type SettingsCategory = (typeof CATEGORIES)[number]["id"];
 
 const SETTINGS_SECTION_EVENT = "nuvio:settings-section";
+const footerLink = "inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-(--nuvio-text-muted) transition-colors hover:bg-white/5 hover:text-white";
 
 function subscribeSettingsCategory(onStoreChange: () => void) {
   window.addEventListener(SETTINGS_SECTION_EVENT, onStoreChange);
@@ -197,10 +200,10 @@ export default function SettingsScreen() {
               <p>Made with ❤️ by Tapframe and friends</p>
               <div className="flex items-center gap-3 mt-2">
                 {config.contributionsUrl && (
-                  <a href={config.contributionsUrl} target="_blank" rel="noreferrer" className="hover:text-white transition-colors">Contributions</a>
+                  <ExternalLink href={config.contributionsUrl} className={footerLink}>Contributions <ArrowUpRight aria-hidden="true" className="size-3.5" /></ExternalLink>
                 )}
                 {config.donationsBaseUrl && (
-                  <a href={config.donationsBaseUrl} target="_blank" rel="noreferrer" className="hover:text-white transition-colors">Donate</a>
+                  <ExternalLink href={config.donationsBaseUrl} className={footerLink}>Donate <ArrowUpRight aria-hidden="true" className="size-3.5" /></ExternalLink>
                 )}
               </div>
               <p className="mt-4">Version 2.0.0 (web) · Based on NuvioTV v1.1.1</p>

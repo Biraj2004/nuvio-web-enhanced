@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ExternalPlayerId } from "@/lib/externalPlayer";
 import PlaybackSetupLink from "./PlaybackSetupLink";
+import ExternalLink from "./ExternalLink";
 
 const openLabels: Record<ExternalPlayerId, string> = {
   mpv: "Open in MPV",
@@ -50,7 +51,7 @@ export default function ExternalPlaybackNotice({
               setActionNotice("");
               onOpen();
             }}
-            className="nuvio-press min-h-11 rounded-xl bg-white px-2 py-2 text-sm font-semibold text-black disabled:opacity-50"
+            className="nuvio-press min-h-11 rounded-xl bg-white px-2 py-2 text-sm font-semibold text-black transition-colors enabled:hover:bg-white/85 disabled:opacity-50"
           >
             {openLabels[playerId]}
           </button>
@@ -60,9 +61,8 @@ export default function ExternalPlaybackNotice({
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2 border-t border-white/10 pt-4">
           {streamHref && !pending ? (
-            <a
+            <ExternalLink
               href={streamHref}
-              rel="noreferrer"
               title={isMpv ? "Left-click to copy the stream link. Right-click to choose Play in MPV." : "Copy stream link"}
               onClick={async (event) => {
                 if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -77,7 +77,7 @@ export default function ExternalPlaybackNotice({
               className={secondaryAction}
             >
               {linkLabel}
-            </a>
+            </ExternalLink>
           ) : (
             <button type="button" disabled className={secondaryAction}>{linkLabel}</button>
           )}

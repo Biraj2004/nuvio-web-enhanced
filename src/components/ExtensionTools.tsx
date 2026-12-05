@@ -7,6 +7,7 @@ import {
   releasePages, type ExtensionId, type ExtensionReleases, type ToolRelease,
 } from "@/lib/extensionCatalog";
 import { canCheckMpvBridge, checkMpvBridge } from "@/lib/extensionDetection";
+import ExternalLink from "./ExternalLink";
 
 const tools = {
   mpv: {
@@ -44,8 +45,8 @@ const tools = {
 type BridgeStatus = "unavailable" | "checking" | "detected" | "not-detected";
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)";
 const downloadButton = `${button} bg-(--nuvio-text) text-black hover:bg-white/80`;
-const secondaryButton = `${button} border border-white/15 text-(--nuvio-text) hover:bg-white/8`;
-const textLink = "inline-flex min-h-11 items-center gap-1.5 rounded-lg text-sm font-medium text-(--nuvio-text-muted) hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)";
+const secondaryButton = `${button} border border-white/15 text-(--nuvio-text) hover:border-white/25 hover:bg-white/8`;
+const textLink = "inline-flex min-h-11 items-center gap-1.5 rounded-lg text-sm font-medium text-(--nuvio-text-muted) transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)";
 
 function getStatus(id: ExtensionId, bridge: BridgeStatus) {
   if (bridge === "checking") return { label: "Checking…", connection: "Chromium bridge", dot: "bg-blue-400 motion-safe:animate-pulse" };
@@ -90,15 +91,19 @@ function ToolCard({ id, release, bridge = "unavailable" }: {
         </div>
       </dl>
       <div className="mt-4 flex flex-wrap items-start gap-2">
-        <a href={release.download} className={downloadButton}>
+        <ExternalLink href={release.download} className={downloadButton}>
           <ArrowDownToLine aria-hidden="true" className="size-4 shrink-0" />
           {id === "cors" ? "Get CORS Unlocker" : id === "search" ? "Chromium ZIP" : "Download ZIP"}
-        </a>
-        {id === "search" && release.alternate && <a href={release.alternate} className={secondaryButton}>Firefox ZIP</a>}
+        </ExternalLink>
+        {id === "search" && release.alternate && <ExternalLink href={release.alternate} className={secondaryButton}>Firefox ZIP</ExternalLink>}
       </div>
       <div className="flex flex-wrap items-start gap-x-4">
-        <a href={tool.guide} className={textLink}>{tool.guideLabel}</a>
-        <a href={releasePages[id]} className={textLink}>Releases <ArrowUpRight aria-hidden="true" className="size-3.5" /></a>
+        {id === "mpv" ? (
+          <a href={tool.guide} className={textLink}>{tool.guideLabel}</a>
+        ) : (
+          <ExternalLink href={tool.guide} className={textLink}>{tool.guideLabel} <ArrowUpRight aria-hidden="true" className="size-3.5" /></ExternalLink>
+        )}
+        <ExternalLink href={releasePages[id]} className={textLink}>Releases <ArrowUpRight aria-hidden="true" className="size-3.5" /></ExternalLink>
       </div>
     </article>
   );
@@ -167,27 +172,27 @@ export default function ExtensionTools() {
             <h3 className="font-semibold">Install the player</h3>
             <p className="mt-1 text-sm leading-relaxed text-(--nuvio-text-muted)">Extract the zhongfly build and make <code className="text-white/85">mpv.exe</code> available on PATH or in <code className="break-all text-white/85">C:\Program Files\mpv</code>.</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <a href={releases.winbuild.download} className={downloadButton}><ArrowDownToLine aria-hidden="true" className="size-4" /> Windows x64</a>
-              {releases.winbuild.alternate && <a href={releases.winbuild.alternate} className={secondaryButton}>ARM64</a>}
+              <ExternalLink href={releases.winbuild.download} className={downloadButton}><ArrowDownToLine aria-hidden="true" className="size-4" /> Windows x64</ExternalLink>
+              {releases.winbuild.alternate && <ExternalLink href={releases.winbuild.alternate} className={secondaryButton}>ARM64</ExternalLink>}
             </div>
-            <a href={releasePages.winbuild} className={textLink}>All builds <ArrowUpRight aria-hidden="true" className="size-3.5" /></a>
+            <ExternalLink href={releasePages.winbuild} className={textLink}>All builds <ArrowUpRight aria-hidden="true" className="size-3.5" /></ExternalLink>
           </li>
           <li className="pl-1">
             <h3 className="font-semibold">Connect the browser</h3>
             <p className="mt-1 text-sm leading-relaxed text-(--nuvio-text-muted)">Load Play in MPV in Chromium, then install Python 3 and register the extension’s Windows native host.</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <a href={releases.mpv.download} className={downloadButton}><ArrowDownToLine aria-hidden="true" className="size-4" /> Extension ZIP</a>
+              <ExternalLink href={releases.mpv.download} className={downloadButton}><ArrowDownToLine aria-hidden="true" className="size-4" /> Extension ZIP</ExternalLink>
             </div>
-            <a href={`${configGuide}extension.html#setup`} className={textLink}>Native host guide <ArrowUpRight aria-hidden="true" className="size-3.5" /></a>
+            <ExternalLink href={`${configGuide}extension.html#setup`} className={textLink}>Native host guide <ArrowUpRight aria-hidden="true" className="size-3.5" /></ExternalLink>
           </li>
           <li className="pl-1">
             <h3 className="font-semibold">Apply the config and select MPV</h3>
             <p className="mt-1 text-sm leading-relaxed text-(--nuvio-text-muted)">Install Biraj’s optional config, select MPV in Playback settings, then use Open in MPV on the player.</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <a href={configZip} className={downloadButton}><ArrowDownToLine aria-hidden="true" className="size-4" /> Config ZIP</a>
+              <ExternalLink href={configZip} className={downloadButton}><ArrowDownToLine aria-hidden="true" className="size-4" /> Config ZIP</ExternalLink>
             </div>
             <div className="flex flex-wrap gap-x-4">
-              <a href={configGuide} className={textLink}>Config guide <ArrowUpRight aria-hidden="true" className="size-3.5" /></a>
+              <ExternalLink href={configGuide} className={textLink}>Config guide <ArrowUpRight aria-hidden="true" className="size-3.5" /></ExternalLink>
               <a href="/settings?section=playback" className={textLink}>Playback settings</a>
             </div>
           </li>
