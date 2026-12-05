@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createEpisodeSearchIndex, searchEpisodes } from "../src/lib/episodeSearch.ts";
+import { createEpisodeSearchIndex, parseEpisodeNumberQuery, searchEpisodes } from "../src/lib/episodeSearch.ts";
 
 const episodes = [
   { id: "provider:2:3", episode_number: 3, name: "I'm Used to It." },
@@ -15,6 +15,14 @@ test("episode numbers match exactly and preserve provider IDs", () => {
   }
   assert.deepEqual(searchEpisodes(index, "S1E3", 2), []);
   assert.deepEqual(searchEpisodes(index, "0", 2), []);
+});
+
+test("only complete episode coordinates select number-jump mode", () => {
+  assert.deepEqual(parseEpisodeNumberQuery(" ＃１２３ "), { number: 123 });
+  assert.deepEqual(parseEpisodeNumberQuery(" S02 E013 "), { season: 2, number: 13 });
+  assert.deepEqual(parseEpisodeNumberQuery("2x0003"), { season: 2, number: 3 });
+  assert.equal(parseEpisodeNumberQuery("S02E"), null);
+  assert.equal(parseEpisodeNumberQuery("Episode 13: The return"), null);
 });
 
 test("episode titles match case, punctuation, diacritics, and non-Latin text", () => {

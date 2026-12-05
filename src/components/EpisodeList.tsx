@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ImageOff, Play, Search, X } from "lucide-react";
-import { createEpisodeSearchIndex, EPISODE_SEARCH_LIMIT, searchEpisodes } from "@/lib/episodeSearch";
+import { createEpisodeSearchIndex, EPISODE_SEARCH_LIMIT, parseEpisodeNumberQuery, searchEpisodes } from "@/lib/episodeSearch";
 import { metadataImage } from "@/lib/addonMetadata";
 
 const EPISODES_PER_BATCH = 16;
+const initialRange = { start: 0, end: EPISODES_PER_BATCH };
 
 export interface EpisodeListItem {
   id: string | number;
@@ -26,77 +27,155 @@ interface EpisodeListProps {
 
 export default function EpisodeList({ episodes, season, imageBase, scrollRoot, onPlay }: EpisodeListProps) {
   const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(EPISODES_PER_BATCH);
+  const [range, setRange] = useState(initialRange);
+  const [jump, setJump] = useState<{ id: EpisodeListItem["id"]; number: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const finder = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const earlier = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
+  const selectedRow = useRef<HTMLLIElement>(null);
+  const prependAnchor = useRef<{ element: Element; top: number; restoreFocus: boolean } | null>(null);
   const index = useMemo(() => createEpisodeSearchIndex(episodes), [episodes]);
-  const matches = useMemo(() => searchEpisodes(index, query, season), [index, query, season]);
-  const visibleCount = Math.min(limit, matches.length);
-  const hasMore = visibleCount < matches.length;
+  const numberQuery = parseEpisodeNumberQuery(query);
+  const filtering = Boolean(query.trim() && !numberQuery);
+  const matches = useMemo(() => filtering ? searchEpisodes(index, query, season) : episodes, [episodes, filtering, index, query, season]);
+  const targetIndex = numberQuery && (numberQuery.season === undefined || numberQuery.season === season)
+    ? episodes.findIndex((episode) => episode.episode_number === numberQuery.number) : -1;
+  const end = Math.min(range.end, matches.length);
+  const hasEarlier = range.start > 0;
+  const hasMore = end < matches.length;
 
   function updateQuery(value: string) {
     setQuery(value);
-    setLimit(EPISODES_PER_BATCH);
+    setJump(null);
+    if (filtering || (value.trim() && !parseEpisodeNumberQuery(value))) setRange(initialRange);
   }
 
-  useEffect(() => {
-    const button = more.current;
-    const root = scrollRoot.current;
-    if (!button || !root || !hasMore || typeof IntersectionObserver === "undefined") return;
+  function jumpToEpisode() {
+    if (targetIndex < 0) return;
+    const target = episodes[targetIndex];
+    setRange((current) => targetIndex >= current.start && targetIndex < current.end ? current : {
+      start: Math.max(0, targetIndex - EPISODES_PER_BATCH),
+      end: targetIndex + EPISODES_PER_BATCH + 1,
+    });
+    setJump({ id: target.id, number: target.episode_number });
+  }
 
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      observer.disconnect();
-      setLimit((current) => current === limit ? current + EPISODES_PER_BATCH : current);
-    }, { root, rootMargin: "0px 0px 120px 0px" });
-    observer.observe(button);
+  useLayoutEffect(() => {
+    const row = selectedRow.current;
+    const root = scrollRoot.current;
+    if (!jump || !row || !root) return;
+    const inset = (Number.parseFloat(getComputedStyle(root).scrollPaddingTop) || 0) + (finder.current?.offsetHeight ?? 0);
+    const top = root.scrollTop + row.getBoundingClientRect().top - root.getBoundingClientRect().top - root.clientTop - inset;
+    root.scrollTo({ top, behavior: "instant" });
+    row.focus({ preventScroll: true });
+  }, [jump, scrollRoot]);
+
+  const expandEarlier = useCallback((restoreFocus = false) => {
+    const element = list.current?.firstElementChild;
+    if (!element || !range.start || prependAnchor.current) return;
+    prependAnchor.current = { element, top: element.getBoundingClientRect().top, restoreFocus };
+    setRange((current) => ({ ...current, start: Math.max(0, current.start - EPISODES_PER_BATCH) }));
+  }, [range.start]);
+
+  useLayoutEffect(() => {
+    const anchor = prependAnchor.current;
+    const root = scrollRoot.current;
+    prependAnchor.current = null;
+    if (!anchor?.element.isConnected || !root) return;
+    root.scrollBy({ top: anchor.element.getBoundingClientRect().top - anchor.top, behavior: "instant" });
+    if (anchor.restoreFocus) anchor.element.querySelector("button")?.focus({ preventScroll: true });
+  }, [range.start, scrollRoot]);
+
+  useEffect(() => {
+    const root = scrollRoot.current;
+    if (!root || typeof IntersectionObserver === "undefined") return;
+    const before = hasEarlier ? earlier.current : null;
+    const after = hasMore ? more.current : null;
+    if (!before && !after) return;
+
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        observer.unobserve(entry.target);
+        if (entry.target === before) expandEarlier();
+        else setRange((current) => ({ ...current, end: current.end + EPISODES_PER_BATCH }));
+      }
+    }, { root, rootMargin: "120px 0px" });
+    if (before) observer.observe(before);
+    if (after) observer.observe(after);
     return () => observer.disconnect();
-  }, [hasMore, limit, matches, scrollRoot]);
+  }, [expandEarlier, hasEarlier, hasMore, range.end, matches, scrollRoot]);
 
   return (
     <>
-      <div role="search" aria-label="Episode finder" className="relative mb-2 min-w-0">
-        <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-(--nuvio-text-muted)" />
-        <input
-          ref={input}
-          type="search"
-          aria-label="Search episodes in this season"
-          autoComplete="off"
-          maxLength={EPISODE_SEARCH_LIMIT}
-          placeholder="Episode number or title"
-          value={query}
-          onChange={(event) => updateQuery(event.target.value)}
-          className="min-h-11 w-full min-w-0 rounded-xl border border-white/15 bg-(--nuvio-bg-elevated) ps-10 pe-11 text-base text-(--nuvio-text) placeholder:text-(--nuvio-text-muted) sm:text-sm [&::-webkit-search-cancel-button]:appearance-none"
-        />
-        {query && (
-          <button
-            type="button"
-            aria-label="Clear episode search"
-            onClick={() => { updateQuery(""); input.current?.focus(); }}
-            className="absolute inset-y-0 end-0 grid min-w-11 place-items-center rounded-xl text-(--nuvio-text-muted) hover:text-(--nuvio-text)"
-          >
-            <X aria-hidden="true" className="size-4" />
-          </button>
-        )}
+      <div ref={finder} className="sticky top-16 z-20 bg-(--nuvio-bg-card) pb-2 pt-1">
+        <div role="search" aria-label="Episode finder" className="relative mb-2 min-w-0">
+          <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-(--nuvio-text-muted)" />
+          <input
+            ref={input}
+            type="search"
+            aria-label="Search episodes in this season"
+            autoComplete="off"
+            maxLength={EPISODE_SEARCH_LIMIT}
+            placeholder="Episode number or title"
+            value={query}
+            onChange={(event) => updateQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && numberQuery && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (!event.repeat) jumpToEpisode();
+              }
+            }}
+            className={`min-h-11 w-full min-w-0 rounded-xl border border-white/15 bg-(--nuvio-bg-elevated) ps-10 text-base text-(--nuvio-text) placeholder:text-(--nuvio-text-muted) sm:text-sm [&::-webkit-search-cancel-button]:appearance-none ${targetIndex >= 0 ? "pe-28" : "pe-11"}`}
+          />
+          {targetIndex >= 0 && (
+            <button type="button" onClick={jumpToEpisode} aria-label={`Jump to episode ${episodes[targetIndex].episode_number}`}
+              className="absolute inset-y-0 end-11 rounded-lg px-3 text-sm font-semibold text-(--nuvio-focus) hover:bg-white/6">
+              Jump
+            </button>
+          )}
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear episode search"
+              onClick={() => { updateQuery(""); input.current?.focus(); }}
+              className="absolute inset-y-0 end-0 grid min-w-11 place-items-center rounded-xl text-(--nuvio-text-muted) hover:text-(--nuvio-text)"
+            >
+              <X aria-hidden="true" className="size-4" />
+            </button>
+          )}
+        </div>
+        <p role="status" className="text-xs text-(--nuvio-text-muted)">
+          {jump ? `Jumped to episode ${jump.number}.`
+            : numberQuery ? (targetIndex >= 0 ? `Episode ${numberQuery.number} found. Press Enter or select Jump.`
+              : numberQuery.season !== undefined && numberQuery.season !== season ? `Select Season ${numberQuery.season} to find this episode.`
+                : `Episode ${numberQuery.number} is unavailable in this list.`)
+            : matches.length === 0 ? "No episodes match in this season."
+            : hasMore
+              ? `Showing ${end - range.start} of ${matches.length} ${filtering ? "matches" : "episodes"}`
+              : `${matches.length} ${filtering ? (matches.length === 1 ? "match" : "matches") : (matches.length === 1 ? "episode" : "episodes")}`}
+        </p>
       </div>
-      <p role="status" className="mb-3 text-xs text-(--nuvio-text-muted)">
-        {matches.length === 0
-          ? "No episodes match in this season."
-          : hasMore
-            ? `Showing ${visibleCount} of ${matches.length} ${query.trim() ? "matches" : "episodes"}`
-            : `${matches.length} ${query.trim() ? (matches.length === 1 ? "match" : "matches") : (matches.length === 1 ? "episode" : "episodes")}`}
-      </p>
+      {hasEarlier && (
+        <button ref={earlier} type="button" onClick={(event) => expandEarlier(event.detail === 0)}
+          className="mb-3 min-h-11 w-full rounded-xl border border-white/15 bg-(--nuvio-bg-elevated) px-4 text-sm font-semibold text-(--nuvio-text) hover:bg-white/10">
+          Load earlier episodes
+        </button>
+      )}
       {matches.length > 0 && (
-        <ul className="flex flex-col gap-1.5">
-          {matches.slice(0, visibleCount).map((episode) => {
+        <ul ref={list} className="flex flex-col gap-1.5">
+          {matches.slice(range.start, end).map((episode) => {
             const thumbnail = metadataImage(episode.still_path, imageBase);
+            const highlighted = episode.id === jump?.id;
             return (
-              <li key={episode.id}>
+              <li key={episode.id} ref={highlighted ? selectedRow : undefined} tabIndex={highlighted ? -1 : undefined}>
                 <button
                   type="button"
                   aria-label={`Play episode ${episode.episode_number}, ${episode.name}`}
                   onClick={() => onPlay(episode.episode_number, episode.season_number)}
-                  className="group flex min-h-11 w-full min-w-0 items-start gap-2.5 rounded-xl p-2 text-start hover:bg-white/5 focus-visible:bg-white/5 sm:gap-4 sm:p-3"
+                  className={`group flex min-h-11 w-full min-w-0 items-start gap-2.5 rounded-xl p-2 text-start hover:bg-white/5 focus-visible:bg-white/5 sm:gap-4 sm:p-3 ${highlighted ? "bg-(--nuvio-focus)/10 ring-1 ring-inset ring-(--nuvio-focus)/50" : ""}`}
                 >
                   <span className="relative grid aspect-video w-20 shrink-0 place-items-center overflow-hidden rounded-lg bg-(--nuvio-bg-elevated) sm:w-32">
                     {thumbnail ? (
@@ -122,15 +201,15 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
           })}
         </ul>
       )}
-      {(hasMore || (matches.length > EPISODES_PER_BATCH && limit > EPISODES_PER_BATCH)) && (
+      {(hasMore || (matches.length > EPISODES_PER_BATCH && range.end > EPISODES_PER_BATCH)) && (
         <button
           ref={more}
           type="button"
           aria-disabled={!hasMore}
-          onClick={() => { if (hasMore) setLimit((current) => current === limit ? current + EPISODES_PER_BATCH : current); }}
+          onClick={() => { if (hasMore) setRange((current) => ({ ...current, end: current.end + EPISODES_PER_BATCH })); }}
           className="mt-3 min-h-11 w-full rounded-xl border border-white/15 bg-(--nuvio-bg-elevated) px-4 text-sm font-semibold text-(--nuvio-text) enabled:hover:bg-white/10 aria-disabled:text-(--nuvio-text-muted) aria-disabled:hover:bg-(--nuvio-bg-elevated)"
         >
-          {hasMore ? "Load more episodes" : "All results shown"}
+          {hasMore ? "Load more episodes" : "End of episode list"}
         </button>
       )}
     </>
