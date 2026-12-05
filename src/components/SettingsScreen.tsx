@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { signOutLocal } from "@/lib/useAuth";
 import Sidebar from "./Sidebar";
 import { config } from "@/lib/config";
@@ -48,14 +48,17 @@ function getSettingsCategorySnapshot(): SettingsCategory {
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const requestedSection = useSearchParams().get("section");
   const { displayName, user } = useAuth();
   const { activeProfile, activeProfileId } = useProfiles();
   const scope = `${user?.id ?? "guest"}:${activeProfileId}`;
-  const active = useSyncExternalStore<SettingsCategory>(
+  const savedSection = useSyncExternalStore<SettingsCategory>(
     subscribeSettingsCategory,
     getSettingsCategorySnapshot,
     () => "profiles"
   );
+  const linkedCategory = CATEGORIES.find(({ id }) => id === requestedSection);
+  const active = linkedCategory?.id ?? savedSection;
   const details = useRef<HTMLElement>(null);
   const categoryNav = useRef<HTMLElement>(null);
   const activeLabel = CATEGORIES.find((category) => category.id === active)?.label;
@@ -85,6 +88,11 @@ export default function SettingsScreen() {
       sessionStorage.setItem("nuvio.settings_section", category);
       window.dispatchEvent(new Event(SETTINGS_SECTION_EVENT));
     } catch {}
+    if (linkedCategory) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("section", category);
+      window.history.replaceState(null, "", url);
+    }
   };
 
   const handleSignOutConfirm = async () => {

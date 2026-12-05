@@ -3,10 +3,14 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { Check, ChevronDown, ChevronRight, UserRoundCog } from "lucide-react";
 import { useAuth, signOutLocal } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
 import ProfileAvatar from "@/components/ProfileAvatar";
 import SignOutConfirmModal from "@/components/SignOutConfirmModal";
+
+const profilesSettingsHref = "/settings?section=profiles";
+const profileMenuItem = "flex min-h-11 min-w-0 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--nuvio-focus) motion-reduce:transition-none";
 
 const NAV_ITEMS = [
   {
@@ -74,6 +78,7 @@ export default function Sidebar() {
   const [profileMenuOpen, setProfileMenuOpen] = React.useState(false);
   const profileMenuId = React.useId();
   const sidebar = React.useRef<HTMLElement>(null);
+  const profileList = React.useRef<HTMLDivElement>(null);
   const profileControls = React.useRef<HTMLDivElement>(null);
   const profileTrigger = React.useRef<HTMLButtonElement>(null);
   const localTestingActive = React.useSyncExternalStore(subscribeLocationSearch, getLocalTestingSnapshot, () => false);
@@ -84,7 +89,9 @@ export default function Sidebar() {
     const panel = sidebar.current;
     if (!panel) return;
     const preventPageScroll = (event: WheelEvent) => {
-      if (!event.ctrlKey) event.preventDefault();
+      const list = profileList.current;
+      if (event.ctrlKey || (list && event.target instanceof Node && list.contains(event.target) && list.scrollHeight > list.clientHeight)) return;
+      event.preventDefault();
     };
     panel.addEventListener("wheel", preventPageScroll, { passive: false });
     return () => panel.removeEventListener("wheel", preventPageScroll);
@@ -133,77 +140,63 @@ export default function Sidebar() {
           }
         }}
       >
-        <div className="nuvio-profile-row flex items-center gap-3 p-5 pb-4">
-          <span className="hidden sm:inline-flex shrink-0">
-            <ProfileAvatar
-              profile={activeProfile}
-              name={shownName}
-              size={36}
-              className="cursor-pointer"
-              onClick={() => router.push(isAuthenticated ? "/settings" : "/login")}
-            />
-          </span>
+        <div className="nuvio-profile-row p-3">
           <button
             ref={profileTrigger}
-            aria-label={profiles.length > 1 ? `Switch profile, current profile ${shownName}` : isAuthenticated ? "Account settings" : "Sign in"}
+            type="button"
+            aria-label={profiles.length > 1 ? `Switch profile, current profile ${shownName}` : isAuthenticated ? "Manage profiles" : "Sign in"}
             aria-expanded={profiles.length > 1 ? profileMenuOpen : undefined}
             aria-controls={profileMenuOpen && profiles.length > 1 ? profileMenuId : undefined}
-            className="nuvio-profile-trigger flex-1 flex items-center justify-between min-w-0 group"
+            className="nuvio-profile-trigger flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--nuvio-focus) aria-expanded:bg-white/5 motion-reduce:transition-none"
             onClick={() => {
               if (profiles.length > 1) setProfileMenuOpen((o) => !o);
-              else router.push(isAuthenticated ? "/settings" : "/login");
+              else router.push(isAuthenticated ? profilesSettingsHref : "/login");
             }}
           >
-            <span className="sm:hidden shrink-0">
-              <ProfileAvatar
-                profile={activeProfile}
-                name={shownName}
-                size={30}
-              />
-            </span>
-            <span suppressHydrationWarning className="nuvio-profile-name text-[15px] font-semibold text-white truncate">{shownName}</span>
+            <ProfileAvatar profile={activeProfile} name={shownName} size={32} />
+            <span suppressHydrationWarning className="nuvio-profile-name min-w-0 flex-1 truncate text-sm font-semibold text-(--nuvio-text)">{shownName}</span>
             {profiles.length > 1 && (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className={`w-4 h-4 text-[#888] transition-transform ${profileMenuOpen ? "rotate-180" : ""}`}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
-              </svg>
+              <ChevronDown aria-hidden="true" className={`nuvio-profile-chevron size-4 shrink-0 text-(--nuvio-text-muted) transition-transform motion-reduce:transition-none ${profileMenuOpen ? "rotate-180" : ""}`} />
             )}
           </button>
         </div>
 
         {profileMenuOpen && profiles.length > 1 && (
-          <div id={profileMenuId} className="nuvio-profile-menu absolute z-50 bg-[#1d1d1d] border border-white/10 rounded-xl shadow-2xl overflow-hidden py-1">
-            {profiles.map((p) => (
-              <button
-                key={p.profile_index}
-                onClick={() => {
-                  switchProfile(p.profile_index);
-                  setProfileMenuOpen(false);
-                  profileTrigger.current?.focus({ preventScroll: true });
-                }}
-                className={`flex items-center gap-3 w-full px-3 py-2.5 text-left hover:bg-white/5 transition-colors ${p.profile_index === activeProfileId ? "bg-white/5" : ""}`}
-              >
-                <ProfileAvatar
-                  profile={p}
-                  size={28}
-                  className="shrink-0"
-                />
-                <span className="text-sm text-white truncate flex-1">{p.name || `Profile ${p.profile_index}`}</span>
-                {p.profile_index === activeProfileId && (
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4 text-green-400 shrink-0">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                  </svg>
-                )}
-              </button>
-            ))}
-            <button
-              onClick={() => { setProfileMenuOpen(false); router.push("/settings"); }}
-              className="flex items-center gap-3 w-full px-3 py-2.5 text-left hover:bg-white/5 transition-colors border-t border-white/5 mt-1"
-            >
-              <span className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center text-[#888] shrink-0">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
-              </span>
-              <span className="text-sm text-[#aaa]">Manage profiles</span>
-            </button>
+          <div id={profileMenuId} role="group" aria-label="Profiles" className="nuvio-profile-menu absolute z-50 flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-(--nuvio-bg-card) p-1.5 shadow-xl">
+            <div ref={profileList} className="min-h-0 space-y-0.5 overflow-y-auto overscroll-contain scrollbar-thin">
+              {profiles.map((profile) => {
+                const active = profile.profile_index === activeProfileId;
+                const name = profile.name || `Profile ${profile.profile_index}`;
+                return (
+                  <button
+                    key={profile.profile_index}
+                    type="button"
+                    aria-label={name}
+                    aria-pressed={active}
+                    title={name}
+                    onClick={() => {
+                      if (!active) switchProfile(profile.profile_index);
+                      setProfileMenuOpen(false);
+                      profileTrigger.current?.focus({ preventScroll: true });
+                    }}
+                    className={`${profileMenuItem} cursor-pointer text-(--nuvio-text) ${active ? "bg-white/8 font-semibold hover:bg-white/12" : "hover:bg-white/5"}`}
+                  >
+                    <ProfileAvatar profile={profile} size={28} />
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    {active && <Check aria-hidden="true" className="size-4 shrink-0 text-emerald-400" />}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-1 shrink-0 border-t border-white/10 pt-1">
+              <Link href={profilesSettingsHref} onClick={() => setProfileMenuOpen(false)} className={`${profileMenuItem} font-medium text-(--nuvio-text-muted) hover:bg-white/5 hover:text-(--nuvio-text)`}>
+                <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white/6" aria-hidden="true">
+                  <UserRoundCog className="size-4" />
+                </span>
+                <span className="flex-1">Manage profiles</span>
+                <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+              </Link>
+            </div>
           </div>
         )}
       </div>

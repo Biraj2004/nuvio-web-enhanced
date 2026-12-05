@@ -130,7 +130,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
   const [picker, setPicker] = useState<EnrichedWatchProgress | null>(null);
   const [confirmation, setConfirmation] = useState<{ item: ContinueWatchingItem; title: string } | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ message: string } | null>(null);
   const [pending, setPending] = useState(() => hasPendingProgressRemoval());
   const rowRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -138,6 +138,14 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
   const descriptionId = useId();
   const confirmPanel = useDialogFocus(Boolean(confirmation), () => setConfirmation(null));
   useLockBodyScroll(Boolean(confirmation));
+
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => {
+      setNotice((current) => current === notice ? null : current);
+    }, 4000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
 
   useEffect(() => {
     let request = 0;
@@ -237,7 +245,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
       setEnrichedItems([]);
       setConfirmation(null);
       setPicker(null);
-      setNotice("");
+      setNotice(null);
       refresh();
       void syncWatchProgressFromCloud();
     };
@@ -308,7 +316,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
       setEnrichedItems((rows) => rows.filter((row) =>
         row.scope !== item.scope || !isRemovedProgress([removal], row.id, row.type, row.updatedAt)));
       setConfirmation(null);
-      setNotice(`Cleared progress for ${title}.`);
+      setNotice({ message: `Cleared progress for ${title}.` });
       requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
     } catch {
       setError("Couldn’t clear progress on this device. Try again.");
@@ -363,7 +371,9 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
         <h2 ref={headingRef} tabIndex={-1} className="text-white font-semibold text-[17px] mb-3 ml-1">Continue Watching</h2>
         {(notice || pending) && (
           <div className="mb-2 flex flex-wrap items-center gap-x-3 px-1 text-sm text-(--nuvio-text-muted)">
-            <span role="status">{notice}{pending ? " Cloud sync pending." : ""}</span>
+            <span role="status">
+              {notice?.message}{notice && pending ? " " : ""}{pending ? "Cloud sync pending." : ""}
+            </span>
             {pending && <button type="button" className="min-h-11 rounded-lg px-2 text-white underline" onClick={() => void syncWatchProgressFromCloud()}>Retry sync</button>}
           </div>
         )}
