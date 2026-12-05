@@ -8,6 +8,7 @@ import {
 import { AVAILABLE_LANGUAGES } from "@/lib/languageUtils";
 import { useAuth } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
+import { corsSetupPath } from "@/lib/extensionCatalog";
 
 const SUBTITLE_STARTUP_OPTIONS = ["Preferred only", "Always on", "Always off"];
 
@@ -416,6 +417,13 @@ function PlaybackSectionContent({
         </div>
       </div>
 
+      <p className="text-xs font-bold text-[#666] uppercase tracking-widest mb-3">Browser playback</p>
+      <div className="mb-8 rounded-2xl border border-white/5 bg-[#1a1a1a] p-5">
+        <p className="text-sm font-semibold text-white">Nuvio CORS Unlocker</p>
+        <p className="mt-1 text-xs leading-relaxed text-[#aaa]">Essential for direct playback and seeking on supported streams in desktop Chrome, Edge, and Brave.</p>
+        <a href={corsSetupPath} className="mt-1 inline-flex min-h-11 items-center rounded-lg text-sm font-medium text-(--nuvio-focus) underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-(--nuvio-focus)">Set up CORS Unlocker</a>
+      </div>
+
       <p className="text-xs font-bold text-[#666] uppercase tracking-widest mb-3">External player</p>
       <div className="bg-[#1a1a1a] border border-white/5 rounded-2xl divide-y divide-white/5 mb-8">
         {/* Default External Player */}
@@ -440,7 +448,11 @@ function PlaybackSectionContent({
             </p>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 mt-4">
+          <a href="/extensions#mpv-setup" className="mt-1 inline-flex min-h-11 items-center rounded-lg text-sm font-medium text-(--nuvio-focus) underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-(--nuvio-focus)">
+            Set up MPV and its optional browser extension
+          </a>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 mt-2">
             {[
               { id: "mpv", name: "mpv", badge: "Best for mpv", desc: "Local Windows launcher or Play in MPV extension on the hosted site" },
               { id: "system", name: "System Default", badge: ".m3u / OS", desc: "Downloads a .m3u playlist remotely or opens OS default player on local Windows" },

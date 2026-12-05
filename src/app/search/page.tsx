@@ -473,11 +473,16 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
       <main className="flex-1 min-w-0 nuvio-shell-content px-4 py-6 sm:p-8">
         <div className="max-w-7xl mx-auto">
           {/* Header */}
-          <div className="mb-6">
-            <h1 className="text-3xl font-bold text-white tracking-tight">Search</h1>
-            <p className="text-[#888] text-sm mt-1">
-              {addonOnly ? "Find movies, series, and anime from your enabled add-ons." : "Find movies, series, and anime across TMDB and installed catalogs."}
-            </p>
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-x-4">
+            <div>
+              <h1 className="text-3xl font-bold text-white tracking-tight">Search</h1>
+              <p className="text-[#888] text-sm mt-1">
+                {addonOnly ? "Find movies, series, and anime from your enabled add-ons." : "Find movies, series, and anime across TMDB and installed catalogs."}
+              </p>
+            </div>
+            <a href="/extensions#search-extension" className="inline-flex min-h-11 items-center rounded-lg text-sm font-medium text-(--nuvio-text-muted) underline underline-offset-4 hover:text-white focus-visible:outline-2 focus-visible:outline-(--nuvio-focus)">
+              Get the Watch on Nuvio shortcut
+            </a>
           </div>
 
           {/* Search Input Bar */}

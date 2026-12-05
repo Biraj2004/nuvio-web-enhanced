@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Check, ChevronDown, ChevronRight, UserRoundCog } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Puzzle, UserRoundCog } from "lucide-react";
 import { useAuth, signOutLocal } from "@/lib/useAuth";
 import { useProfiles } from "@/lib/useProfiles";
 import ProfileAvatar from "@/components/ProfileAvatar";
@@ -48,6 +48,12 @@ const NAV_ITEMS = [
         <path strokeLinecap="round" strokeLinejoin="round" d="M14.25 9.75L16.5 12l-2.25 2.25m-4.5 0L7.5 12l2.25-2.25M6 20.25h12A2.25 2.25 0 0020.25 18V6A2.25 2.25 0 0018 3.75H6A2.25 2.25 0 003.75 6v12A2.25 2.25 0 006 20.25z" />
       </svg>
     ),
+  },
+  {
+    href: "/extensions",
+    label: "Extensions",
+    compactLabel: "Tools",
+    icon: () => <Puzzle aria-hidden="true" className="size-5" />,
   },
   {
     href: "/settings",
@@ -222,7 +228,14 @@ export default function Sidebar() {
               <span className={isActive ? "text-white" : "text-[#888] group-hover:text-white"}>
                 {item.icon(isActive)}
               </span>
-              <span className="nuvio-nav-label">{item.label}</span>
+              <span className="nuvio-nav-label">
+                {item.compactLabel ? (
+                  <>
+                    <span className="max-[359px]:hidden">{item.label}</span>
+                    <span className="hidden max-[359px]:inline">{item.compactLabel}</span>
+                  </>
+                ) : item.label}
+              </span>
             </Link>
           );
         })}

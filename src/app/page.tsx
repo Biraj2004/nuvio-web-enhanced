@@ -7,6 +7,7 @@ import { useAuth, signOutLocal } from "@/lib/useAuth";
 import Toast from "@/components/Toast";
 import NuvioIcon from "@/components/NuvioIcon";
 import SignOutConfirmModal from "@/components/SignOutConfirmModal";
+import { corsSetupPath } from "@/lib/extensionCatalog";
 
 function keepRedirectToastVisible() { /* navigation removes the toast */ }
 
@@ -106,16 +107,17 @@ export default function Home() {
           </span>
         </h1>
         <p className="text-[#999] text-base sm:text-lg max-w-xl mb-10">
-          Your personal media hub. Browse catalogs, manage addons, and play in a powerful in-browser player — no downloads required.
+          Browse catalogs, manage add-ons, and watch in your browser. Set up CORS Unlocker on desktop Chrome, Edge, or Brave for direct playback on supported streams.
         </p>
 
         <div className="flex flex-col sm:flex-row items-center gap-3">
           <button
             onClick={handleLaunchDashboard}
-            aria-busy={showToast}
-            className="nuvio-press px-8 py-3.5 rounded-xl bg-white hover:bg-gray-100 text-black font-bold text-base transition-all shadow-lg cursor-pointer"
+            disabled={loading || showToast}
+            aria-busy={loading || showToast}
+            className="nuvio-press px-8 py-3.5 rounded-xl bg-white hover:bg-gray-100 text-black font-bold text-base transition-all shadow-lg cursor-pointer disabled:cursor-wait"
           >
-            <span>Launch Dashboard</span>
+            <span>{loading ? "Checking sign-in…" : isAuthenticated ? "Launch Dashboard" : "Launch as Guest"}</span>
           </button>
           {!loading && !isAuthenticated && (
             <Link
@@ -130,6 +132,9 @@ export default function Home() {
         <p className="text-[#555] text-xs mt-8 max-w-md">
           Browsing is open to everyone. Sign in to play, manage settings, and sync your library across devices.
         </p>
+        <Link href={corsSetupPath} className="mt-2 inline-flex min-h-11 items-center rounded-lg text-sm font-medium text-(--nuvio-focus) underline underline-offset-4 hover:text-white focus-visible:outline-2 focus-visible:outline-(--nuvio-focus)">
+          Set up CORS Unlocker
+        </Link>
       </main>
 
       <footer className="text-center text-[#555] text-xs py-6">

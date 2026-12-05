@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ExternalPlayerId } from "@/lib/externalPlayer";
+import PlaybackSetupLink from "./PlaybackSetupLink";
 
 const openLabels: Record<ExternalPlayerId, string> = {
   mpv: "Open in MPV",
@@ -92,6 +93,7 @@ export default function ExternalPlaybackNotice({
             Download .m3u
           </button>
         </div>
+        <PlaybackSetupLink />
       </section>
     </div>
   );

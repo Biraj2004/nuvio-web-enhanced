@@ -6,6 +6,7 @@ import React, { useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Sidebar from "./Sidebar";
 import HeroBanner from "./HeroBanner";
+import BrowserPlaybackSetup from "./BrowserPlaybackSetup";
 import ContinueWatchingRow from "./ContinueWatchingRow";
 import CollectionRows from "./CollectionRows";
 import { TMDBMovie } from "@/lib/tmdb";
@@ -97,6 +98,7 @@ export default function Dashboard() {
 
         {/* Content rows */}
         <div className="px-4 sm:px-6 lg:px-8 pb-12 -mt-2">
+          <BrowserPlaybackSetup />
           <ContinueWatchingRow first />
           <CollectionRows onSelectMovie={handleSelectMovie} />
         </div>

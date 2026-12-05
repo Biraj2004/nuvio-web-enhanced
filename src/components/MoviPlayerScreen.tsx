@@ -7,6 +7,7 @@ import { isProviderStatusMedia, playbackRelayUrl, PROVIDER_STATUS_MESSAGE, resol
 import { observeBrowserPlayerFailure, readPlaybackEntry, releaseBrowserMedia, writePlaybackEntry, type PlaybackEntry } from "@/lib/playbackLifecycle";
 import { usePlaybackPageActivity } from "@/lib/usePlaybackPageActivity";
 import ExternalPlaybackNotice from "./ExternalPlaybackNotice";
+import PlaybackSetupLink from "./PlaybackSetupLink";
 import { PlayerStatsButton, PlayerStatsPanel, usePlayerStats } from "./PlayerStats";
 
 import React, { useRef, useState, useEffect, useCallback, useMemo, useSyncExternalStore } from "react";
@@ -2951,6 +2952,7 @@ EventDump: ${JSON.stringify(collected)}`;
             <button onClick={() => { parkBrowserPlayback(); playInBrowser(); }} className="nuvio-press px-5 py-2.5 border border-white/20 bg-white/10 text-white font-semibold rounded-xl">Retry source</button>
             {streamUrl && <button onClick={() => { void handleOpenExternally(); }} className="nuvio-press rounded-xl border border-white/20 bg-white/10 px-5 py-2.5 font-semibold text-white">Open in external player</button>}
           </div>
+          <PlaybackSetupLink browserPlayback />
         </div>
       )}
 

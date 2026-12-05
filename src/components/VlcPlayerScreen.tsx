@@ -15,6 +15,7 @@ import { saveWatchProgress } from "@/lib/watchProgress";
 import { isTraktConnected, traktScrobble } from "@/lib/trakt";
 import { autoResolveFirstStream } from "@/lib/addonService";
 import StreamPickerModal from "./StreamPickerModal";
+import PlaybackSetupLink from "./PlaybackSetupLink";
 import ExternalPlayerModal from "./ExternalPlayerModal";
 import {
   ExternalPlayerMediaMeta,
@@ -1903,6 +1904,7 @@ EventDump: ${JSON.stringify(collected)}`;
           <p className="text-white font-bold text-xl mb-2">Playback Failed</p>
           <p className="text-white/70 max-w-md">{playerError}</p>
           <button onClick={() => setShowStreamPicker(true)} className="mt-6 px-6 py-2.5 bg-white text-black font-semibold rounded-xl">Switch Stream</button>
+          <PlaybackSetupLink browserPlayback />
         </div>
       )}
 

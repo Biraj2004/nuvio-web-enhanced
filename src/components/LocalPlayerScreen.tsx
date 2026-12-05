@@ -7,6 +7,7 @@ import { playbackRelayUrl, resolveExternalTicket, selectPlaybackSource } from "@
 import { observeBrowserPlayerFailure, releaseBrowserMedia } from "@/lib/playbackLifecycle";
 import { usePlaybackPageActivity } from "@/lib/usePlaybackPageActivity";
 import ExternalPlaybackNotice from "./ExternalPlaybackNotice";
+import PlaybackSetupLink from "./PlaybackSetupLink";
 import { PlayerStatsButton, PlayerStatsPanel, usePlayerStats } from "./PlayerStats";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 
@@ -2669,6 +2670,7 @@ EventDump: ${JSON.stringify(collected)}`;
             {requestedSource && <button onClick={playInBrowser} className="rounded-xl border border-white/20 bg-white/10 px-5 py-2.5 font-semibold">Retry source</button>}
             {typeof requestedSource === "string" && !!requestedSource && <button onClick={() => { void handleOpenExternally(); }} className="rounded-xl border border-white/20 bg-white/10 px-5 py-2.5 font-semibold">Open in external player</button>}
           </div>
+          <PlaybackSetupLink browserPlayback />
         </div>
       )}
 
