@@ -7,6 +7,7 @@ export interface ProgressRemoval {
 export interface CloudProgressEntry {
   content_id: string | number;
   content_type: string;
+  video_id?: string | null;
   season?: number | null;
   episode?: number | null;
   progress_key?: string;

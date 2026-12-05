@@ -1,10 +1,11 @@
 import type { CatalogMeta } from "./catalogs";
-import { fetchAddonManifest } from "./addons";
+import { fetchAddonManifest, fetchAddons } from "./addons";
 import { config } from "./config";
 import {
   isAddonDetailUnavailable,
   normalizeAddonEpisodes,
   readAddonMetaPayload,
+  readKitsuResumeMetadata,
   shouldUseAddonEpisodes,
   supportsAddonMeta,
   type AddonEpisode,
@@ -57,6 +58,48 @@ async function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Pro
   });
 }
 
+function addonMetaUrl(url: URL, type: string, id: string) {
+  const result = new URL(url);
+  result.pathname = result.pathname.replace(/\/manifest\.json\/?$/, "") +
+    `/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
+  return result;
+}
+
+export async function fetchKitsuResumeMetadata(id: string, isActive: () => boolean) {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]);
+  try {
+    const addons = await awaitWithSignal(fetchAddons(undefined, { installedOnly: true }), signal);
+    if (!isActive()) return null;
+    const candidates = addons.filter((addon) => addon.enabled).map(async (addon) => {
+      try {
+        const url = new URL(addon.url);
+        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+        const manifest = await awaitWithSignal(fetchAddonManifest(url.toString()), signal);
+        if (!manifest || !isActive()) return null;
+        const type = ["series", "anime.series"].find((value) => supportsAddonMeta(manifest, value, id));
+        if (!type) return null;
+        const response = await fetch(addonMetaUrl(url, type, id), { signal, credentials: "omit" });
+        return response.ok && isActive() ? readKitsuResumeMetadata((await response.json())?.meta, id) : null;
+      } catch {
+        return null;
+      }
+    });
+    let fallback: Awaited<(typeof candidates)[number]> = null;
+    for (const candidate of candidates) {
+      const metadata = await candidate;
+      if (!isActive()) return null;
+      if (metadata?.artwork || metadata?.episodes.length) return metadata;
+      fallback ??= metadata;
+    }
+    return fallback;
+  } catch {
+    return null;
+  } finally {
+    controller.abort();
+  }
+}
+
 export function resolveCatalogTitle(meta: CatalogMeta, fallback?: { name?: string; year?: string }) {
   return meta.manifestUrl
     ? resolveAddonTitle({ manifestUrl: meta.manifestUrl, type: meta.type, meta })
@@ -75,9 +118,7 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
     signal?.throwIfAborted();
     metaSupported = supportsAddonMeta(manifest, source.type, preview.id);
     if (metaSupported) {
-      url.pathname = url.pathname.replace(/\/manifest\.json\/?$/, "") +
-        `/meta/${encodeURIComponent(source.type)}/${encodeURIComponent(preview.id)}.json`;
-      const response = await fetch(url, { signal: requestSignal, credentials: "omit" });
+      const response = await fetch(addonMetaUrl(url, source.type, preview.id), { signal: requestSignal, credentials: "omit" });
       const data = response.ok ? (await response.json())?.meta : null;
       details = readAddonMetaPayload<AddonDetails>(data, preview.id);
     }

@@ -11,6 +11,30 @@ export interface AddonEpisode {
   released?: string;
 }
 
+export function isKitsuSeriesId(id: string) {
+  return /^kitsu:[1-9]\d*$/.test(id);
+}
+
+export function readKitsuResumeMetadata(data: unknown, id: string) {
+  if (!isKitsuSeriesId(id)) return null;
+  const meta = readAddonMetaPayload(data, id);
+  if (meta?.id !== id || (meta.type != null && !/^(?:series|tv|anime\.series)$/i.test(String(meta.type)))) return null;
+  const title = typeof meta.name === "string" ? meta.name.trim() : "";
+  if (!title) return null;
+  return {
+    title,
+    year: typeof meta.releaseInfo === "string" ? /^\d{4}/.exec(meta.releaseInfo.trim())?.[0] : undefined,
+    artwork: [meta.background, meta.poster].find((value): value is string => typeof value === "string" && Boolean(metadataImage(value, ""))),
+    episodes: normalizeAddonEpisodes(meta.videos),
+  };
+}
+
+export function selectKitsuResumeEpisode(episodes: readonly AddonEpisode[], videoId?: string, season?: number, episode?: number) {
+  const exact = videoId && episodes.find((entry) => entry.id === videoId);
+  if (exact) return (season == null || exact.season === season) && (episode == null || exact.episode === episode) ? exact : undefined;
+  return episodes.find((entry) => entry.season === season && entry.episode === episode);
+}
+
 export function metadataImage(path: string | null | undefined, base: string) {
   if (!path) return undefined;
   if (/^https?:\/\//i.test(path)) return path;

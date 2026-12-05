@@ -6,12 +6,36 @@ import {
   metadataImage,
   nextAddonEpisode,
   normalizeAddonEpisodes,
+  readKitsuResumeMetadata,
+  selectKitsuResumeEpisode,
   readAddonMetaPayload,
   selectPreferredEpisodeGroup,
   shouldUseAddonEpisodes,
   supportsAddonMeta,
 } from "../src/lib/addonEpisodeState.ts";
 import { MDBLIST_PROVIDERS, normalizeExternalRatings } from "../src/lib/ratingPresentation.ts";
+
+test("synced Kitsu progress uses the exact add-on title and episode artwork", () => {
+  const payload = {
+    id: "kitsu:10", type: "series", name: "Monster", releaseInfo: "2004–2005",
+    background: "https://images.example/monster-wide.jpg",
+    videos: [
+      { id: "kitsu:10:1", season: 1, episode: 1, title: "Herr Dr. Tenma", thumbnail: "https://images.example/tenma.jpg" },
+      { id: "kitsu:10:2", season: 1, episode: 2, title: "Downfall" },
+    ],
+  };
+  const metadata = readKitsuResumeMetadata(payload, "kitsu:10");
+  assert.equal(metadata?.title, "Monster");
+  assert.equal(metadata?.year, "2004");
+  assert.equal(metadata?.artwork, "https://images.example/monster-wide.jpg");
+  assert.equal(selectKitsuResumeEpisode(metadata.episodes, "kitsu:10:1", 1, 1)?.title, "Herr Dr. Tenma");
+  assert.equal(selectKitsuResumeEpisode(metadata.episodes, undefined, 1, 1)?.thumbnail, "https://images.example/tenma.jpg");
+  assert.equal(selectKitsuResumeEpisode(metadata.episodes, "kitsu:10:2", 1, 1), undefined);
+  assert.equal(selectKitsuResumeEpisode(metadata.episodes, undefined, 2, 1), undefined);
+  assert.equal(readKitsuResumeMetadata({ ...payload, id: "kitsu:244" }, "kitsu:10"), null);
+  assert.equal(readKitsuResumeMetadata({ ...payload, type: "movie" }, "kitsu:10"), null);
+  assert.equal(readKitsuResumeMetadata({ ...payload, id: "tt0434706" }, "kitsu:10"), null);
+});
 
 test("add-on episode selection preserves original IDs, dates, runtime and sparse numbering", () => {
   const episodes = normalizeAddonEpisodes([

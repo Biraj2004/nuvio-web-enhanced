@@ -1,7 +1,8 @@
 "use client";
 
 import { findRecentAddonPlayback, playerRoute } from "@/lib/playerRoute";
-import { metadataImage } from "@/lib/addonMetadata";
+import { fetchKitsuResumeMetadata, metadataImage } from "@/lib/addonMetadata";
+import { isKitsuSeriesId, selectKitsuResumeEpisode } from "@/lib/addonEpisodeState";
 
 import React, { useEffect, useId, useState, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -23,17 +24,23 @@ interface TmdbResolutionEntry {
   tmdbData: TMDBMovie | null;
   tmdbId?: number;
   title?: string;
+  kitsuDisplay?: NonNullable<Awaited<ReturnType<typeof fetchKitsuResumeMetadata>>>;
 }
 
 export interface EnrichedWatchProgress extends WatchProgress {
   tmdbData?: TMDBMovie | null;
 }
 
-type ContinueWatchingItem = EnrichedWatchProgress & { scope: string; resumeIds: string[]; through: number; metadataReady: boolean };
+type ContinueWatchingItem = EnrichedWatchProgress & Pick<TmdbResolutionEntry, "kitsuDisplay"> & { scope: string; resumeIds: string[]; through: number; metadataReady: boolean };
+type ResumeMetadataCacheEntry = { metadata?: TmdbResolutionEntry; request: Promise<void>; retryAt?: number };
 
 let cachedEnrichedItems: { scope: string; items: ContinueWatchingItem[] } | undefined;
-const tmdbResolutionCache = new Map<string, { metadata?: TmdbResolutionEntry; request: Promise<void> }>();
+const tmdbResolutionCache = new Map<string, ResumeMetadataCacheEntry>();
 const METADATA_BATCH_SIZE = 4;
+
+function needsResumeMetadata(entry: ResumeMetadataCacheEntry | undefined) {
+  return !entry?.metadata || (entry.retryAt !== undefined && entry.retryAt <= Date.now());
+}
 
 function metadataKey(scope: string, item: WatchProgress) {
   return JSON.stringify([scope, progressType(item.type), progressId(item.id)]);
@@ -94,8 +101,13 @@ async function resolveResumeMetadata(p: WatchProgress, scope: string): Promise<T
     }
 
     const tmdbType = p.type === "series" ? "tv" : p.type;
+    const addonMovie = findRecentAddonPlayback(String(p.id), tmdbType);
+    if (!addonMovie && tmdbType === "tv" && isKitsuSeriesId(p.id)) {
+      const kitsuDisplay = await fetchKitsuResumeMetadata(p.id, () => getLibraryScope() === scope);
+      return { tmdbData: null, kitsuDisplay: kitsuDisplay ?? undefined };
+    }
     const rawId = /^(?:tt|tmdb:)/.test(String(p.id)) ? String(p.id) : `tmdb:${p.id}`;
-    const movie = findRecentAddonPlayback(String(p.id), tmdbType) ?? await resolveStremioIdToMovie(rawId, tmdbType);
+    const movie = addonMovie ?? await resolveStremioIdToMovie(rawId, tmdbType);
     const resVal = { tmdbData: movie, tmdbId: movie?.addon?.tmdbId ?? (typeof movie?.id === "number" ? movie.id : undefined) };
     return resVal;
   } catch {
@@ -105,10 +117,11 @@ async function resolveResumeMetadata(p: WatchProgress, scope: string): Promise<T
 
 function loadResumeMetadata(key: string, item: WatchProgress, scope: string) {
   const cached = tmdbResolutionCache.get(key);
-  if (cached) return cached.request;
-  const entry: { metadata?: TmdbResolutionEntry; request: Promise<void> } = {
+  if (cached && (!cached.metadata || !needsResumeMetadata(cached))) return cached.request;
+  const entry: ResumeMetadataCacheEntry = {
     request: resolveResumeMetadata(item, scope).then((metadata) => {
       entry.metadata = metadata;
+      if (isKitsuSeriesId(item.id) && !metadata.kitsuDisplay && !metadata.tmdbData) entry.retryAt = Date.now() + 60_000;
       if (tmdbResolutionCache.size > 256) {
         for (const [oldKey, old] of tmdbResolutionCache) {
           if (!old.metadata || oldKey === key) continue;
@@ -161,7 +174,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
       const local = getWatchProgress().filter((item) => settings.localWatchHistoryEnabled || !item.id.startsWith("local_"));
       const cloud: WatchProgress[] = getCloudWatchProgress().map((row) => ({
         id: String(row.content_id), type: row.content_type, title: "Stream", poster: "",
-        season: row.season ?? undefined, episode: row.episode ?? undefined,
+        season: row.season ?? undefined, episode: row.episode ?? undefined, videoId: row.video_id ?? undefined,
         currentTime: row.position / 1000, duration: row.duration / 1000, updatedAt: row.last_watched,
       }));
       const watched = getWatchedRows();
@@ -215,7 +228,7 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
       const missing = new Map<string, WatchProgress>();
       for (const item of progress) {
         const key = metadataKey(scope, item);
-        if (!tmdbResolutionCache.get(key)?.metadata && !missing.has(key)) missing.set(key, item);
+        if (needsResumeMetadata(tmdbResolutionCache.get(key)) && !missing.has(key)) missing.set(key, item);
       }
       const lookups = [...missing];
       void (async () => {
@@ -385,16 +398,19 @@ export default function ContinueWatchingRow({ first: _unused }: { first?: boolea
           >
             {enrichedItems.map((item) => {
               const data = item.tmdbData;
-              const imgSrc = metadataImage(data?.backdrop_path || data?.poster_path || item.poster, TMDB_IMAGE_W500);
+              const kitsuEpisodes = item.kitsuDisplay?.episodes ?? (isKitsuSeriesId(item.id) ? data?.addon?.episodes : undefined);
+              const episode = kitsuEpisodes && selectKitsuResumeEpisode(kitsuEpisodes, item.videoId, item.season, item.episode);
+              const imgSrc = metadataImage(episode?.thumbnail, TMDB_IMAGE_W500) ??
+                metadataImage(item.kitsuDisplay?.artwork || data?.backdrop_path || data?.poster_path || item.poster, TMDB_IMAGE_W500);
 
               const isTorbox = String(item.id).startsWith("torbox_");
               const title_ = isTorbox
                 ? (item.title !== "Stream" ? item.title : "TorBox Media")
-                : (data?.title || data?.name || (item.title !== "Stream" ? item.title : "Resume Playback"));
-              const rawYear = extractYear(data?.release_date || data?.first_air_date);
+                : (item.kitsuDisplay?.title || data?.title || data?.name || (item.title !== "Stream" ? item.title : "Resume Playback"));
+              const rawYear = item.kitsuDisplay?.year || extractYear(data?.release_date || data?.first_air_date);
               const episodeBadge = item.season && item.episode ? `S${item.season} E${item.episode}` : "";
               const subtitle =
-                [episodeBadge, rawYear].filter(Boolean).join(" · ") ||
+                [episodeBadge, episode?.title || rawYear].filter(Boolean).join(" · ") ||
                 (isTorbox ? "TorBox Cloud" : "");
               const percent = item.duration > 0 ? (item.currentTime / item.duration) * 100 : 0;
 
