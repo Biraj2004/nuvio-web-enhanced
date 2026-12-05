@@ -11,6 +11,7 @@ DEFAULT_OUT_DIR = os.path.join(REPO_ROOT, "releases")
 INCLUDED_FILES = [
     "manifest.json",
     "rules.json",
+    "status.js",
     "icons/icon16.png",
     "icons/icon32.png",
     "icons/icon48.png",

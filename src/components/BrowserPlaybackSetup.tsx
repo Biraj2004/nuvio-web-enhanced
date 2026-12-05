@@ -4,7 +4,9 @@ import { useState, useSyncExternalStore } from "react";
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { corsSetupPath } from "@/lib/extensionCatalog";
+import { isDesktopChromium } from "@/lib/extensionDetection";
 import { readBrowserPreference, writeBrowserPreference } from "@/lib/playbackSettings";
+import { useCorsExtensionVersion } from "@/lib/useCorsExtensionVersion";
 
 const dismissalKey = "nuvio_browser_playback_setup_dismissed";
 
@@ -14,8 +16,7 @@ function subscribe(onChange: () => void) {
 }
 
 function shouldShowReminder() {
-  const agent = navigator.userAgent;
-  return /Chrom(?:e|ium)\//i.test(agent) && !/Android|Mobile/i.test(agent)
+  return isDesktopChromium(navigator.userAgent)
     && readBrowserPreference(dismissalKey) !== "1";
 }
 
@@ -26,7 +27,8 @@ function getServerSnapshot() {
 export default function BrowserPlaybackSetup() {
   const showReminder = useSyncExternalStore(subscribe, shouldShowReminder, getServerSnapshot);
   const [dismissed, setDismissed] = useState(false);
-  if (!showReminder || dismissed) return null;
+  const corsVersion = useCorsExtensionVersion(showReminder && !dismissed);
+  if (!showReminder || dismissed || corsVersion !== null) return null;
 
   return (
     <aside aria-labelledby="browser-playback-setup-title" className="mb-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-2xl border border-(--nuvio-focus)/25 bg-(--nuvio-bg-card) px-4 py-3 xl:grid-cols-[auto_minmax(0,1fr)_auto] xl:gap-x-4">

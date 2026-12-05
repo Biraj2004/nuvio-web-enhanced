@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { knownReleases, normalizeExtensionVersion, selectPublishedRelease } from "../src/lib/extensionCatalog.ts";
-import { canCheckMpvBridge, checkMpvBridge, mpvBridgeOrigin } from "../src/lib/extensionDetection.ts";
+import { canCheckCorsExtension, canCheckMpvBridge, checkCorsExtension, checkMpvBridge, mpvBridgeOrigin } from "../src/lib/extensionDetection.ts";
 
 const release = (tag, names, flags = {}) => ({
   tag_name: tag, draft: false, prerelease: false, assets: names.map((name) => ({ name })), ...flags,
@@ -42,6 +44,51 @@ test("search and MPV build links choose the correct separately packaged targets"
 test("extension release versions are normalized and validated", () => {
   assert.equal(normalizeExtensionVersion(" v1.10.0 "), "1.10.0");
   assert.equal(normalizeExtensionVersion("v1.0-beta"), undefined);
+});
+
+test("the CORS status script confirms its version only for a same-page request", async (t) => {
+  const userAgent = "Mozilla/5.0 (Windows NT 10.0) Chrome/120.0.0.0";
+  const origin = "http://localhost:3000";
+  assert.equal(canCheckCorsExtension("https://another.example", userAgent), false);
+  assert.equal(canCheckCorsExtension(origin, `${userAgent} Mobile`), false);
+  t.mock.getter(globalThis, "navigator", () => ({ userAgent }));
+
+  const page = new EventTarget();
+  page.location = { origin };
+  page.setTimeout = setTimeout;
+  page.clearTimeout = clearTimeout;
+  const messages = [];
+  const dispatch = (data, eventOrigin, source = page) => {
+    const event = new MessageEvent("message", { origin: eventOrigin, data });
+    Object.defineProperty(event, "source", { value: source });
+    page.dispatchEvent(event);
+  };
+  page.postMessage = (data, target) => {
+    assert.equal(target, origin);
+    messages.push(data);
+    queueMicrotask(() => dispatch(data, origin));
+  };
+  const version = "1.3.0";
+  const script = readFileSync(new URL("../NuvioCorsExtension/status.js", import.meta.url), "utf8");
+  const previousWindow = globalThis.window;
+  globalThis.window = page;
+  t.after(() => { if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });
+
+  const canceled = new AbortController();
+  const unanswered = checkCorsExtension(canceled.signal);
+  canceled.abort();
+  assert.equal(await unanswered, null);
+  messages.length = 0;
+
+  runInNewContext(script, { window: page, chrome: { runtime: { getManifest: () => ({ version }) } } });
+  const probe = { type: "nuvio:cors-status-request", id: crypto.randomUUID() };
+  dispatch(probe, "https://another.example");
+  dispatch(probe, origin, {});
+  assert.equal(messages.length, 0);
+  const status = checkCorsExtension(new AbortController().signal);
+  dispatch({ type: "nuvio:cors-status-response", id: messages[0].id, version: "invalid" }, origin);
+  assert.equal(await status, version);
+  assert.deepEqual(Object.keys(messages.at(-1)).sort(), ["id", "type", "version"]);
 });
 
 test("the MPV check sends an empty URL and accepts only a matching rejection from its bridge", async (t) => {

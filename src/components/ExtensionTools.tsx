@@ -7,6 +7,7 @@ import {
   releasePages, type ExtensionId, type ExtensionReleases, type ToolRelease,
 } from "@/lib/extensionCatalog";
 import { canCheckMpvBridge, checkMpvBridge } from "@/lib/extensionDetection";
+import { useCorsExtensionVersion } from "@/lib/useCorsExtensionVersion";
 import ExternalLink from "./ExternalLink";
 
 const tools = {
@@ -55,11 +56,13 @@ function getStatus(id: ExtensionId, bridge: BridgeStatus) {
   return { label: "Unverified", connection: id === "mpv" ? "Hosted Windows check" : "Check in browser", dot: "bg-zinc-400" };
 }
 
-function ToolCard({ id, release, bridge = "unavailable" }: {
-  id: ExtensionId; release: ToolRelease; bridge?: BridgeStatus;
+function ToolCard({ id, release, bridge = "unavailable", installedVersion }: {
+  id: ExtensionId; release: ToolRelease; bridge?: BridgeStatus; installedVersion?: string;
 }) {
   const tool = tools[id];
-  const status = getStatus(id, bridge);
+  const status = installedVersion
+    ? { label: `Installed · v${installedVersion}`, connection: "Direct · Chromium", dot: "bg-emerald-400" }
+    : getStatus(id, bridge);
   const statusRow = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 px-3 py-2";
 
   return (
@@ -115,6 +118,7 @@ function getMpvBrowserSnapshot() { return canCheckMpvBridge(window.location.orig
 
 export default function ExtensionTools() {
   const mpvCheckAvailable = useSyncExternalStore(subscribeNever, getMpvBrowserSnapshot, getUnsupportedSnapshot);
+  const corsVersion = useCorsExtensionVersion();
   const [releases, setReleases] = useState(knownReleases);
   const [checkId, setCheckId] = useState(0);
   const [probe, setProbe] = useState<{ id: number; detected: boolean }>();
@@ -156,10 +160,10 @@ export default function ExtensionTools() {
           )}
         </div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {extensionIds.map((id) => <ToolCard key={id} id={id} release={releases[id]} bridge={id === "mpv" ? bridge : undefined} />)}
+          {extensionIds.map((id) => <ToolCard key={id} id={id} release={releases[id]} bridge={id === "mpv" ? bridge : undefined} installedVersion={id === "cors" ? corsVersion ?? undefined : undefined} />)}
         </div>
         <p className="mt-4 max-w-3xl text-xs leading-relaxed text-(--nuvio-text-muted)">
-          Hosted Nuvio automatically checks the Play in MPV bridge on Windows Chromium. Use your browser’s extensions manager to confirm the version, enabled state, or an installation the page can’t detect.
+          Nuvio checks compatible CORS Unlocker versions and the hosted Play in MPV bridge. After installing or updating, reload this page. Use your browser’s extensions manager to confirm any installation shown as unverified.
         </p>
       </section>
 

@@ -15,7 +15,7 @@ The CORS Unlocker supports in-browser playback. For the separate Play in MPV ext
 
 ## What It Does
 
-`Nuvio CORS Unlocker` uses Chromium's declarative `declarativeNetRequestWithHostAccess` rule engine (defined in [rules.json](rules.json)) with zero background scripts, zero content scripts, and zero credential inspection.
+`Nuvio CORS Unlocker` uses Chromium's declarative `declarativeNetRequestWithHostAccess` rule engine (defined in [rules.json](rules.json)) with no background scripts or credential inspection. The status script runs only on the supported Nuvio sites and localhost. It replies to Nuvio's installation check with the extension version and sends no data to a server.
 
 When a configured Nuvio Web origin initiates a `GET`, `HEAD`, or `OPTIONS` media/fetch request to an approved provider host, the extension adjusts only CORS and cross-origin isolation response headers in transit:
 
