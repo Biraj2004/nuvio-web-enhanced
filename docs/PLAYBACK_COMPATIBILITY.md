@@ -1,8 +1,12 @@
 # Playback compatibility
 
-The web players try direct browser playback first for ordinary HTTPS media URLs and automatically unwrap CORS-blocked or plaintext `http://` add-on URLs through [`/api/resolve`](DEPLOYMENT.md) and the same-origin [`/api/streamProxy`](DEPLOYMENT.md) relay when needed. Browser codec and container support, signed URL validity, subtitles, DRM, and provider restrictions still determine what can play. The optional [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md) extension only changes response headers for matching media requests in desktop Chromium browsers.
+The web players try direct browser playback first for ordinary HTTPS media URLs. When supported, Nuvio resolves blocked or plaintext `http://` add-on URLs through `/api/resolve` and uses the same-origin `/api/streamProxy` relay as needed. Browser codec and container support, signed URL validity, subtitles, DRM, and provider restrictions still determine what can play.
 
 Related documentation: [README](../README.md) · [Title details and episode search](TITLE_DETAILS.md) · [Deployment configuration](DEPLOYMENT.md) · [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md) · [Security Policy](../SECURITY.md)
+
+## Set up direct browser playback
+
+Install **Nuvio CORS Unlocker** on desktop Chromium for direct playback and seeking on supported media hosts. The app can still play sources that already supply compatible response headers or that work through the relay. Some sources may fail without the extension. Reload Nuvio after installation to refresh its status. **Dismiss** hides the dashboard reminder in the current browser. [Extensions page](https://nuvio-web-enhanced-rho.vercel.app/extensions#cors-unlocker) · [Install guide](../NuvioCorsExtension/README.md)
 
 ## Configure the relay
 
@@ -21,10 +25,10 @@ Related documentation: [README](../README.md) · [Title details and episode sear
 ## Direct external handoff
 
 - Select the app under **Settings → Playback → External player**. The external-player icon in Now Playing opens that selection. Nuvio saves the position, mutes the browser player, and releases its media connection before handoff.
-- With **Always Open in External Player** enabled, a new stream selection initiates one handoff. Reload or Back and Forward shows the existing external playback screen. Use **Open in external player** to retry or **Play in browser** to switch back.
+- With **Always Open in External Player** enabled, a new stream selection initiates one handoff. Reload or Back and Forward shows the existing external playback screen. Use its primary button, such as **Open in MPV**, to retry or **Play in browser** to switch back. The lower row offers the stream link and **Download .m3u** where the source supports them.
 - On Windows, set `NUVIO_NATIVE_HANDOFF=true` only on a Nuvio server bound to `127.0.0.1`. The local launcher opens installed mpv or VLC with the title, current position, and supported source headers and subtitles. It uses each player’s existing configuration. When **System Default** is selected, it opens a playlist through the Windows file association.
 - Select **mpv** explicitly to use its immediate startup window on localhost. The window can stay open even if the media fails to load. An explicit retry replaces the mpv instance that Nuvio opened for that handoff. The browser reports the launch separately from playback. [mpv window options](https://mpv.io/manual/stable/#options-force-window)
-- On hosted Nuvio in Windows, select **Copy mpv command** and run it in PowerShell, or right-click **Play in MPV link** if the Play in MPV extension is installed. For VLC, select **Download VLC playlist** and open it in VLC. A Windows handler that forwards the raw `mpv://` or `vlc://` URI to the executable can open an empty player window. [Windows localhost setup](DEPLOYMENT.md#trusted-localhost-integrations)
+- On hosted Nuvio in Windows, install MPV and set up the Play in MPV extension and its native host. Use **Open in MPV** for site handoff or right-click **Play in MPV link** and choose the extension’s command. For VLC, use **Download .m3u** and open the playlist in VLC. PotPlayer on Windows and IINA on macOS use their installed protocol handlers. [MPV setup and Windows builds](https://nuvio-web-enhanced-rho.vercel.app/extensions#mpv-setup) · [Windows localhost setup](DEPLOYMENT.md#trusted-localhost-integrations)
 - VLC and mpv choose embedded audio and subtitle tracks using their own configuration. Nuvio passes the selected external caption URL when one exists.
 - In the stream picker, click **Copy link** to copy the URL or right-click the same icon and choose **Play in MPV**. For TorBox, select **Prepare link** first. It sends the account ticket in a same-origin request body and exposes only the short-lived media URL. Sources that need request headers can use Nuvio’s external-player action.
 
@@ -33,6 +37,7 @@ Related documentation: [README](../README.md) · [Title details and episode sear
 - Open **Stats for nerds** with the info button or **I** in Now Playing or Quick Play. The panel scrolls independently of the title and playback controls. Use **Esc** or the close button to dismiss it.
 - When a Torrentio resolver returns a short provider status video instead of the title, use **Switch stream** to select another source or **Retry source** once the provider has finished preparing the file.
 - The browser failure screen offers **Retry source** and **Open in external player**. For catalog titles it also offers **Switch stream**.
+- In the stream picker, use **Reload stream add-ons** after the initial load to fetch fresh results for the selected title or episode. Repeated clicks during a reload leave the active request running.
 - Hiding or leaving the playback page releases the browser media connection. An active Picture-in-Picture session can continue while the tab is hidden. Returning to a browser playback history entry requires **Resume in browser**. An external app controls its own connection after handoff and can keep playing after the browser closes.
 - Playback settings take effect immediately in the browser. Profile preferences sync when signed in. The player engine and core source stay in the browser.
 

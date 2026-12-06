@@ -1,8 +1,9 @@
 # Nuvio CORS Unlocker
 
-`Nuvio CORS Unlocker` is an optional Manifest V3 Chromium companion extension for [Nuvio Web Enhanced](../README.md) that enables direct, zero-relay media playback in supported desktop browsers.
+Nuvio CORS Unlocker is the recommended Manifest V3 companion for direct media playback and seeking in desktop Chromium. It adjusts response headers for supported media requests. Sources with compatible headers or a working relay can still play without it. [Nuvio Web Enhanced](../README.md)
 
 - **Pre-built ZIP Releases:** [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)
+- **Download and status:** [Nuvio Extensions page](https://nuvio-web-enhanced-rho.vercel.app/extensions#cors-unlocker)
 - **Main Project Documentation:** [README.md](../README.md)
 - **Playback & Relay Architecture:** [docs/PLAYBACK_COMPATIBILITY.md](../docs/PLAYBACK_COMPATIBILITY.md)
 - **Deployment & Custom Domains:** [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md)
@@ -47,10 +48,10 @@ In-browser players in Nuvio Web (`movi-player` WASM, `shaka-player`, `hls.js`, a
 
 Download the latest release ZIP instead of checking out raw source metadata (`_metadata/` is excluded from release packages):
 
-1. Download the latest `nuvio-cors-extension-vX.Y.Z.zip` from [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases) (optionally verify with its `.sha256` file) and extract the archive into a permanent folder containing `manifest.json`, `rules.json`, and `icons/`.
+1. Use **Get CORS Unlocker** on the [Extensions page](https://nuvio-web-enhanced-rho.vercel.app/extensions#cors-unlocker) or download `nuvio-cors-extension-vX.Y.Z.zip` from [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases). You can verify it with the published `.sha256` file. Extract the ZIP into a permanent folder containing `manifest.json`, `rules.json`, `status.js`, and `icons/`.
 2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) and enable **Developer mode**.
-3. Click **Load unpacked** and select the extracted folder (or reload the existing extension entry after replacing files on an update).
-4. Open Nuvio Web and test playback on a supported source. You can return to developer or production Nuvio docs anytime via [README.md](../README.md).
+3. Click **Load unpacked** and select the extracted folder. To update an existing unpacked installation, replace the extracted files in that folder and use **Reload** on the extension’s card.
+4. Reload the Nuvio tab. The Extensions card shows **Installed · vX.Y.Z** when the status script responds. **Latest** shows the published or last known download version. If the card says **Unverified**, check that the extension is enabled and allowed on the site. Older versions without the status script can still apply media rules while showing **Unverified**. Test playback and seeking with a supported source.
 
 ---
 
@@ -61,18 +62,18 @@ By default, [manifest.json](manifest.json) and [rules.json](rules.json) authoriz
 - **Initiator Nuvio Origins:** `nuvio-web-enhanced-rho.vercel.app`, `nuvio-web.vercel.app`, `localhost`, and `127.0.0.1`
 - **Target Provider Domains:** Supported TorBox (`*.torbox.app`, `tb-cdn.*`), Real-Debrid (`*.real-debrid.com`, `*.real-debrid.net`, `*.rdeb.io`), AllDebrid (`*.alldebrid.com`), Premiumize (`*.premiumize.me`), and EnergyCDN (`*.energycdn.com`) media/ticket routes
 
-If you deploy Nuvio Web on a custom domain, add its origin pattern to `host_permissions` in [manifest.json](manifest.json) and its hostname to every `initiatorDomains` array in [rules.json](rules.json), then reload the unpacked extension. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) for deployment details.
+For a custom deployment, add the origin pattern to `host_permissions` in [manifest.json](manifest.json) and its hostname to the `initiatorDomains` arrays in [rules.json](rules.json). To display the installed version on the custom deployment, also add the pattern to `content_scripts[].matches` and allow the origin in `canCheckCorsExtension` in the [web app’s detection code](../src/lib/extensionDetection.ts). Rebuild the web app after changing the detection code. Reload the unpacked extension and the tab. [Deployment guide](../docs/DEPLOYMENT.md)
 
 ---
 
 ## Automated Releases & Packaging
 
-Code and rule changes pushed to `main` inside `NuvioCorsExtension/` (excluding documentation-only `README.md` edits and local `_metadata/`) are packaged and published automatically by [the extension release workflow](../.github/workflows/extension-release.yml):
+The [extension release workflow](../.github/workflows/extension-release.yml) runs automatically when a push to `main` changes `manifest.json`, `rules.json`, `status.js`, or a PNG in `icons/`. Documentation-only pushes leave the extension version and release unchanged. Maintainers can also run the workflow manually with the **dry_run** option to preview the package and notes before publishing.
 
 - **Tag format:** `extension-v<MAJOR>.<MINOR>.<PATCH>` (for example, `extension-v1.2.3`)
-- **Version sync (preventing local vs. GitHub drift):** Run `npm run extension:bump` before committing changes under `NuvioCorsExtension/` (or `npm run extension:check` anytime) so `manifest.json` matches the tagged GitHub release without requiring a follow-up CI version-bump commit. Enable the repository pre-push hook once with `git config core.hooksPath .githooks` to block pushing stale versions or unpulled remote release commits automatically.
-- **Auto-increment fallback:** If `manifest.json` was not bumped manually before pushing package changes, CI derives the bump from commits touching `NuvioCorsExtension/` since the previous extension release (`BREAKING CHANGE` / `!:` bumps major, `feat:` bumps minor, other changes bump patch) and pushes a release commit to `main` (run `git pull --rebase` afterward to sync locally).
-- **Release assets:** Produces `nuvio-cors-extension-v<version>.zip` containing only `manifest.json`, `rules.json`, and `icons/`, plus a `.sha256` checksum and commit-based changelog summary on [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases).
+- **Version sync:** Set the intended version in `manifest.json` when changing packaged files. Use `npm run extension:bump` to calculate a bump and `npm run extension:check` to check alignment with tags. The pre-push hook, enabled with `git config core.hooksPath .githooks`, checks the manifest and whether the branch is current.
+- **CI versioning:** When CI derives a bump, it uses commits that touched package files since the previous extension release. Breaking changes bump major, `feat:` bumps minor, and other changes bump patch. Pull with `git pull --rebase` if CI writes the version back to `main`.
+- **Release assets:** The ZIP contains the manifest, rules, status script, and PNG icons. The workflow also publishes a `.sha256` checksum and commit-based summary on the GitHub release and in the workflow run. [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases)
 
 To package a clean ZIP locally for testing:
 

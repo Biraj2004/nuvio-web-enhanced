@@ -13,7 +13,8 @@ The application uses browser storage (`IndexedDB`, `localStorage`, and `sessionS
 - **Player & App Preferences:** Selected player engine, `movi-player` core source, subtitle appearance and timing delay, playback settings, active profile state, and temporary current add-on playback context. Player navigation normally stores the source URL and provider headers in the current tab for up to 12 hours. If tab storage is unavailable, the player uses a URL fragment, which the browser does not send with the page request.
 - **Resume positions and provider connections:** Resume positions are scoped to the Nuvio account and profile. TorBox and Trakt connections are scoped to the account on this browser. See [recovery for older local data](docs/LIBRARY_SYNC.md#recovering-older-local-data).
 - **Session Control:** You can remove all locally stored data at any time by clearing site storage in your browser settings.
-- **Episode Finder:** The filter in title details uses the episodes already loaded in the open dialog. Its text is held in memory until you close the details or change seasons. The app does not send this filter to a provider or analytics service. See [episode search](docs/TITLE_DETAILS.md).
+- **Episode Finder:** Number jumps and title filters use episodes already loaded in the open dialog. The query stays in memory until you close the details or change seasons. Nuvio sends no episode query to a provider or analytics service. [Episode search](docs/TITLE_DETAILS.md)
+- **Playback setup reminder:** Dismissing the CORS Unlocker reminder stores a browser preference.
 
 ## 2. Account & Sync Data (Optional Supabase Backend)
 
@@ -43,7 +44,7 @@ Each external provider operates under its own privacy policy. Review those polic
 
 ## 6. Chromium Companion Extension (`NuvioCorsExtension`)
 
-The optional `NuvioCorsExtension` modifies CORS response headers locally in your Chromium browser for supported media domains. It does not handle account sign-in, collect browsing history, or transmit telemetry to external servers.
+Nuvio CORS Unlocker modifies response headers locally in Chromium for supported media hosts. On supported Nuvio origins, the extension can reply to an in-page installation check with its version. It handles no account sign-in, browsing history, or extension telemetry. Separately, the Extensions page asks Nuvio’s server for public GitHub release metadata to show available downloads. [Extension documentation](NuvioCorsExtension/README.md)
 
 ## 7. Your Choices
 

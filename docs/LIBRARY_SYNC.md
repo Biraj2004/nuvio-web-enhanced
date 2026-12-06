@@ -16,13 +16,22 @@ Use Supabase row policies keyed to the authenticated owner and enforce the deplo
 - **On this device** indicates a guest save. **Pending sync** means a write awaits acknowledgement. **Saved locally · Retry sync** means that a pending operation failed. **Sync unavailable** means the cloud read failed. If a retry fails, check connectivity, account session, and the selected Nuvio profile.
 - Backup restore adds library data locally. New saves made while signed in sync automatically. **Sync** lets you refresh the cloud list or retry a failed operation.
 
+## Profiles
+
+Use the sidebar’s profile menu to switch profiles or open **Manage profiles**. On phones, open **More** to reach profile management. Secondary profile cards have a delete button. Deletion uses a two-step confirmation and removes the selected profile and its saved data. The primary profile is protected from deletion.
+
+## Continue Watching
+
+- Select a card to resume from its saved position. Use the **View details** info button at top left to open the title without starting playback.
+- For synced Kitsu progress, compatible enabled add-ons can supply the series title, episode title, and thumbnail. Nuvio matches the stored episode by its provider video ID or episode coordinates. If episode artwork is missing, the card can use series artwork or a placeholder.
+- To clear saved resume positions for a title, select its × and choose **Clear progress**. The card groups matching movie or series positions, including older episodes represented by the same series card. The success message clears after a few seconds. Saved library items and watched history are independent of this action.
+- The browser records the removal for the active profile before refreshing the row. Guests clear progress on this device. For signed-in profiles, an offline removal stays queued and retries on reconnect or when choosing **Retry sync**. Cloud cleanup uses the progress keys visible to the profile and leaves newer playback and ambiguous keys in place. The browser keeps the removal cutoff so an older cached row cannot reappear.
+
 ## Watched status
 
 - The tick in Details and on saved cards uses a separate watched-history record. Unmarking takes confirmation and leaves saved titles intact.
 - A series tick applies to regular episodes with an air date through today. Future episodes, undated episodes, and specials stay outside the bulk action. The series shows partial progress when only some aired episodes are watched.
 - Manual marks hide older resume positions in Nuvio Web and preserve them for unmarking. Newer playback can appear in Continue Watching. Existing automatic playback completion still clears its own resume position.
-- To clear saved resume positions for a title, select its × in Continue Watching and choose **Clear progress**. The card groups matching movie or series positions, including older episodes represented by the same series card. Saved library items and watched history are independent of this action.
-- The browser records the removal for the active profile before refreshing the row. Guests clear progress on this device. For signed-in profiles, an offline removal stays queued and retries on reconnect or when choosing **Retry sync**. Cloud cleanup uses the progress keys visible to the profile and leaves newer playback and ambiguous keys in place. The browser keeps the removal cutoff so an older cached row cannot reappear.
 - Signed-in edits are queued per account and profile. Cloud writes require the profile-scoped watched-history protocol with a delta cursor, paginated reads, merge-only pushes, and exact-key deletes. The web app retains pending edits when that protocol is unavailable. Guest marks stay on the device, and native clients using another history provider may display different status.
 - To check a sync deployment, use a disposable title on the same account and profile in independent browser sessions and Nuvio Android. Save in one client, refresh in the other, remove from the second client, and verify the first client after refresh. Check a second profile, an empty library, and an offline/reconnect cycle. Record the exact Android version and any Trakt override.
 

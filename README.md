@@ -23,6 +23,8 @@
   &nbsp;&middot;&nbsp;
   <a href="#features">Features</a>
   &nbsp;&middot;&nbsp;
+  <a href="#extensions-and-mpv-setup">Extensions &amp; MPV Setup</a>
+  &nbsp;&middot;&nbsp;
   <a href="#quick-start">Quick Start</a>
   &nbsp;&middot;&nbsp;
   <a href="#deployment">Deployment</a>
@@ -64,15 +66,30 @@
 
 ## Features
 
-- **Artwork-Led Discovery & Search:** Browse curated dashboards, collections, TMDB/Cinemeta/MDBList metadata, and optional parental guide or IMDb rating integrations.
-- **Episode Finder:** Tell movies and series apart at a glance. In series details, filter a season by episode number or title and browse long seasons in batches. [Episode search guide](docs/TITLE_DETAILS.md)
-- **Progressive Add-on Stream Picker:** Queries enabled add-ons in your active profile's saved order, reserves source filter positions immediately, and streams results as providers respond.
+- **Artwork-Led Discovery & Search:** Browse profile catalogs and collections. Search shows each catalog as it responds, so you can open results while slower add-ons are still loading.
+- **Title Details & Episode Finder:** See available age ratings, runtimes, and up to seven cast members. Jump to an exact episode number with surrounding episodes still visible, or filter by title. [Title details guide](docs/TITLE_DETAILS.md)
+- **Continue Watching:** Resume at the saved position, open the title details with the info button, or clear progress after confirmation. The web app can recover episode titles and thumbnails for synced Kitsu progress from compatible add-ons. [Profile and progress guide](docs/LIBRARY_SYNC.md#continue-watching)
+- **Progressive Add-on Stream Picker:** See stream results as providers respond, in the active profile’s saved add-on order. Use **Reload stream add-ons** to retry after the first load completes.
 - **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
-- **External Player Handoff:** Saves the playback position and releases the browser stream before handing it off. Windows opens mpv or VLC directly through the opt-in localhost launcher. The hosted app offers a copyable mpv command, the Play in MPV context-menu link, or a VLC playlist. [External player setup](docs/PLAYBACK_COMPATIBILITY.md#direct-external-handoff)
+- **External Player Handoff:** Saves playback position and releases the browser stream before opening your chosen player. Use **Open in MPV** with the Play in MPV bridge on hosted Windows, or the opt-in Windows localhost launcher for mpv and VLC. **Play in browser** and **Download .m3u** remain available from the playback card. [External player setup](docs/PLAYBACK_COMPATIBILITY.md#direct-external-handoff)
 - **Offline-First Library Sync:** Writes library updates immediately to browser `IndexedDB` (`dexie`) per account/profile and queues signed-in edits for transactional Supabase sync; TorBox Cloud files are browsed separately.
-- **Media relay and CORS companion:** The [media resolver](docs/PLAYBACK_COMPATIBILITY.md) unwraps add-on redirects to HTTPS. The relay validates upstream destinations, preserves byte-range streaming, filters active content, and uses encrypted browser-bound tickets when a TorBox link embeds an account token. The optional [Nuvio CORS Unlocker](NuvioCorsExtension/README.md) supports direct CDN playback on desktop Chromium. Download it from [GitHub Releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases).
+- **Media Relay & CORS Unlocker:** CORS Unlocker is the recommended setup for direct playback and seeking on supported desktop Chromium sources. Nuvio can use its same-origin relay where supported, including encrypted browser-bound tickets for TorBox links with an account token. [Playback guide](docs/PLAYBACK_COMPATIBILITY.md)
 - **Isolated scraper runtime:** Installed scraper code and settings layouts run in a browser sandbox. See the [security policy](SECURITY.md) and [local compatibility setup](docs/DEPLOYMENT.md#trusted-localhost-integrations).
 - **Optional Trakt OAuth Integration:** Server-side OAuth code exchange via `/api/trakt/oauth` keeping `TRAKT_CLIENT_SECRET` out of browser bundles.
+
+---
+
+## Extensions and MPV setup
+
+Open **Extensions** in Nuvio for browser-specific downloads, setup instructions, and status. On phones, look under **More**. [Open Extensions](https://nuvio-web-enhanced-rho.vercel.app/extensions)
+
+| Tool | When to use it |
+| --- | --- |
+| **Nuvio CORS Unlocker** | Install first for direct playback and seeking on supported desktop Chromium sources. [Download releases](https://github.com/Biraj2004/nuvio-web-enhanced/releases) · [Install and troubleshoot](NuvioCorsExtension/README.md) |
+| **Play in MPV** | Use for external playback from Nuvio on Windows with Chrome, Brave, or Edge. MPV is the recommended option for the widest playback compatibility. [Extension releases](https://github.com/Biraj2004/biraj-mpv-conf/releases) · [MPV Windows builds](https://github.com/zhongfly/mpv-winbuild/releases) · [Biraj’s MPV configuration](https://biraj2004.github.io/biraj-mpv-conf/) |
+| **Nuvio for Google Search** | Adds an optional **Watch on Nuvio** shortcut to supported movie and series results on Google, DuckDuckGo, and Brave Search. [Chromium and Firefox releases](https://github.com/Biraj2004/nuvio-google-search/releases) |
+
+The Extensions page shows the installed CORS Unlocker version when its status script responds. The hosted Windows check can confirm that the Play in MPV bridge responds. For any extension shown as **Unverified**, check your browser’s extensions manager. **Latest** refers to the published release version or the last known download if the release lookup is unavailable.
 
 ---
 
@@ -113,7 +130,7 @@ On Windows PowerShell:
 Copy-Item .env.example .env.local
 ```
 
-Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local` for account features. Fill in the server-only `TMDB_API_KEY` and optional `MDBLIST_API_KEY` to enable their metadata features, then open [http://localhost:3000](http://localhost:3000).
+Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local` for account features. Fill in the server-only `TMDB_API_KEY` and optional `MDBLIST_API_KEY` to enable their metadata features, then open [localhost:3000](http://localhost:3000). Choose **Launch Dashboard** when signed in or **Launch as Guest** to browse without an account.
 
 - Use **Search** to find titles, **Play** to resolve streams, and **Quick Play** to test a direct URL or local media file.
 - For optional Windows native handoff (`NUVIO_NATIVE_HANDOFF=true`) or legacy localhost compatibility routes (`NUVIO_LOCAL_COMPATIBILITY=true`), bind the dev server to loopback (`127.0.0.1`) only. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
@@ -159,8 +176,8 @@ Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.m
 | `src/lib/` | Supabase, TMDB, Trakt, TorBox, sync queue, relay policy, and playback logic |
 | `public/` | Static icons, `coi-serviceworker.js`, and local `element.js` player bundle |
 | `patches/` | Compatibility patches applied by `patch-playsvideo.js` on install |
-| `NuvioCorsExtension/` | Optional Manifest V3 Chromium CORS extension source |
-| `docs/` | Deployment, library sync, and playback compatibility guides |
+| `NuvioCorsExtension/` | Manifest V3 Chromium CORS companion and install guide |
+| `docs/` | Deployment, library sync, title details, and playback compatibility guides |
 | `tests/` | Automated Node test suite (`tests/*.test.mjs`) |
 | `licenses/` | Upstream third-party license texts |
 
@@ -173,7 +190,7 @@ Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.m
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Environment variables, Vercel deployment, and localhost integrations |
 | [docs/LIBRARY_SYNC.md](docs/LIBRARY_SYNC.md) | IndexedDB snapshots, sync queue, and Supabase RLS requirements |
 | [docs/PLAYBACK_COMPATIBILITY.md](docs/PLAYBACK_COMPATIBILITY.md) | Media relay policy, external player handoff, and browser matrix |
-| [docs/TITLE_DETAILS.md](docs/TITLE_DETAILS.md) | Movie and Series labels, season selection, episode search, and incremental rendering |
+| [docs/TITLE_DETAILS.md](docs/TITLE_DETAILS.md) | Metadata sources, cast, season and arc selection, and episode navigation |
 | [DESIGN.md](DESIGN.md) | Visual tokens, responsive navigation, accessibility, and diagnostics specs |
 | [NuvioCorsExtension/README.md](NuvioCorsExtension/README.md) | Why direct streams fail without CORS headers, cross-OS/Safari relay fallback, extension install, and ZIP release guide |
 | [LICENSE](LICENSE) | Project MIT License |
@@ -186,6 +203,6 @@ Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.m
 
 ## Credits & License
 
-- Maintained by [Biraj2004](https://github.com/Biraj2004) and [anilabhadatta](https://github.com/anilabhadatta).
-- Inspired by the [NuvioMobile](https://github.com/NuvioMedia/NuvioMobile) project.
+- Nuvio Web Enhanced builds on the public work of the original Nuvio Web developers and contributors and is part of the wider [Nuvio ecosystem](https://github.com/NuvioMedia/NuvioMobile).
+- Maintained by [Biraj2004](https://github.com/Biraj2004) and [anilabhadatta](https://github.com/anilabhadatta). Biraj’s contributions include refinements to the web interface, MPV playback integration, and the Watch on Nuvio shortcut. [Biraj’s portfolio](https://iambiraj.vercel.app/)
 - Original repository source is licensed under the [MIT License](LICENSE). Bundled and patched third-party materials remain governed by their respective licenses as detailed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [licenses/](licenses/).

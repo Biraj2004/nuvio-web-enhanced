@@ -11,8 +11,8 @@ Related guides: [README](../README.md) · [Title details and episode search](TIT
 | `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The compatible Nuvio Supabase instance and its publishable or anon key. Never use a service-role key here. |
 | `TMDB_API_KEY` | Server-only key for TMDB lookups, built-in catalogs, and the manual Library title lookup. |
 | `MDBLIST_API_KEY` | Optional server-only key for external ratings in title details. |
-| `NEXT_PUBLIC_TMDB_ENRICH_ADDON_ARTWORK`, `NEXT_PUBLIC_TMDB_ENRICH_ADDON_EPISODES`, `NEXT_PUBLIC_TMDB_ENRICH_ADDON_SEASON_POSTERS` | Default `false` for add-on titles. TMDB-native titles use their existing metadata. |
-| `NEXT_PUBLIC_SIGNED_IN_ADDON_ONLY_SEARCH` | Default `true`. Signed-in Search uses enabled profile add-ons. Existing typo suggestions are used as alternate query text. |
+| `NEXT_PUBLIC_TMDB_ENRICH_ADDON_ARTWORK`, `NEXT_PUBLIC_TMDB_ENRICH_ADDON_EPISODES`, `NEXT_PUBLIC_TMDB_ENRICH_ADDON_SEASON_POSTERS` | Default `false`. The flags control artwork, episode roster, and season posters independently for matched add-on titles. Catalog-only add-ons with a TMDB match can use TMDB episodes when they have no metadata endpoint. |
+| `NEXT_PUBLIC_SIGNED_IN_ADDON_ONLY_SEARCH` | Default `true`. Signed-in Search uses enabled profile add-ons and displays each catalog as it responds. The search can retry with alternate text when exact results are unavailable. |
 | `NEXT_PUBLIC_SITE_URL` | The canonical public origin used in page metadata. |
 | `NEXT_PUBLIC_TRAKT_CLIENT_ID`, `NEXT_PUBLIC_TRAKT_REDIRECT_URI`, and `TRAKT_CLIENT_SECRET` | Optional Trakt OAuth. Register the exact `/trakt/callback` URL. Keep the secret server-side. |
 | `NEXT_PUBLIC_STREAM_PROXY` | Browser media relay. Defaults to `true` and uses the built-in provider allowlist. |
@@ -48,7 +48,7 @@ Set the production variables before building. Use HTTPS in production. A static 
    - Keep `NEXT_PUBLIC_STREAM_PROXY=true` to use the relay. If an extra CDN is needed, add its hostname to `NUVIO_MEDIA_HOSTS` as **Config**. Vercel function execution and transfer limits apply to relayed streams. [Built-in hosts and playback paths](PLAYBACK_COMPATIBILITY.md#configure-the-relay)
    - Keep `NUVIO_NATIVE_HANDOFF=false` and `NUVIO_LOCAL_COMPATIBILITY=false` (or unset) on Vercel.
 3. `NEXT_PUBLIC_SITE_URL` is optional on Vercel: when unset, metadata automatically resolves from `VERCEL_PROJECT_PRODUCTION_URL` or `VERCEL_URL`.
-4. If using the optional `NuvioCorsExtension` on a custom Vercel domain, add that domain to `host_permissions` in [`NuvioCorsExtension/manifest.json`](../NuvioCorsExtension/manifest.json) and `initiatorDomains` in [`NuvioCorsExtension/rules.json`](../NuvioCorsExtension/rules.json), then follow the install guide in [Nuvio CORS Unlocker](../NuvioCorsExtension/README.md).
+4. To use CORS Unlocker on a custom domain, configure the extension to match the origin and reload the unpacked copy. To show the installed version on your deployment’s Extensions page, also allow the origin in the web app’s status check. [Custom domain instructions](../NuvioCorsExtension/README.md#supported-domains--self-hosting)
 
 ## Trusted localhost integrations
 
