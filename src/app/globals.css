@@ -45,19 +45,6 @@
   --type-surface: var(--nuvio-type-series-bg);
 }
 
-@media (width < 40rem), (height < 28rem) {
-  .nuvio-title-actions:has([data-details-scroll-top])::before {
-    content: "";
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline: 0;
-    height: 3.75rem;
-    background: var(--nuvio-bg-card);
-    border-bottom: 1px solid rgb(255 255 255 / 10%);
-    pointer-events: auto;
-  }
-}
-
 .nuvio-watched-button {
   --watched-ink: var(--nuvio-on-warm);
   --watched-highlight: var(--nuvio-focus);
@@ -174,6 +161,30 @@
 .nuvio-dialog-height {
   max-height: calc(100vh - var(--nuvio-dialog-top) - var(--nuvio-dialog-bottom));
   max-height: calc(100dvh - var(--nuvio-dialog-top) - var(--nuvio-dialog-bottom));
+}
+
+.nuvio-dialog-height[data-returning-to-top] { overflow-anchor: none; }
+
+@media (width >= 64rem) {
+  .nuvio-episode-finder {
+    top: 0;
+    padding-block-start: 0.75rem;
+  }
+
+  .nuvio-episode-finder[data-pinned] {
+    --nuvio-finder-actions: 7rem;
+    z-index: 50;
+    margin-inline-end: var(--nuvio-finder-actions);
+  }
+
+  .nuvio-episode-finder[data-pinned]::after {
+    content: "";
+    position: absolute;
+    inset-block: 4rem 0;
+    inset-inline-start: 100%;
+    width: var(--nuvio-finder-actions);
+    background: var(--nuvio-bg-card);
+  }
 }
 
 @media (min-width: 1280px) and (min-height: 34rem) {

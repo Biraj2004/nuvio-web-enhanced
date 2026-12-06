@@ -4,6 +4,7 @@ import { createEpisodeSearchIndex, EPISODE_SEARCH_LIMIT, parseEpisodeNumberQuery
 import { metadataImage } from "@/lib/addonMetadata";
 
 const EPISODES_PER_BATCH = 16;
+const EPISODES_BEFORE_JUMP = 2;
 const initialRange = { start: 0, end: EPISODES_PER_BATCH };
 
 export interface EpisodeListItem {
@@ -29,13 +30,15 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
   const [query, setQuery] = useState("");
   const [range, setRange] = useState(initialRange);
   const [jump, setJump] = useState<{ id: EpisodeListItem["id"]; number: number } | null>(null);
+  const [finderPinned, setFinderPinned] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const finder = useRef<HTMLDivElement>(null);
+  const finderStart = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const earlier = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const selectedRow = useRef<HTMLLIElement>(null);
-  const prependAnchor = useRef<{ element: Element; top: number; restoreFocus: boolean } | null>(null);
+  const prependAnchor = useRef<{ element: Element; top: number; startedAtTop: boolean; restoreFocus: boolean } | null>(null);
   const index = useMemo(() => createEpisodeSearchIndex(episodes), [episodes]);
   const numberQuery = parseEpisodeNumberQuery(query);
   const filtering = Boolean(query.trim() && !numberQuery);
@@ -55,7 +58,8 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
   function jumpToEpisode() {
     if (targetIndex < 0) return;
     const target = episodes[targetIndex];
-    setRange((current) => targetIndex >= current.start && targetIndex < current.end ? current : {
+    const contextStart = Math.max(0, targetIndex - EPISODES_BEFORE_JUMP);
+    setRange((current) => contextStart >= current.start && targetIndex < current.end ? current : {
       start: Math.max(0, targetIndex - EPISODES_PER_BATCH),
       end: targetIndex + EPISODES_PER_BATCH + 1,
     });
@@ -66,16 +70,75 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
     const row = selectedRow.current;
     const root = scrollRoot.current;
     if (!jump || !row || !root) return;
-    const inset = (Number.parseFloat(getComputedStyle(root).scrollPaddingTop) || 0) + (finder.current?.offsetHeight ?? 0);
-    const top = root.scrollTop + row.getBoundingClientRect().top - root.getBoundingClientRect().top - root.clientTop - inset;
+    const finderPanel = finder.current;
+    const inset = finderPanel ? (Number.parseFloat(getComputedStyle(finderPanel).top) || 0) + finderPanel.offsetHeight : 0;
+    const availableHeight = root.clientHeight - inset;
+    const rowBounds = row.getBoundingClientRect();
+    let landingTop = rowBounds.top;
+    let previous = row.previousElementSibling;
+    for (let count = 0; count < EPISODES_BEFORE_JUMP && previous; count += 1) {
+      const previousTop = previous.getBoundingClientRect().top;
+      if (rowBounds.bottom - previousTop > availableHeight) break;
+      landingTop = previousTop;
+      previous = previous.previousElementSibling;
+    }
+    const top = root.scrollTop + landingTop - root.getBoundingClientRect().top - root.clientTop - inset;
     root.scrollTo({ top, behavior: "instant" });
-    row.focus({ preventScroll: true });
+    row.querySelector("button")?.focus({ preventScroll: true });
   }, [jump, scrollRoot]);
 
-  const expandEarlier = useCallback((restoreFocus = false) => {
+  useEffect(() => {
+    const root = scrollRoot.current;
+    if (!root || (!range.start && !jump)) return;
+
+    function resetAtTop() {
+      if (!root || root.scrollTop > 0) return;
+      prependAnchor.current = null;
+      if (range.start) {
+        if (selectedRow.current?.contains(document.activeElement)) root.focus({ preventScroll: true });
+        setRange(initialRange);
+      }
+      setJump(null);
+    }
+
+    root.addEventListener("scroll", resetAtTop, { passive: true });
+    return () => root.removeEventListener("scroll", resetAtTop);
+  }, [jump, range.start, scrollRoot]);
+
+  useEffect(() => {
+    const root = scrollRoot.current;
+    const start = finderStart.current;
+    if (!root || !start) return;
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    let frame = 0;
+    let pinned = false;
+    const update = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const next = desktop.matches && start.getBoundingClientRect().bottom <= root.getBoundingClientRect().top + root.clientTop + 0.5;
+        if (next === pinned) return;
+        pinned = next;
+        setFinderPinned(next);
+      });
+    };
+    root.addEventListener("scroll", update, { passive: true });
+    desktop.addEventListener("change", update);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(root);
+    update();
+    return () => {
+      cancelAnimationFrame(frame);
+      root.removeEventListener("scroll", update);
+      desktop.removeEventListener("change", update);
+      observer?.disconnect();
+    };
+  }, [scrollRoot]);
+
+  const expandEarlier = useCallback((root: HTMLDivElement | null, restoreFocus = false) => {
     const element = list.current?.firstElementChild;
-    if (!element || !range.start || prependAnchor.current) return;
-    prependAnchor.current = { element, top: element.getBoundingClientRect().top, restoreFocus };
+    if (!element || !root || !range.start || prependAnchor.current) return;
+    prependAnchor.current = { element, top: element.getBoundingClientRect().top, startedAtTop: root.scrollTop === 0, restoreFocus };
     setRange((current) => ({ ...current, start: Math.max(0, current.start - EPISODES_PER_BATCH) }));
   }, [range.start]);
 
@@ -84,7 +147,9 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
     const root = scrollRoot.current;
     prependAnchor.current = null;
     if (!anchor?.element.isConnected || !root) return;
-    root.scrollBy({ top: anchor.element.getBoundingClientRect().top - anchor.top, behavior: "instant" });
+    if (!anchor.startedAtTop && root.scrollTop > 0 && !root.hasAttribute("data-returning-to-top")) {
+      root.scrollBy({ top: anchor.element.getBoundingClientRect().top - anchor.top, behavior: "instant" });
+    }
     if (anchor.restoreFocus) anchor.element.querySelector("button")?.focus({ preventScroll: true });
   }, [range.start, scrollRoot]);
 
@@ -98,8 +163,9 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
+        if (entry.target === before && (root.scrollTop === 0 || root.hasAttribute("data-returning-to-top"))) continue;
         observer.unobserve(entry.target);
-        if (entry.target === before) expandEarlier();
+        if (entry.target === before) expandEarlier(root);
         else setRange((current) => ({ ...current, end: current.end + EPISODES_PER_BATCH }));
       }
     }, { root, rootMargin: "120px 0px" });
@@ -110,7 +176,8 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
 
   return (
     <>
-      <div ref={finder} className="sticky top-16 z-20 bg-(--nuvio-bg-card) pb-2 pt-1">
+      <div ref={finderStart} aria-hidden="true" className="h-px" />
+      <div ref={finder} data-pinned={finderPinned || undefined} className="nuvio-episode-finder sticky top-16 z-20 bg-(--nuvio-bg-card) pb-2 pt-1">
         <div role="search" aria-label="Episode finder" className="relative mb-2 min-w-0">
           <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-(--nuvio-text-muted)" />
           <input
@@ -159,7 +226,7 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
         </p>
       </div>
       {hasEarlier && (
-        <button ref={earlier} type="button" onClick={(event) => expandEarlier(event.detail === 0)}
+        <button ref={earlier} type="button" onClick={(event) => expandEarlier(scrollRoot.current, event.detail === 0)}
           className="mb-3 min-h-11 w-full rounded-xl border border-white/15 bg-(--nuvio-bg-elevated) px-4 text-sm font-semibold text-(--nuvio-text) hover:bg-white/10">
           Load earlier episodes
         </button>
@@ -170,12 +237,19 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
             const thumbnail = metadataImage(episode.still_path, imageBase);
             const highlighted = episode.id === jump?.id;
             return (
-              <li key={episode.id} ref={highlighted ? selectedRow : undefined} tabIndex={highlighted ? -1 : undefined}>
+              <li
+                key={episode.id}
+                ref={highlighted ? selectedRow : undefined}
+                className={highlighted ? "rounded-xl bg-(--nuvio-focus)/10 ring-1 ring-inset ring-(--nuvio-focus)/50 has-[:focus-visible]:ring-0" : undefined}
+              >
                 <button
                   type="button"
                   aria-label={`Play episode ${episode.episode_number}, ${episode.name}`}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && event.repeat) event.preventDefault();
+                  }}
                   onClick={() => onPlay(episode.episode_number, episode.season_number)}
-                  className={`group flex min-h-11 w-full min-w-0 items-start gap-2.5 rounded-xl p-2 text-start hover:bg-white/5 focus-visible:bg-white/5 sm:gap-4 sm:p-3 ${highlighted ? "bg-(--nuvio-focus)/10 ring-1 ring-inset ring-(--nuvio-focus)/50" : ""}`}
+                  className="group flex min-h-11 w-full min-w-0 items-start gap-2.5 rounded-xl p-2 text-start hover:bg-white/5 focus-visible:bg-white/5 sm:gap-4 sm:p-3"
                 >
                   <span className="relative grid aspect-video w-20 shrink-0 place-items-center overflow-hidden rounded-lg bg-(--nuvio-bg-elevated) sm:w-32">
                     {thumbnail ? (

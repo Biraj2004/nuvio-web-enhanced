@@ -48,7 +48,7 @@ When changing a color role, update its token and this guide together. Record the
 - Keep a visible focus ring. Dialogs have a named panel, focus containment, Escape handling, and return focus to their trigger. Prefer a 44 px hit area for primary touch controls.
 - Show loading, empty, and error states in the affected area. In Library, describe where a save lives and whether it has been acknowledged. Keep TorBox Cloud a separate tab.
 - In title details, use a full-width episode search field below the Episodes heading and season control. Keep the field, clear button, season control, and episode rows keyboard reachable with at least 44 px of height. On narrow screens use smaller 16:9 thumbnails and let titles and runtimes wrap. See [title details and episode search](docs/TITLE_DETAILS.md).
-- Place the 44 px scroll-to-top button beside the existing close button, with an 8 px gap. Show it only after a substantial scroll inside the dialog. Use a solid toolbar background on narrow or short viewports while the arrow is visible so titles and controls pass cleanly underneath as you scroll.
+- Place the 44 px scroll-to-top button beside the existing close button, with an 8 px gap. Show it only after a substantial scroll inside the dialog. Use a solid toolbar background while the dialog is scrolled so titles and episodes pass underneath it without showing above the pinned finder.
 
 Check the real flows at 390, 768, and 1440 px, plus keyboard navigation, touch, zoom, long titles, and reduced motion. Playback controls need a separate landscape check.
 

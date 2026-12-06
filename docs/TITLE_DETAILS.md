@@ -16,7 +16,7 @@ Search cards and title details identify movies with an amber **Movie** badge and
 
 Title matching ignores case, punctuation, and Latin accent marks. It supports non-Latin titles. Episode numbers match by equality, so `12` never includes episode `120`. A query that specifies another season returns no match until you select that season.
 
-After scrolling roughly one dialog height, an up arrow appears beside **Close**. Use it to return to the top of the details. It hides as you approach the top, respects reduced motion, and keeps the selected season and episode filter in place.
+After scrolling roughly one dialog height, an up arrow appears beside **Close**. Use it to scroll smoothly to the top while keeping the selected season and finder text. After a number jump, scrolling down from the top starts at the first episode in the selected list. With reduced motion enabled, the popup returns to the top immediately. On desktop, the pinned finder shares the toolbar row with these buttons. On tablets and phones, it uses a full-width row below them.
 
 ## Rendering and privacy
 
