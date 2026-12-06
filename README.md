@@ -193,6 +193,7 @@ Full setup instructions are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.m
 | [docs/TITLE_DETAILS.md](docs/TITLE_DETAILS.md) | Metadata sources, cast, season and arc selection, and episode navigation |
 | [DESIGN.md](DESIGN.md) | Visual tokens, responsive navigation, accessibility, and diagnostics specs |
 | [NuvioCorsExtension/README.md](NuvioCorsExtension/README.md) | Why direct streams fail without CORS headers, cross-OS/Safari relay fallback, extension install, and ZIP release guide |
+| [Nuvio Fusion Badges](nuvio-fusion-badges/README.md) | Stream badge pack, import steps, and credits. [Raw JSON for Fusion Badge URLs](https://raw.githubusercontent.com/Biraj2004/nuvio-web-enhanced/main/nuvio-fusion-badges/badges.json) |
 | [LICENSE](LICENSE) | Project MIT License |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Attribution and notices for bundled third-party components |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting and deployment security posture |
