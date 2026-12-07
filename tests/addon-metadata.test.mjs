@@ -10,7 +10,9 @@ import {
   selectKitsuResumeEpisode,
   readAddonMetaPayload,
   selectPreferredEpisodeGroup,
+  selectVerifiedArcTmdbCandidate,
   shouldUseAddonEpisodes,
+  stripArcLookupTitle,
   supportsAddonMeta,
 } from "../src/lib/addonEpisodeState.ts";
 import { MDBLIST_PROVIDERS, normalizeExternalRatings } from "../src/lib/ratingPresentation.ts";
@@ -189,4 +191,84 @@ test("selectPreferredEpisodeGroup and buildAddonArcOptions group single-season a
     ["arc:uncovered", "Latest Episodes (Ep 4)", ["kitsu:1:4"]],
     ["season:0", "Specials", ["kitsu:0:1"]],
   ]);
+});
+
+test("selectPreferredEpisodeGroup excludes filler-free, manga-only, partial, and non-Latin groups across real anime patterns", () => {
+  // Bleach: skips "Arcs (No Filler)" (251) and picks full 366 Story Arc
+  assert.equal(selectPreferredEpisodeGroup([
+    { id: "nofiller", name: "Arcs (No Filler)", type: 5, group_count: 12, episode_count: 251 },
+    { id: "story366", name: "Story Arc", type: 5, group_count: 25, episode_count: 366 },
+  ], 366)?.id, "story366");
+
+  // Naruto: plural "Arcs" matches Story Arcs with Filler, rejecting Manga Story Arcs
+  assert.equal(selectPreferredEpisodeGroup([
+    { id: "manga", name: "Manga Story Arcs", type: 5, group_count: 5, episode_count: 129 },
+    { id: "filler", name: "Story Arcs with Filler", type: 5, group_count: 24, episode_count: 222 },
+    { id: "official", name: "Official Story Arcs", type: 5, group_count: 9, episode_count: 220 },
+  ], 220)?.id, "filler");
+
+  // Naruto Shippuden: picks 500-ep English Story Arcs over partial 304 and non-Latin CJK groups
+  assert.equal(selectPreferredEpisodeGroup([
+    { id: "partial", name: "Story Arcs", type: 5, group_count: 14, episode_count: 304 },
+    { id: "cjk", name: "故事线", type: 2, group_count: 20, episode_count: 500 },
+    { id: "postwar", name: "Story Arcs (Post War Arcs combined)", type: 5, group_count: 21, episode_count: 500 },
+  ], 500)?.id, "postwar");
+
+  // Detective Conan: rejects partial (<50% / manga-only) type-5 groups and falls back cleanly to Aired Order
+  assert.equal(selectPreferredEpisodeGroup([
+    { id: "manga623", name: "Manga based Episode Order", type: 5, group_count: 12, episode_count: 623 },
+    { id: "main374", name: "Main Storyline (TV Version)", type: 5, group_count: 1, episode_count: 374 },
+    { id: "aired", name: "Aired Order (Season Split)", type: 1, group_count: 35, episode_count: 1250 },
+  ], 1224)?.id, "aired");
+});
+
+test("selectVerifiedArcTmdbCandidate enforces Ep-1 air date & title alignment and guards sequels/remakes", () => {
+  const makeEps = (count, ep1Released) => Array.from({ length: count }, (_, idx) => ({
+    season: 1,
+    episode: idx + 1,
+    ...(idx === 0 && ep1Released ? { released: ep1Released } : {}),
+  }));
+
+  // Exact match including diacritic normalization ("Naruto Shippūden" === "Naruto Shippuden")
+  assert.equal(selectVerifiedArcTmdbCandidate([
+    { id: 46260, name: "Naruto", first_air_date: "2002-10-03" },
+    { id: 31910, name: "Naruto Shippūden", first_air_date: "2007-02-15" },
+  ], "Naruto Shippuden", "2007-2017", makeEps(500, "2007-02-15")), 31910);
+
+  // Guard: never attach Part 1 TMDB arcs onto Shippuden when only Part 1 is returned
+  assert.equal(selectVerifiedArcTmdbCandidate([
+    { id: 46260, name: "Naruto", first_air_date: "2002-10-03" },
+  ], "Naruto", "2007", makeEps(500, "2007-02-15")), undefined);
+
+  // Disambiguate 2011 remake vs 1999 original via Ep 1 air date + stripped year suffix
+  assert.equal(stripArcLookupTitle("Hunter x Hunter (2011)"), "Hunter x Hunter");
+  assert.equal(selectVerifiedArcTmdbCandidate([
+    { id: 45952, name: "Hunter x Hunter", first_air_date: "1999-10-16" },
+    { id: 46298, name: "Hunter x Hunter", first_air_date: "2011-10-02" },
+  ], "Hunter x Hunter (2011)", "2011", makeEps(148, "2011-10-02")), 46298);
+
+  // Skip split seasonal cours (<30 episodes) cleanly
+  assert.equal(selectVerifiedArcTmdbCandidate([
+    { id: 30984, name: "Bleach", first_air_date: "2022-10-11" },
+  ], "Bleach", "2022", makeEps(13, "2022-10-11")), undefined);
+});
+
+test("buildAddonArcOptions rejects weak (<50%) matches and handles blank TMDB group names safely", () => {
+  const tenEps = Array.from({ length: 10 }, (_, idx) => ({
+    id: `kitsu:9:${idx + 1}`, season: 1, episode: idx + 1, title: `[Filler] Ep ${idx + 1}`,
+  }));
+  assert.deepEqual(buildAddonArcOptions(tenEps, {
+    id: "weak", name: "Weak", type: 5,
+    groups: [{ id: "g1", name: "Arc 1", order: 1, episodes: [{ season_number: 1, episode_number: 1 }, { season_number: 1, episode_number: 2 }] }],
+  }), []);
+
+  const unnamed = buildAddonArcOptions(tenEps.slice(0, 4), {
+    id: "clean", name: "Story", type: 5,
+    groups: [
+      { id: "g1", name: "   ", order: 1, episodes: [{ season_number: 1, episode_number: 1 }, { season_number: 1, episode_number: 2 }] },
+      { id: "g2", name: "Second", order: 2, episodes: [{ season_number: 1, episode_number: 3 }, { season_number: 1, episode_number: 4 }] },
+    ],
+  });
+  assert.deepEqual(unnamed.map((o) => o.label), ["All Episodes (Ep 1–4)", "Arc 1 (Ep 1–2)", "Second (Ep 3–4)"]);
+  assert.equal(unnamed[1].episodes[0].title, "[Filler] Ep 1");
 });

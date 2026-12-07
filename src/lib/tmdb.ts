@@ -211,6 +211,28 @@ const fetchTmdbAsMovie = async (tmdbId: number, type: "movie" | "tv"): Promise<T
   }
 };
 
+export interface TmdbTvSearchCandidate {
+  id: number;
+  name?: string;
+  original_name?: string;
+  first_air_date?: string;
+}
+
+export const searchTmdbTvCandidates = async (
+  query: string,
+  year?: string,
+  signal?: AbortSignal,
+): Promise<TmdbTvSearchCandidate[]> => {
+  try {
+    let url = `/search/tv?query=${encodeURIComponent(query)}&language=en-US`;
+    if (year && /^\d{4}$/.test(year)) url += `&first_air_date_year=${year}`;
+    const res = await tmdb.get(url, { signal });
+    return Array.isArray(res.data?.results) ? res.data.results.slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+};
+
 export const searchTmdb = async (query: string, year?: string, type: "movie" | "tv" = "movie"): Promise<TMDBMovie | null> => {
   try {
     let url = `/search/${type}?query=${encodeURIComponent(query)}&language=en-US`;

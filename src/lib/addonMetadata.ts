@@ -16,7 +16,9 @@ export {
   metadataImage,
   nextAddonEpisode,
   selectPreferredEpisodeGroup,
+  selectVerifiedArcTmdbCandidate,
   shouldUseAddonEpisodes,
+  stripArcLookupTitle,
 } from "./addonEpisodeState";
 import { resolveStremioIdToMovie, tmdb, type TMDBMovie } from "./tmdb";
 import { mergeTitleDetails, readAddonTitleDetails } from "./titleDetails";

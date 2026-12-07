@@ -170,18 +170,23 @@ export interface EpisodeArcOption {
   episodes: AddonEpisode[];
 }
 
-const EXCLUDED_EPISODE_GROUP = /^(?:spanish|french|italian|german|chinese|japanese|portuguese|russian|korean)\b|\b(?:openings|rebuild|ka[iï]|dvd|blu-?ray)\b/i;
+const EXCLUDED_EPISODE_GROUP = /^(?:spanish|french|italian|german|chinese|japanese|portuguese|russian|korean)\b|\b(?:openings|rebuild|ka[iï]|dvd|blu-?ray|no[\s-]*filler|filler[\s-]*(?:free|less)|manga\s+(?:only|canon|based|story)|re[\s-]?cut|compilation|travel\s+arc|main\s+storyline)\b/i;
+const NON_LATIN_SCRIPT = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0400-\u04ff]/;
 
 /** Pick the best multi-part TMDB episode group (preferring full-coverage Story Arcs). */
 export function selectPreferredEpisodeGroup(
   groups: readonly TmdbEpisodeGroupSummary[],
   regularEpisodeCount: number,
 ): TmdbEpisodeGroupSummary | null {
+  const target = Math.max(regularEpisodeCount, 1);
+  const minCoverage = Math.min(target, Math.max(10, Math.ceil(target * 0.5)));
   const candidates = groups.filter((group) =>
-    group.group_count > 1 && group.episode_count > 0 && !EXCLUDED_EPISODE_GROUP.test(group.name),
+    group.group_count > 1 &&
+    group.episode_count >= minCoverage &&
+    !EXCLUDED_EPISODE_GROUP.test(group.name) &&
+    !NON_LATIN_SCRIPT.test(group.name),
   );
   if (!candidates.length) return null;
-  const target = Math.max(regularEpisodeCount, 1);
   return [...candidates].sort((a, b) => {
     const aFull = a.episode_count >= target * 0.95 ? 1 : 0;
     const bFull = b.episode_count >= target * 0.95 ? 1 : 0;
@@ -190,15 +195,88 @@ export function selectPreferredEpisodeGroup(
     const bArc = b.type === 5 ? 1 : 0;
     if (aArc !== bArc) return bArc - aArc;
     if (a.type === 5 && b.type === 5) {
-      const aStory = /\barc\b/i.test(a.name) && !/\bofficial\b/i.test(a.name) ? 1 : 0;
-      const bStory = /\barc\b/i.test(b.name) && !/\bofficial\b/i.test(b.name) ? 1 : 0;
+      const aStory = /\barcs?\b/i.test(a.name) && !/\bofficial\b/i.test(a.name) ? 1 : 0;
+      const bStory = /\barcs?\b/i.test(b.name) && !/\bofficial\b/i.test(b.name) ? 1 : 0;
       if (aStory !== bStory) return bStory - aStory;
+    } else {
+      const aStoryWord = /\bstory\s*arcs?\b/i.test(a.name) ? 1 : 0;
+      const bStoryWord = /\bstory\s*arcs?\b/i.test(b.name) ? 1 : 0;
+      if (aStoryWord !== bStoryWord) return bStoryWord - aStoryWord;
     }
     const aCoverage = Math.min(a.episode_count, target) / target;
     const bCoverage = Math.min(b.episode_count, target) / target;
     if (Math.abs(aCoverage - bCoverage) > 0.02) return bCoverage - aCoverage;
     return b.group_count - a.group_count;
   })[0] ?? null;
+}
+
+const ARC_YEAR_SUFFIX = /\s*\((?:19|20)\d{2}\)\s*$|\s+\b(?:tv)\b\s*$/i;
+
+function normalizeArcLookupTitle(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(ARC_YEAR_SUFFIX, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function stripArcLookupTitle(title: string): string {
+  return title.replace(ARC_YEAR_SUFFIX, "").replace(/\s*\([^)]*tv[^)]*\)\s*$/i, "").trim();
+}
+
+export interface ArcTmdbCandidate {
+  id: number | string;
+  name?: string;
+  original_name?: string;
+  first_air_date?: string;
+}
+
+/** Verify a TMDB TV candidate cleanly matches an unlinked single-season series before attaching Story Arcs. */
+export function selectVerifiedArcTmdbCandidate(
+  candidates: readonly ArcTmdbCandidate[],
+  title: string,
+  releaseInfo: string | undefined,
+  episodes: readonly { season: number; episode: number; released?: string }[],
+): number | undefined {
+  const regular = episodes.filter((ep) => ep.season > 0);
+  const regularSeasons = new Set(regular.map((ep) => ep.season));
+  if (regularSeasons.size !== 1 || regular.length < 30) return undefined;
+
+  const targetTitle = normalizeArcLookupTitle(title);
+  if (!targetTitle) return undefined;
+
+  const ep1 = regular.find((ep) => ep.episode === 1) ?? regular[0];
+  const ep1Ms = ep1?.released && ISO_DATE_PREFIX.test(ep1.released.trim())
+    ? Date.parse(`${ISO_DATE_PREFIX.exec(ep1.released.trim())![1]}T00:00:00Z`)
+    : undefined;
+  const startYearMatch = /^\s*(\d{4})/.exec(releaseInfo ?? "");
+  const targetYear = ep1?.released && ISO_DATE_PREFIX.test(ep1.released.trim())
+    ? Number(ep1.released.trim().slice(0, 4))
+    : startYearMatch ? Number(startYearMatch[1]) : undefined;
+
+  for (const candidate of candidates) {
+    const id = Number(candidate.id);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    const names = [candidate.name, candidate.original_name]
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+      .map(normalizeArcLookupTitle);
+    if (!names.some((name) => name === targetTitle)) continue;
+
+    const airDate = candidate.first_air_date?.trim();
+    if (!airDate || !ISO_DATE_PREFIX.test(airDate)) continue;
+    const airDay = ISO_DATE_PREFIX.exec(airDate)![1];
+    if (ep1Ms !== undefined && Number.isFinite(ep1Ms)) {
+      const candMs = Date.parse(`${airDay}T00:00:00Z`);
+      if (Number.isFinite(candMs) && Math.abs(candMs - ep1Ms) <= 7 * 24 * 3600_000) return id;
+      continue;
+    }
+    if (targetYear !== undefined && Number(airDay.slice(0, 4)) === targetYear) {
+      return id;
+    }
+  }
+  return undefined;
 }
 
 function formatEpisodeRangeLabel(name: string, episodes: readonly AddonEpisode[]): string {
@@ -256,15 +334,18 @@ export function buildAddonArcOptions(
     }
     if (!matched.size) continue;
     const bucketEpisodes = [...matched.values()].sort((a, b) => a.episode - b.episode);
+    const labelName = bucket.name.trim() || `Arc ${arcOptions.length + 1}`;
     arcOptions.push({
       key: `arc:${bucket.id || arcOptions.length}`,
-      label: formatEpisodeRangeLabel(bucket.name, bucketEpisodes),
+      label: formatEpisodeRangeLabel(labelName, bucketEpisodes),
       season: mainSeason,
       episodes: bucketEpisodes,
     });
   }
 
-  if (!arcOptions.length) return [];
+  if (arcOptions.length < 2 || assigned.size < Math.min(regular.length, Math.ceil(regular.length * 0.5))) {
+    return [];
+  }
 
   const uncovered = regular.filter((ep) => !assigned.has(ep.episode));
   if (uncovered.length) {

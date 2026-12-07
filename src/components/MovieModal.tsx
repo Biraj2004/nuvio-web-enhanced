@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds } from "@/lib/tmdb";
+import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds, searchTmdbTvCandidates } from "@/lib/tmdb";
 import StreamPickerModal from "./StreamPickerModal";
 import EpisodeList, { type EpisodeListItem } from "./EpisodeList";
 import DetailsScrollTop from "./DetailsScrollTop";
@@ -17,7 +17,9 @@ import {
   metadataImage,
   resolveAddonTitle,
   selectPreferredEpisodeGroup,
+  selectVerifiedArcTmdbCandidate,
   shouldUseAddonEpisodes,
+  stripArcLookupTitle,
 } from "@/lib/addonMetadata";
 import { fetchExternalRatings, ExternalRating } from "@/lib/mdblist";
 import { ratingLabels, type MdbListProvider } from "@/lib/ratingPresentation";
@@ -271,12 +273,28 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
         });
     }
 
-    const needsEpisodeGroups = isSeries && useAddonEpisodes && tmdbId != null
+    const needsEpisodeGroups = isSeries && useAddonEpisodes
       && regularAddonSeasonCount === 1 && regularAddonEpisodes.length >= 30;
     if (needsEpisodeGroups) {
-      void fetchTvEpisodeGroups(tmdbId, request.signal)
-        .then((groups) => selectPreferredEpisodeGroup(groups, regularAddonEpisodes.length))
-        .then((preferred) => preferred ? fetchTvEpisodeGroup(preferred.id, request.signal) : null)
+      const resolveArcGroupTmdbId = async () => {
+        if (tmdbId != null) return tmdbId;
+        const query = stripArcLookupTitle(title);
+        if (!query) return undefined;
+        const ep1 = regularAddonEpisodes.find((ep) => ep.episode === 1) ?? regularAddonEpisodes[0];
+        const yearMatch = /^(\d{4})/.exec(ep1?.released ?? date);
+        const year = yearMatch?.[1];
+        const withYear = await searchTmdbTvCandidates(query, year, request.signal);
+        const verified = selectVerifiedArcTmdbCandidate(withYear, title, date, regularAddonEpisodes);
+        if (verified != null || !year) return verified;
+        const broader = await searchTmdbTvCandidates(query, undefined, request.signal);
+        return selectVerifiedArcTmdbCandidate(broader, title, date, regularAddonEpisodes);
+      };
+      void resolveArcGroupTmdbId()
+        .then((groupTmdbId) => groupTmdbId == null
+          ? null
+          : fetchTvEpisodeGroups(groupTmdbId, request.signal)
+              .then((groups) => selectPreferredEpisodeGroup(groups, regularAddonEpisodes.length))
+              .then((preferred) => preferred ? fetchTvEpisodeGroup(preferred.id, request.signal) : null))
         .then((detail) => {
           if (!cancelled && detail) setEpisodeGroup({ key: titleKey, detail });
         })
@@ -317,7 +335,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       }
     }).catch(() => {});
     return () => { cancelled = true; request.abort(); };
-  }, [movie.id, movie.imdb_id, isSeries, mediaType, tmdbId, titleKey, useAddonEpisodes, regularAddonSeasonCount, regularAddonEpisodes.length]);
+  }, [movie.id, movie.imdb_id, title, date, isSeries, mediaType, tmdbId, titleKey, useAddonEpisodes, regularAddonSeasonCount, regularAddonEpisodes]);
 
   const arcOptions = useMemo(() => (
     useAddonEpisodes && episodeGroup?.key === titleKey && addonEpisodes
