@@ -5,77 +5,114 @@ import { resolveCatalogTitle } from "@/lib/addonMetadata";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Collection, CollectionFolder, CollectionSource, pullCollections, loadLocalCollections, normalizeGithubUrl } from "@/lib/collections";
 import { TMDBMovie } from "@/lib/tmdb";
-import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, readCachedCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import { scheduleCatalogRow } from "@/lib/addonFetch";
 import { fetchTmdbCollectionSource } from "@/lib/tmdb";
 import { extractYear } from "@/lib/searchUtils";
+import { getLibraryScope } from "@/lib/library";
 import MediaPosterCard from "./MediaPosterCard";
 import { useRouter } from "next/navigation";
 
-import { getDynamicSystemCollections } from "@/lib/defaultCollections";
+import {
+  clearDynamicCollectionsCache,
+  getDynamicSystemCollectionsWithMap,
+  readCachedDynamicSystemCollections,
+} from "@/lib/defaultCollections";
+
+const PULLED_COLLECTIONS_TTL_MS = 5 * 60_000;
+
+function readPulledCollectionsCache(cacheKey: string): { fresh: boolean; data: Collection[] } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: number; data?: Collection[] } | Collection[];
+    if (Array.isArray(parsed)) return { fresh: false, data: parsed };
+    if (Array.isArray(parsed?.data)) {
+      return { fresh: typeof parsed.at === "number" && Date.now() - parsed.at < PULLED_COLLECTIONS_TTL_MS, data: parsed.data };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePulledCollectionsCache(cacheKey: string, data: Collection[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), data }));
+  } catch { /* ignore */ }
+}
 
 export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: TMDBMovie) => void }) {
   const [collections, setCollections] = useState<Collection[]>([]);
   const [addonUrlById, setAddonUrlById] = useState<Map<string, string> | null>(null);
+  const [initializing, setInitializing] = useState(true);
   const router = useRouter();
 
   useEffect(() => {
     let cancelled = false;
 
-    const loadAddonMap = async () => {
-      try {
-        const addons = await fetchAddons();
-        const idToUrl = new Map<string, string>();
-        await Promise.all(
-          addons.map(async (a) => {
-            const manifest = a.manifest || (await fetchAddonManifest(a.url));
-            if (manifest?.id) idToUrl.set(manifest.id, a.url);
-          }),
-        );
-        if (!cancelled) setAddonUrlById(idToUrl);
-      } catch {
-        if (!cancelled) setAddonUrlById(new Map());
-      }
+    const mergeCollections = (local: Collection[], remote: Collection[] | null, sys: Collection[]) => {
+      const allData = remote ? [...local, ...remote, ...sys] : [...local, ...sys];
+      const uniqueData = Array.from(new Map(allData.map((c) => [c.id, c])).values());
+      return uniqueData.sort((a, b) => Number(b.pinToTop) - Number(a.pinToTop));
     };
 
     const load = async () => {
-      void loadAddonMap();
       const local = loadLocalCollections();
-      const sys = await getDynamicSystemCollections();
+      const scope = getLibraryScope() || (typeof window !== "undefined" ? (localStorage.getItem("nuvio_active_profile_id") || "1") : "1");
+      const cacheKey = `nuvio_collections_pulled_v2_${scope}`;
+      const cachedPulled = readPulledCollectionsCache(cacheKey);
+      const cachedSys = readCachedDynamicSystemCollections();
+
+      const applyAddonUrlMap = (next: Map<string, string>) => {
+        setAddonUrlById((prev) => {
+          if (prev && prev.size === next.size && Array.from(prev.entries()).every(([k, v]) => next.get(k) === v)) {
+            return prev;
+          }
+          return next;
+        });
+      };
+
+      const applyCollections = (next: Collection[]) => {
+        const nextSig = next.map((c) => `${c.id}:${c.pinToTop ? 1 : 0}:${(c.folders || []).map((f) => f.id).join(",")}`).join("|");
+        setCollections((prev) => {
+          const prevSig = prev.map((c) => `${c.id}:${c.pinToTop ? 1 : 0}:${(c.folders || []).map((f) => f.id).join(",")}`).join("|");
+          return prevSig === nextSig ? prev : next;
+        });
+      };
+
+      if (!cancelled && (cachedSys || cachedPulled)) {
+        if (cachedSys?.addonUrlById) applyAddonUrlMap(cachedSys.addonUrlById);
+        applyCollections(mergeCollections(local, cachedPulled?.data ?? null, cachedSys?.collections ?? []));
+        setInitializing(false);
+      }
+
+      const sysResult = await getDynamicSystemCollectionsWithMap();
       if (cancelled) return;
 
-      const merged = [...local, ...sys];
-      const uniqueMerged = Array.from(new Map(merged.map(c => [c.id, c])).values());
-      setCollections(uniqueMerged.sort((a, b) => Number(b.pinToTop) - Number(a.pinToTop)));
+      applyAddonUrlMap(sysResult.addonUrlById);
+      let remoteCollections = cachedPulled?.data ?? null;
+      applyCollections(mergeCollections(local, remoteCollections, sysResult.collections));
+      setInitializing(false);
 
-      // Only hit Supabase if we haven't already fetched this session
-      const profileIdStr = typeof window !== "undefined" ? (localStorage.getItem("nuvio_active_profile_id") || "1") : "1";
-      const cacheKey = `nuvio_collections_pulled_${profileIdStr}`;
-      const cached = sessionStorage.getItem(cacheKey);
-      let remoteCollections: Collection[] | null = null;
-      if (cached) {
-        try { remoteCollections = JSON.parse(cached) as Collection[]; } catch { /* ignore */ }
-      }
-      if (!remoteCollections) {
+      if (!cachedPulled?.fresh) {
         const data = await pullCollections();
         if (!cancelled && data) {
-          try { sessionStorage.setItem(cacheKey, JSON.stringify(data)); } catch { /* ignore */ }
+          writePulledCollectionsCache(cacheKey, data);
           remoteCollections = data;
+          applyCollections(mergeCollections(local, remoteCollections, sysResult.collections));
         }
-      }
-
-      if (!cancelled && remoteCollections) {
-        const allData = [...local, ...remoteCollections, ...sys];
-        const uniqueData = Array.from(new Map(allData.map(c => [c.id, c])).values());
-        setCollections(uniqueData.sort((a, b) => Number(b.pinToTop) - Number(a.pinToTop)));
       }
     };
     load();
 
     const handleProfileChange = () => {
+      clearDynamicCollectionsCache();
       setCollections([]);
       setAddonUrlById(null);
+      setInitializing(true);
       load();
     };
     
@@ -86,6 +123,27 @@ export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: T
       window.removeEventListener("nuvio:profile-changed", handleProfileChange);
     };
   }, []);
+
+  if (initializing && collections.length === 0) {
+    return (
+      <div className="mb-4" aria-hidden="true">
+        {[0, 1].map((row) => (
+          <div key={row} className="mb-8">
+            <div className="h-5 w-44 rounded bg-white/10 animate-pulse mb-3 ml-1" />
+            <div className="flex gap-4 overflow-hidden px-1.5 pt-2 pb-4">
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className="w-36 sm:w-40 shrink-0">
+                  <div className="aspect-2/3 rounded-xl bg-white/5 animate-pulse" />
+                  <div className="mt-2 h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
+                  <div className="mt-1 h-3 w-1/3 rounded bg-white/5 animate-pulse" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   if (collections.length === 0) return null;
 

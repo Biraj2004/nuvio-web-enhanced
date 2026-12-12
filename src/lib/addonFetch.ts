@@ -1,6 +1,9 @@
 const CATALOG_SWR_KEY = "nuvio_cat_swr_v1";
 const CATALOG_SWR_TTL_MS = 3 * 60_000;
-const MAX_CATALOG_SWR_ENTRIES = 30;
+const MAX_CATALOG_SWR_ENTRIES = 20;
+const MANIFEST_SWR_KEY = "nuvio_manifest_swr_v1";
+const MANIFEST_SWR_TTL_MS = 5 * 60_000;
+const MAX_MANIFEST_SWR_ENTRIES = 16;
 
 const tmdbCardPosterPattern = /^\/t\/p\/(?:original|w780)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 const tmdbCardLandscapePattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
@@ -97,6 +100,15 @@ function buildCatalogCacheKey(
   return `${scope}:${hash}`;
 }
 
+function getBrowserStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function readCachedCatalog<T>(
   scope: string | null | undefined,
   manifestUrl: string,
@@ -111,9 +123,10 @@ export function readCachedCatalog<T>(
   if (inMem && now - inMem.at < CATALOG_SWR_TTL_MS && inMem.items.length > 0) {
     return inMem.items;
   }
-  if (typeof window === "undefined") return null;
+  const storage = getBrowserStorage();
+  if (!storage) return null;
   try {
-    const raw = window.sessionStorage.getItem(CATALOG_SWR_KEY);
+    const raw = storage.getItem(CATALOG_SWR_KEY);
     if (!raw) return null;
     const store = JSON.parse(raw) as Record<string, CatalogCacheEntry<T>>;
     const hit = store?.[key];
@@ -144,19 +157,66 @@ export function writeCachedCatalog<T>(
     if (oldest) memoryCatalogCache.delete(oldest);
   }
   memoryCatalogCache.set(key, entry);
-  if (typeof window === "undefined") return;
+  const storage = getBrowserStorage();
+  if (!storage) return;
   try {
-    const raw = window.sessionStorage.getItem(CATALOG_SWR_KEY);
+    const raw = storage.getItem(CATALOG_SWR_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, CatalogCacheEntry<unknown>>) : {};
     const pruned = Object.entries(parsed)
       .filter(([, val]) => val && now - val.at < CATALOG_SWR_TTL_MS)
       .slice(-(MAX_CATALOG_SWR_ENTRIES - 1));
-    window.sessionStorage.setItem(
+    storage.setItem(
       CATALOG_SWR_KEY,
       JSON.stringify({ ...Object.fromEntries(pruned), [key]: entry }),
     );
   } catch {
     // Storage quota full or blocked; in-memory cache still works cleanly.
+  }
+}
+
+export function readCachedManifest<T>(
+  scope: string | null | undefined,
+  manifestUrl: string,
+  now = Date.now(),
+): T | null {
+  if (!scope || !manifestUrl) return null;
+  const storage = getBrowserStorage();
+  if (!storage) return null;
+  const key = `${scope}:${fnv1aHash(manifestUrl)}`;
+  try {
+    const raw = storage.getItem(MANIFEST_SWR_KEY);
+    if (!raw) return null;
+    const store = JSON.parse(raw) as Record<string, { at: number; manifest: T }>;
+    const hit = store?.[key];
+    if (!hit || now - hit.at >= MANIFEST_SWR_TTL_MS || !hit.manifest) return null;
+    return hit.manifest;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedManifest<T>(
+  scope: string | null | undefined,
+  manifestUrl: string,
+  manifest: T,
+  now = Date.now(),
+): void {
+  if (!scope || !manifestUrl || !manifest) return;
+  const storage = getBrowserStorage();
+  if (!storage) return;
+  const key = `${scope}:${fnv1aHash(manifestUrl)}`;
+  try {
+    const raw = storage.getItem(MANIFEST_SWR_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, { at: number; manifest: unknown }>) : {};
+    const pruned = Object.entries(parsed)
+      .filter(([, val]) => val && now - val.at < MANIFEST_SWR_TTL_MS)
+      .slice(-(MAX_MANIFEST_SWR_ENTRIES - 1));
+    storage.setItem(
+      MANIFEST_SWR_KEY,
+      JSON.stringify({ ...Object.fromEntries(pruned), [key]: { at: now, manifest } }),
+    );
+  } catch {
+    // Ignore quota errors cleanly.
   }
 }
 

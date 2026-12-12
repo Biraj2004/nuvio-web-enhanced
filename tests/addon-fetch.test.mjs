@@ -4,8 +4,10 @@ import {
   fetchWith503Retry,
   optimizeCardImageUrl,
   readCachedCatalog,
+  readCachedManifest,
   scheduleCatalogRow,
   writeCachedCatalog,
+  writeCachedManifest,
 } from "../src/lib/addonFetch.ts";
 
 test("fetchWith503Retry retries once on HTTP 503 with bounded Retry-After and stops immediately on abort", async () => {
@@ -120,4 +122,36 @@ test("scheduleCatalogRow dispatches lower rowIndex first under bounded concurren
   assert.deepEqual(await Promise.all([p0, p1, p2, p3, p5]), [0, 1, 2, 3, 5]);
   // Row 3 must start ahead of row 5 even though row 5 was queued earlier.
   assert.deepEqual(started, [0, 1, 2, 3, 5]);
+});
+
+test("scoped manifest SWR cache isolates profiles, honors TTL, and hashes URLs", () => {
+  const prevWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+    },
+  };
+  try {
+    const manifest = { id: "com.unifiedmeta.gateway", name: "UnifiedMeta", catalogs: [] };
+    writeCachedManifest("user1:1", "https://gw.example/secret-token/manifest.json", manifest, 1000);
+    assert.deepEqual(
+      readCachedManifest("user1:1", "https://gw.example/secret-token/manifest.json", 2000),
+      manifest,
+    );
+    assert.equal(
+      readCachedManifest("user1:2", "https://gw.example/secret-token/manifest.json", 2000),
+      null,
+    );
+    assert.equal(
+      readCachedManifest("user1:1", "https://gw.example/secret-token/manifest.json", 1000 + 6 * 60_000),
+      null,
+    );
+    const raw = store.get("nuvio_manifest_swr_v1") || "";
+    assert.equal(raw.includes("secret-token"), false);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });

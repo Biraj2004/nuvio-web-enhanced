@@ -2,6 +2,7 @@ import { supabase } from "./supabase";
 import { getActiveProfileId } from "./profiles";
 import { getLibraryScope } from "./library";
 import { deviceStorageKey, readDeviceList } from "./deviceStorage";
+import { fetchWith503Retry, readCachedManifest, writeCachedManifest } from "./addonFetch";
 
 /**
  * Addon management — an Addon is a SINGLE Stremio addon (one manifest.json).
@@ -92,13 +93,21 @@ export function clearManifestCache(url?: string) {
   }
 }
 
+export function readCachedAddonManifest(url: string): AddonManifest | null {
+  if (manifestCache.has(url)) return manifestCache.get(url) ?? null;
+  const stored = readCachedManifest<AddonManifest>(getLibraryScope(), url);
+  if (stored) manifestCache.set(url, stored);
+  return stored;
+}
+
 export async function fetchAddonManifest(url: string): Promise<AddonManifest | null> {
   if (manifestCache.has(url)) return manifestCache.get(url)!;
   if (manifestFetchPromises.has(url)) return manifestFetchPromises.get(url)!;
 
+  const scope = getLibraryScope();
   const promise = (async (): Promise<AddonManifest | null> => {
     try {
-      const res = await fetch(url);
+      const res = await fetchWith503Retry(url);
       if (!res.ok) {
         if (res.status < 500 && res.status !== 429) manifestCache.set(url, null);
         return null;
@@ -111,6 +120,7 @@ export async function fetchAddonManifest(url: string): Promise<AddonManifest | n
       }
 
       manifestCache.set(url, manifest);
+      writeCachedManifest(scope, url, manifest);
       return manifest;
     } catch {
       return null;
@@ -121,6 +131,16 @@ export async function fetchAddonManifest(url: string): Promise<AddonManifest | n
 
   manifestFetchPromises.set(url, promise);
   return promise;
+}
+
+export function readCachedAddons(profileId = getActiveProfileId(), { installedOnly = false } = {}): ManagedAddon[] | null {
+  const scope = getLibraryScope();
+  if (!scope) return null;
+  const key = deviceStorageKey(LOCAL_KEY, scope, profileId);
+  if (!key) return null;
+  const cached = readLocal(key);
+  if (cached) return cached;
+  return installedOnly ? null : DEFAULT_ADDONS;
 }
 
 function readLocal(key: string): ManagedAddon[] | null {
