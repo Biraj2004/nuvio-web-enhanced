@@ -159,3 +159,75 @@ export function writeCachedCatalog<T>(
     // Storage quota full or blocked; in-memory cache still works cleanly.
   }
 }
+
+const MAX_CONCURRENT_CATALOG_ROWS = 3;
+let activeCatalogRows = 0;
+let catalogTaskSeq = 0;
+
+interface PendingCatalogTask {
+  priority: number;
+  seq: number;
+  start: () => void;
+  cleanup?: () => void;
+}
+
+const pendingCatalogTasks: PendingCatalogTask[] = [];
+
+function pumpCatalogQueue(): void {
+  while (activeCatalogRows < MAX_CONCURRENT_CATALOG_ROWS && pendingCatalogTasks.length > 0) {
+    let bestIndex = 0;
+    for (let i = 1; i < pendingCatalogTasks.length; i += 1) {
+      const candidate = pendingCatalogTasks[i];
+      const current = pendingCatalogTasks[bestIndex];
+      if (candidate.priority < current.priority || (candidate.priority === current.priority && candidate.seq < current.seq)) {
+        bestIndex = i;
+      }
+    }
+    const [next] = pendingCatalogTasks.splice(bestIndex, 1);
+    next.cleanup?.();
+    activeCatalogRows += 1;
+    next.start();
+  }
+}
+
+/** Schedule catalog row network fetches in strict top-to-bottom rowIndex order with bounded concurrency. */
+export async function scheduleCatalogRow<T>(
+  rowIndex: number,
+  signal: AbortSignal | undefined,
+  task: () => Promise<T>,
+  staggerMs = rowIndex > 0 && rowIndex <= 2 ? rowIndex * 35 : 0,
+): Promise<T> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  if (staggerMs > 0) {
+    await waitWithAbort(staggerMs, signal);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const entry: PendingCatalogTask = {
+      priority: rowIndex,
+      seq: ++catalogTaskSeq,
+      start: () => {
+        Promise.resolve()
+          .then(() => {
+            if (signal?.aborted) throw signal.reason;
+            return task();
+          })
+          .then(resolve, reject)
+          .finally(() => {
+            activeCatalogRows = Math.max(0, activeCatalogRows - 1);
+            pumpCatalogQueue();
+          });
+      },
+    };
+    if (signal) {
+      const onAbort = () => {
+        const idx = pendingCatalogTasks.indexOf(entry);
+        if (idx !== -1) pendingCatalogTasks.splice(idx, 1);
+        reject(signal.reason);
+      };
+      entry.cleanup = () => signal.removeEventListener("abort", onAbort);
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    pendingCatalogTasks.push(entry);
+    pumpCatalogQueue();
+  });
+}

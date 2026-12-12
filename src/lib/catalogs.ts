@@ -116,6 +116,7 @@ export async function fetchCollectionCatalog(
   catalogId: string,
   genre?: string,
   skip?: number,
+  signal?: AbortSignal,
 ): Promise<CatalogMeta[]> {
   try {
     const { base, query } = baseFromManifest(manifestUrl);
@@ -130,7 +131,7 @@ export async function fetchCollectionCatalog(
 
     const extraPart = extraParts.length > 0 ? `/${extraParts.join("&")}` : "";
     const url = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}${extraPart}.json${query}`;
-    const res = await fetchWith503Retry(url);
+    const res = await fetchWith503Retry(url, signal ? { signal } : undefined);
     if (!res.ok) return [];
     const data = await res.json();
     const items = normalizeCatalogMetas(data?.metas, type).map((item) => ({ ...item, manifestUrl }));

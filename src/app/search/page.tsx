@@ -248,7 +248,7 @@ function ScopedSearch({ profileId: activeProfileId, addonOnly, scope }: { profil
           onResults?: (sections: SearchSection[]) => void,
         ) => {
           if (signal.aborted || !catalogs.length) return [];
-          const addonTimeoutSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+          const addonTimeoutSignal = AbortSignal.any([signal, AbortSignal.timeout(8500)]);
           const results: (SearchSection | undefined)[] = Array(catalogs.length);
           const availableResults = () => results.filter((section): section is SearchSection => section !== undefined);
           await Promise.all(

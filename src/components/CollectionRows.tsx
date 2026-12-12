@@ -7,6 +7,7 @@ import { Collection, CollectionFolder, CollectionSource, pullCollections, loadLo
 import { TMDBMovie } from "@/lib/tmdb";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
 import { fetchCollectionCatalog, readCachedCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
+import { scheduleCatalogRow } from "@/lib/addonFetch";
 import { fetchTmdbCollectionSource } from "@/lib/tmdb";
 import { extractYear } from "@/lib/searchUtils";
 import MediaPosterCard from "./MediaPosterCard";
@@ -333,6 +334,7 @@ function FolderAsMovieRow({
   useEffect(() => {
     if (!nearViewport) return;
     let active = true;
+    const controller = new AbortController();
     const resolveSourceUrl = (s: CollectionSource): { url?: string; catalogId?: string; isTmdb: boolean } => {
       if (s.provider === "tmdb" || s.tmdbSourceType || (!s.provider && !s.addonId && !s.catalogId)) {
         return { isTmdb: true };
@@ -381,29 +383,34 @@ function FolderAsMovieRow({
           setLoading(false);
         }
 
-        const metaLists = await Promise.all(
-          sources.map(async (s) => {
-            const resolved = resolveSourceUrl(s);
-            if (resolved.isTmdb) return fetchTmdbCollectionSource(s);
-            if (!resolved.url || !s.type || !resolved.catalogId) return [];
-            return fetchCollectionCatalog(resolved.url, s.type, resolved.catalogId, s.genre);
-          }),
+        const metaLists = await scheduleCatalogRow(rowIndex, controller.signal, () =>
+          Promise.all(
+            sources.map(async (s) => {
+              const resolved = resolveSourceUrl(s);
+              if (resolved.isTmdb) return fetchTmdbCollectionSource(s);
+              if (!resolved.url || !s.type || !resolved.catalogId) return [];
+              return fetchCollectionCatalog(resolved.url, s.type, resolved.catalogId, s.genre, undefined, controller.signal);
+            }),
+          ),
         );
 
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
         const unique = dedupeMetas(metaLists);
         if (unique.length > 0 || cachedUnique.length === 0) {
           setMetas(unique);
         }
       } catch (err) {
-        console.error("Failed to load movie row", err);
+        if (!controller.signal.aborted) console.error("Failed to load movie row", err);
       } finally {
         if (active) setLoading(false);
       }
     };
     loadData();
-    return () => { active = false; };
-  }, [folder.id, folder.sources, folder.catalogSources, addonUrlById, nearViewport]);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [folder.id, folder.sources, folder.catalogSources, addonUrlById, nearViewport, rowIndex]);
 
   const handleMovieClick = async (meta: CatalogMeta) => {
     setResolvingId(meta.id);

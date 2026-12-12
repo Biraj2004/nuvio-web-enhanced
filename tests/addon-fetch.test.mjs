@@ -4,6 +4,7 @@ import {
   fetchWith503Retry,
   optimizeCardImageUrl,
   readCachedCatalog,
+  scheduleCatalogRow,
   writeCachedCatalog,
 } from "../src/lib/addonFetch.ts";
 
@@ -94,4 +95,29 @@ test("scoped catalog cache isolates profiles, honors TTL, and ignores empty cata
     readCachedCatalog("user1:1", "https://addon.test/tokA/manifest.json", "movie", "empty", undefined, 1500),
     null,
   );
+});
+
+test("scheduleCatalogRow dispatches lower rowIndex first under bounded concurrency and cancels cleanly", async () => {
+  const started = [];
+  let releaseFirst;
+  const blockers = Array.from({ length: 3 }, () => new Promise((resolve) => {
+    const prev = releaseFirst;
+    releaseFirst = [...(prev ?? []), resolve];
+  }));
+  const p0 = scheduleCatalogRow(0, undefined, async () => { started.push(0); await blockers[0]; return 0; }, 0);
+  const p1 = scheduleCatalogRow(1, undefined, async () => { started.push(1); await blockers[1]; return 1; }, 0);
+  const p2 = scheduleCatalogRow(2, undefined, async () => { started.push(2); await blockers[2]; return 2; }, 0);
+  const p5 = scheduleCatalogRow(5, undefined, async () => { started.push(5); return 5; }, 0);
+  const p3 = scheduleCatalogRow(3, undefined, async () => { started.push(3); return 3; }, 0);
+  const ac = new AbortController();
+  const p4 = scheduleCatalogRow(4, ac.signal, async () => { started.push(4); return 4; }, 0);
+  ac.abort(new Error("unmounted"));
+  await assert.rejects(p4, /unmounted/);
+
+  await Promise.resolve();
+  assert.deepEqual(started, [0, 1, 2]);
+  releaseFirst.forEach((fn) => fn());
+  assert.deepEqual(await Promise.all([p0, p1, p2, p3, p5]), [0, 1, 2, 3, 5]);
+  // Row 3 must start ahead of row 5 even though row 5 was queued earlier.
+  assert.deepEqual(started, [0, 1, 2, 3, 5]);
 });
