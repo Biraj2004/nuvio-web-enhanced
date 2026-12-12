@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { TMDB_IMAGE_BASE, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds, searchTmdbTvCandidates } from "@/lib/tmdb";
+import { TMDB_IMAGE_W1280, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds, searchTmdbTvCandidates } from "@/lib/tmdb";
 import StreamPickerModal from "./StreamPickerModal";
 import EpisodeList, { type EpisodeListItem } from "./EpisodeList";
 import DetailsScrollTop from "./DetailsScrollTop";
@@ -80,13 +80,13 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   const useAddonEpisodes = shouldUseAddonEpisodes(addon, config.addonEpisodeEnrichment);
   const addonEpisodes = useMemo(() => useAddonEpisodes ? addon?.episodes ?? [] : undefined, [addon, useAddonEpisodes]);
   const addonSeasons = useMemo(() => [...new Set(addonEpisodes?.map((episode) => episode.season))], [addonEpisodes]);
-  const regularAddonEpisodes = useMemo(() => addonEpisodes?.filter((episode) => episode.season > 0) ?? [], [addonEpisodes]);
+  const regularAddonEpisodes = useMemo(() => addonEpisodes?.filter((episode) => episode.season > 0 && !episode.unavailable) ?? [], [addonEpisodes]);
   const regularAddonSeasonCount = useMemo(() => new Set(regularAddonEpisodes.map((episode) => episode.season)).size, [regularAddonEpisodes]);
   const [openedAt] = useState(Date.now);
   const watchedEpisodes = useMemo(() => addonEpisodes?.filter((episode) =>
-    episode.season > 0 && episode.released && Date.parse(episode.released) <= openedAt)
+    episode.season > 0 && !episode.unavailable && episode.released && Date.parse(episode.released) <= openedAt)
     .map(({ season, episode }) => ({ season, episode })), [addonEpisodes, openedAt]);
-  const backdrop = metadataImage(movie.backdrop_path, TMDB_IMAGE_BASE) ?? metadataImage(movie.poster_path, TMDB_IMAGE_W500);
+  const backdrop = metadataImage(movie.backdrop_path, TMDB_IMAGE_W1280) ?? metadataImage(movie.poster_path, TMDB_IMAGE_W500);
   const logo = metadataImage(movie.logo_path, TMDB_IMAGE_W500);
   async function retryMetadata() {
     if (!addon || retryingDetails) return;
@@ -371,13 +371,16 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
         name: episode.title,
         episode_number: episode.episode,
         season_number: episode.season,
+        air_date: episode.released,
         runtime: episode.runtime,
         still_path: episode.thumbnail,
         overview: episode.overview,
+        unavailable: episode.unavailable,
       }));
     }
     return episodeState.key === seasonKey ? episodeState.episodes : [];
   }, [activeArc, addonEpisodes, displayedSeason, episodeState, seasonKey, useAddonEpisodes]);
+  const firstPlayableEpisode = useMemo(() => episodes.find((episode) => !episode.unavailable), [episodes]);
   const episodesError = !useAddonEpisodes && episodeState.key === seasonKey ? episodeState.error : false;
   const loadingEpisodes = isSeries && !useAddonEpisodes && selectedSeason !== undefined && episodeState.key !== seasonKey;
 
@@ -486,14 +489,14 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
           {/* Action buttons overlaid on image */}
           <div className="absolute inset-x-4 bottom-4 flex flex-wrap items-center gap-3 z-10 sm:inset-x-6">
             <button
-              disabled={useAddonEpisodes && isSeries && !episodes.length}
-              onClick={() => handlePlayClick(isSeries ? (episodes[0]?.season_number ?? displayedSeason) : undefined, isSeries ? (episodes[0]?.episode_number || 1) : undefined)}
+              disabled={useAddonEpisodes && isSeries && !firstPlayableEpisode}
+              onClick={() => handlePlayClick(isSeries ? (firstPlayableEpisode?.season_number ?? displayedSeason) : undefined, isSeries ? (firstPlayableEpisode?.episode_number || 1) : undefined)}
               className="nuvio-press flex min-h-11 items-center gap-2 bg-white hover:bg-gray-200 text-black font-bold px-4 sm:px-6 rounded-xl transition-colors text-sm cursor-pointer"
             >
               <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
                 <path d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
               </svg>
-              {isSeries ? "Play S" + (episodes[0]?.season_number ?? displayedSeason) + " E" + (episodes[0]?.episode_number || 1) : "Play"}
+              {isSeries ? "Play S" + (firstPlayableEpisode?.season_number ?? displayedSeason) + " E" + (firstPlayableEpisode?.episode_number || 1) : "Play"}
             </button>
 
             {/* Library button with category selection & two-step remove confirmation */}

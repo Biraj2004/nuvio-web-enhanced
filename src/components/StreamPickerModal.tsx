@@ -97,7 +97,7 @@ function StreamPickerModalContent({
   const addonEpisodes = isSeries && shouldUseAddonEpisodes(source, config.addonEpisodeEnrichment) ? source?.episodes : undefined;
   const addonEpisode = addonEpisodes?.find((item) => item.season === (season ?? 1) && item.episode === (episode ?? 1));
   const invalidId = !tmdbId || tmdbId === "NaN";
-  const unavailableEpisode = Boolean(addonEpisodes && !addonEpisode);
+  const unavailableEpisode = Boolean(addonEpisodes && (!addonEpisode || addonEpisode.unavailable));
   const pluginsEnabledInitial = typeof window !== "undefined" ? getPluginsEnabledGlobal() : false;
   const [sources, setSources] = useState<StreamSource[]>([]);
   const [loadingAddons, setLoadingAddons] = useState(!invalidId && !unavailableEpisode);

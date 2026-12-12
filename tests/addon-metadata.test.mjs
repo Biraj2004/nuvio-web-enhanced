@@ -129,7 +129,7 @@ test("isAddonDetailUnavailable hides false alarms for catalog-only and TMDB-reso
   }), false);
 });
 
-test("normalizeAddonEpisodes hides future-dated and trailing unannounced placeholder episodes", () => {
+test("normalizeAddonEpisodes keeps one upcoming TBA slot and hides trailing placeholders", () => {
   const episodes = normalizeAddonEpisodes([
     { id: "op:1:1", season: 1, episode: 1, title: "I'm Luffy!", released: "1999-10-20" },
     { id: "op:1:500", season: 1, episode: 500, title: "Episode 500" },
@@ -138,7 +138,22 @@ test("normalizeAddonEpisodes hides future-dated and trailing unannounced placeho
     { id: "op:1:1182", season: 1, episode: 1182 },
     { id: "op:1:1410", season: 1, episode: 1410, title: "TBA" },
   ], "2026-12-05");
-  assert.deepEqual(episodes.map((ep) => ep.episode), [1, 500, 1180]);
+  assert.deepEqual(episodes.map((ep) => ep.episode), [1, 500, 1180, 1181]);
+  assert.equal(episodes.at(-1)?.unavailable, true);
+  assert.equal(nextAddonEpisode(episodes, 1, 1180)?.hasAired, false);
+
+  // Undated TBA after the latest aired episode keeps only the single next slot and drops phantom future seasons.
+  const ongoingSeason = normalizeAddonEpisodes([
+    { id: "bc:2:11", season: 2, episode: 11, title: "Aired Finale", released: "2026-12-12" },
+    { id: "bc:2:12", season: 2, episode: 12, title: "TBA" },
+    { id: "bc:2:13", season: 2, episode: 13, title: "TBA" },
+    { id: "bc:3:1", season: 3, episode: 1, title: "TBA", released: "2027-06-01" },
+  ], "2026-12-12");
+  assert.deepEqual(ongoingSeason.map((ep) => `${ep.season}:${ep.episode}:${Boolean(ep.unavailable)}`), [
+    "2:11:false",
+    "2:12:true",
+  ]);
+  assert.equal(nextAddonEpisode(ongoingSeason, 2, 11)?.hasAired, false);
 
   // Entirely undated legacy catalogs remain intact.
   const undated = normalizeAddonEpisodes([
@@ -146,6 +161,7 @@ test("normalizeAddonEpisodes hides future-dated and trailing unannounced placeho
     { id: "old:1:2", season: 1, episode: 2 },
   ], "2026-12-05");
   assert.deepEqual(undated.map((ep) => ep.episode), [1, 2]);
+  assert.equal(undated.some((ep) => ep.unavailable), false);
 });
 
 test("selectPreferredEpisodeGroup and buildAddonArcOptions group single-season anime into arcs cleanly", () => {

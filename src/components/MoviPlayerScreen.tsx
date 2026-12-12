@@ -1224,7 +1224,7 @@ export default function MoviPlayerScreen() {
     if (!isSeries) return;
     (async () => {
       try {
-        const count = addonEpisodes ? new Set(addonEpisodes.map((item) => item.season)).size
+        const count = addonEpisodes ? new Set(addonEpisodes.filter((item) => !item.unavailable).map((item) => item.season)).size
           : (await fetchTvDetails(resolvedTmdbId!))?.number_of_seasons;
         if (count) setTotalSeasons(count);
       } catch { /* ignore */ }
@@ -1237,7 +1237,7 @@ export default function MoviPlayerScreen() {
     const activeKey = episodesKey;
     (async () => {
       try {
-        const data = addonEpisodes ? { episodes: addonEpisodes.filter((item) => item.season === episodesSeasonNum).map((item) => ({
+        const data = addonEpisodes ? { episodes: addonEpisodes.filter((item) => !item.unavailable && item.season === episodesSeasonNum).map((item) => ({
           episode_number: item.episode, name: item.title, still_path: item.thumbnail, overview: item.overview,
         })) } : await fetchTvSeason(resolvedTmdbId!, episodesSeasonNum);
         setEpisodesState({ key: activeKey, items: (data?.episodes as PlayerEpisodeItem[]) || [], loaded: true });

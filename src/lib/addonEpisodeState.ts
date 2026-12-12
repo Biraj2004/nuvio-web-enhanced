@@ -9,6 +9,7 @@ export interface AddonEpisode {
   runtime?: number;
   thumbnail?: string;
   released?: string;
+  unavailable?: boolean;
 }
 
 export function isKitsuSeriesId(id: string) {
@@ -88,7 +89,7 @@ function isUnannouncedEpisodeTitle(title: string | undefined): boolean {
 export function filterAiredEpisodeEntries<T extends { season: number; episode: number; title?: string; released?: string | null }>(
   episodes: readonly T[],
   today = currentLocalDate(),
-): T[] {
+): Array<T & { unavailable?: boolean }> {
   let latestAired: { season: number; episode: number } | null = null;
   for (const ep of episodes) {
     if (ep.season < 1 || !hasValidAirDate(ep.released, today)) continue;
@@ -96,17 +97,32 @@ export function filterAiredEpisodeEntries<T extends { season: number; episode: n
       latestAired = { season: ep.season, episode: ep.episode };
     }
   }
-  return episodes.filter((ep) => {
-    if (isFutureReleaseDate(ep.released, today)) return false;
-    if (hasValidAirDate(ep.released, today)) return true;
+  let upcomingSlotTaken = false;
+  const result: Array<T & { unavailable?: boolean }> = [];
+  for (const ep of episodes) {
     const trimmedTitle = (ep.title ?? "").trim();
-    if (TBA_EPISODE_TITLE.test(trimmedTitle)) return false;
-    if (latestAired && ep.season >= 1) {
-      const afterLatest = ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode);
-      if (afterLatest && isUnannouncedEpisodeTitle(trimmedTitle)) return false;
+    const afterLatest = Boolean(
+      latestAired &&
+      ep.season >= 1 &&
+      (ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode)),
+    );
+    const sameSeasonAfterLatest = Boolean(
+      latestAired && ep.season === latestAired.season && ep.episode > latestAired.episode,
+    );
+    const isWithheld =
+      isFutureReleaseDate(ep.released, today) ||
+      (!hasValidAirDate(ep.released, today) && (TBA_EPISODE_TITLE.test(trimmedTitle) || (afterLatest && isUnannouncedEpisodeTitle(trimmedTitle))));
+
+    if (isWithheld) {
+      if (sameSeasonAfterLatest && !upcomingSlotTaken) {
+        upcomingSlotTaken = true;
+        result.push({ ...ep, unavailable: true });
+      }
+      continue;
     }
-    return true;
-  });
+    result.push(ep);
+  }
+  return result;
 }
 
 export function normalizeAddonEpisodes(videos: unknown, today = currentLocalDate()): AddonEpisode[] {
@@ -348,7 +364,7 @@ export function buildAddonArcOptions(
   }
 
   const uncovered = regular.filter((ep) => !assigned.has(ep.episode));
-  if (uncovered.length) {
+  if (uncovered.length && uncovered.some((ep) => !ep.unavailable)) {
     const maxAssigned = Math.max(...assigned);
     const trailing = uncovered.every((ep) => ep.episode > maxAssigned);
     arcOptions.push({
@@ -357,6 +373,13 @@ export function buildAddonArcOptions(
       season: mainSeason,
       episodes: uncovered,
     });
+  } else if (uncovered.length && arcOptions.length) {
+    const lastBucket = arcOptions[arcOptions.length - 1];
+    const combined = [...lastBucket.episodes, ...uncovered].sort((a, b) => a.episode - b.episode);
+    arcOptions[arcOptions.length - 1] = {
+      ...lastBucket,
+      episodes: combined,
+    };
   }
 
   const options: EpisodeArcOption[] = [
@@ -385,7 +408,7 @@ export function nextAddonEpisode(episodes: AddonEpisode[], season: number, episo
   if (!next) return null;
   const airTime = next.released ? Date.parse(next.released) : null;
   return { ...next, thumbnail: metadataImage(next.thumbnail, "") ?? null, overview: next.overview ?? null,
-    airDate: next.released ?? null, hasAired: airTime === null || (Number.isFinite(airTime) && airTime <= Date.now()) };
+    airDate: next.released ?? null, hasAired: !next.unavailable && (airTime === null || (Number.isFinite(airTime) && airTime <= Date.now())) };
 }
 
 export interface AddonMetaManifest {

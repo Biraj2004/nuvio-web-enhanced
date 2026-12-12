@@ -4,6 +4,7 @@ import type { TmdbEpisodeGroupDetail, TmdbEpisodeGroupSummary } from "./addonEpi
 import type { TitleDetails } from "./titleDetails";
 
 export const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/original";
+export const TMDB_IMAGE_W1280 = "https://image.tmdb.org/t/p/w1280";
 export const TMDB_IMAGE_W500 = "https://image.tmdb.org/t/p/w500";
 
 export const tmdb = axios.create();

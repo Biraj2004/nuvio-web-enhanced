@@ -6,6 +6,18 @@ import { metadataImage } from "@/lib/addonMetadata";
 const EPISODES_PER_BATCH = 16;
 const EPISODES_BEFORE_JUMP = 2;
 const initialRange = { start: 0, end: EPISODES_PER_BATCH };
+const releaseDateFormat = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+function formatEpisodeAirDate(value?: string | null): string | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? releaseDateFormat.format(parsed) : value;
+}
 
 export interface EpisodeListItem {
   id: string | number;
@@ -16,6 +28,7 @@ export interface EpisodeListItem {
   runtime?: number;
   still_path?: string | null;
   overview?: string;
+  unavailable?: boolean;
 }
 
 interface EpisodeListProps {
@@ -236,6 +249,7 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
           {matches.slice(range.start, end).map((episode) => {
             const thumbnail = metadataImage(episode.still_path, imageBase);
             const highlighted = episode.id === jump?.id;
+            const releaseDate = episode.unavailable ? formatEpisodeAirDate(episode.air_date) : null;
             return (
               <li
                 key={episode.id}
@@ -244,12 +258,20 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
               >
                 <button
                   type="button"
-                  aria-label={`Play episode ${episode.episode_number}, ${episode.name}`}
+                  disabled={episode.unavailable}
+                  aria-disabled={episode.unavailable || undefined}
+                  aria-label={episode.unavailable
+                    ? `Episode ${episode.episode_number}, ${episode.name} — Unavailable${releaseDate ? `, releases ${releaseDate}` : ""}`
+                    : `Play episode ${episode.episode_number}, ${episode.name}`}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && event.repeat) event.preventDefault();
                   }}
-                  onClick={() => onPlay(episode.episode_number, episode.season_number)}
-                  className="group flex min-h-11 w-full min-w-0 items-start gap-2.5 rounded-xl p-2 text-start hover:bg-white/5 focus-visible:bg-white/5 sm:gap-4 sm:p-3"
+                  onClick={() => {
+                    if (!episode.unavailable) onPlay(episode.episode_number, episode.season_number);
+                  }}
+                  className={episode.unavailable
+                    ? "flex min-h-11 w-full min-w-0 cursor-not-allowed items-start gap-2.5 rounded-xl p-2 text-start opacity-65 sm:gap-4 sm:p-3"
+                    : "group flex min-h-11 w-full min-w-0 items-start gap-2.5 rounded-xl p-2 text-start hover:bg-white/5 focus-visible:bg-white/5 sm:gap-4 sm:p-3"}
                 >
                   <span className="relative grid aspect-video w-20 shrink-0 place-items-center overflow-hidden rounded-lg bg-(--nuvio-bg-elevated) sm:w-32">
                     {thumbnail ? (
@@ -258,14 +280,25 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
                     ) : (
                       <ImageOff aria-hidden="true" className="size-4 text-(--nuvio-text-muted)" />
                     )}
-                    <span className="absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none">
-                      <Play aria-hidden="true" className="size-5 fill-current text-white" />
-                    </span>
+                    {!episode.unavailable && (
+                      <span className="absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none">
+                        <Play aria-hidden="true" className="size-5 fill-current text-white" />
+                      </span>
+                    )}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+                    <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                       <span className="min-w-0 text-sm font-semibold wrap-anywhere text-(--nuvio-text)">{episode.episode_number}. {episode.name}</span>
-                      {episode.runtime ? <span className="text-xs tabular-nums text-(--nuvio-text-muted)">{episode.runtime}m</span> : null}
+                      {episode.unavailable ? (
+                        <span className="inline-flex items-center gap-2">
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-(--nuvio-text-muted)">
+                            Unavailable
+                          </span>
+                          {releaseDate && <span className="text-xs text-(--nuvio-text-muted)">{releaseDate}</span>}
+                        </span>
+                      ) : episode.runtime ? (
+                        <span className="text-xs tabular-nums text-(--nuvio-text-muted)">{episode.runtime}m</span>
+                      ) : null}
                     </span>
                     {episode.overview && <span className="mt-1 line-clamp-2 text-xs leading-relaxed wrap-anywhere text-(--nuvio-text-muted)">{episode.overview}</span>}
                   </span>
