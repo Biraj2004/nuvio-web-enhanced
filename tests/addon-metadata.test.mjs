@@ -142,7 +142,7 @@ test("normalizeAddonEpisodes keeps one upcoming TBA slot and hides trailing plac
   assert.equal(episodes.at(-1)?.unavailable, true);
   assert.equal(nextAddonEpisode(episodes, 1, 1180)?.hasAired, false);
 
-  // Undated TBA after the latest aired episode keeps only the single next slot and drops phantom future seasons.
+  // Undated TBA after the latest aired episode keeps only the single next slot and drops trailing slots.
   const ongoingSeason = normalizeAddonEpisodes([
     { id: "bc:2:11", season: 2, episode: 11, title: "Aired Finale", released: "2026-12-12" },
     { id: "bc:2:12", season: 2, episode: 12, title: "TBA" },
@@ -154,6 +154,17 @@ test("normalizeAddonEpisodes keeps one upcoming TBA slot and hides trailing plac
     "2:12:true",
   ]);
   assert.equal(nextAddonEpisode(ongoingSeason, 2, 11)?.hasAired, false);
+
+  // Completed Season 1 with an announced future Season 2 premiere preserves the single +1 Season 2 TBA slot (matching Mobile).
+  const futureSeason = normalizeAddonEpisodes([
+    { id: "jk:1:10", season: 1, episode: 10, title: "Episode 10", released: "2024-12-12" },
+    { id: "jk:2:1", season: 2, episode: 1, title: "TBA", released: "2027-03-01" },
+    { id: "jk:2:2", season: 2, episode: 2, title: "TBA", released: "2027-03-08" },
+  ], "2026-12-12");
+  assert.deepEqual(futureSeason.map((ep) => `${ep.season}:${ep.episode}:${Boolean(ep.unavailable)}`), [
+    "1:10:false",
+    "2:1:true",
+  ]);
 
   // Entirely undated legacy catalogs remain intact.
   const undated = normalizeAddonEpisodes([

@@ -106,15 +106,12 @@ export function filterAiredEpisodeEntries<T extends { season: number; episode: n
       ep.season >= 1 &&
       (ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode)),
     );
-    const sameSeasonAfterLatest = Boolean(
-      latestAired && ep.season === latestAired.season && ep.episode > latestAired.episode,
-    );
     const isWithheld =
       isFutureReleaseDate(ep.released, today) ||
       (!hasValidAirDate(ep.released, today) && (TBA_EPISODE_TITLE.test(trimmedTitle) || (afterLatest && isUnannouncedEpisodeTitle(trimmedTitle))));
 
     if (isWithheld) {
-      if (sameSeasonAfterLatest && !upcomingSlotTaken) {
+      if (afterLatest && !upcomingSlotTaken) {
         upcomingSlotTaken = true;
         result.push({ ...ep, unavailable: true });
       }

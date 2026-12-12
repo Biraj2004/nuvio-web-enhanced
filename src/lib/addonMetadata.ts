@@ -120,8 +120,11 @@ export function resolveCatalogTitle(meta: CatalogMeta, fallback?: { name?: strin
 }
 
 export async function resolveAddonTitle(source: AddonTitleSource, signal?: AbortSignal): Promise<TMDBMovie> {
-  const requestSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(6000)]);
+  const requestSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(12000)]);
   const preview = source.meta;
+  const mediaType = /^(?:tv|series|anime\.series)$/i.test(source.type) ? "tv" : "movie";
+  const initialLookup = /^(?:tt\d+|(?:tmdb|movie|series|tvdb):\d+)$/i.test(preview.id) ? preview.id : undefined;
+  const initialLookupPromise = initialLookup ? resolveStremioIdToMovie(initialLookup, mediaType).catch(() => null) : undefined;
   let details: AddonDetails | null = null;
   let metaSupported = true;
   try {
@@ -136,12 +139,13 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
       details = readAddonMetaPayload<AddonDetails>(data, preview.id);
     }
   } catch { /* The catalog preview remains available. */ }
-  return buildAddonTitle(source, details, metaSupported, requestSignal, signal);
+  return buildAddonTitle(source, details, metaSupported, requestSignal, signal, initialLookup, initialLookupPromise);
 }
 
 async function buildAddonTitle(
   source: AddonTitleSource, details: AddonDetails | null, metaSupported: boolean,
   requestSignal: AbortSignal, signal?: AbortSignal,
+  initialLookup?: string, initialLookupPromise?: Promise<TMDBMovie | null>,
 ): Promise<TMDBMovie> {
   signal?.throwIfAborted();
   const preview = source.meta;
@@ -159,7 +163,9 @@ async function buildAddonTitle(
   const explicitTmdb = Number(namedTmdb ?? details?.tmdbId ?? details?.ids?.tmdb);
   const tmdbLookup = Number.isSafeInteger(explicitTmdb) && explicitTmdb > 0 ? `tmdb:${explicitTmdb}`
     : imdb ?? (/^tvdb:\d+$/i.test(preview.id) ? preview.id : undefined);
-  const found = tmdbLookup ? await resolveStremioIdToMovie(tmdbLookup, type) : null;
+  const found = tmdbLookup
+    ? (tmdbLookup === initialLookup && initialLookupPromise ? await initialLookupPromise : await resolveStremioIdToMovie(tmdbLookup, type))
+    : null;
   signal?.throwIfAborted();
   const official = found?.media_type === type ? found : null;
   const tmdbId = official ? Number(official.id) : Number.isSafeInteger(explicitTmdb) && explicitTmdb > 0 ? explicitTmdb : undefined;
