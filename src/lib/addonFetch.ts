@@ -29,18 +29,30 @@ function waitWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-/** Retry once on gateway HTTP 503 warm-up responses while respecting Retry-After and AbortSignal. */
+/** Retry once on transient HTTP 502/503/504 or carrier handoff network glitches while respecting Retry-After and AbortSignal. */
 export async function fetchWith503Retry(
   url: string | URL,
   init?: RequestInit,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
-  const response = await fetchImpl(url, init);
-  if (response.status !== 503) return response;
+  const method = (init?.method ?? "GET").toUpperCase();
+  const idempotent = method === "GET" || method === "HEAD";
+  let response: Response;
+  try {
+    response = await fetchImpl(url, init);
+  } catch (error) {
+    if (!idempotent || init?.signal?.aborted) throw error;
+    await waitWithAbort(600, init?.signal);
+    return fetchImpl(url, init);
+  }
+  const transientStatus = response.status === 503 || (idempotent && (response.status === 502 || response.status === 504));
+  if (!transientStatus) return response;
   const retryHeader = Number.parseFloat(response.headers.get("retry-after") ?? "");
   const delayMs = Number.isFinite(retryHeader) && retryHeader > 0
     ? Math.min(2500, Math.max(800, Math.round(retryHeader * 1000)))
-    : 1200;
+    : response.status === 503
+      ? 1200
+      : 600;
   await response.body?.cancel().catch(() => undefined);
   await waitWithAbort(delayMs, init?.signal);
   return fetchImpl(url, init);

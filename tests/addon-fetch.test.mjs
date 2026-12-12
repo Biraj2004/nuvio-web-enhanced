@@ -36,6 +36,19 @@ test("fetchWith503Retry retries once on HTTP 503 with bounded Retry-After and st
   );
   await assert.rejects(aborted, /cancelled/);
   assert.equal(abortCalls, 1);
+
+  let handoffCalls = 0;
+  const handoffRecovered = await fetchWith503Retry(
+    "https://example.test/catalog/movie/trending.json",
+    undefined,
+    async () => {
+      handoffCalls += 1;
+      if (handoffCalls === 1) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ metas: [] }), { status: 200 });
+    },
+  );
+  assert.equal(handoffCalls, 2);
+  assert.equal(handoffRecovered.status, 200);
 });
 
 test("optimizeCardImageUrl downscales oversized TMDB card rasters while keeping vectors and backdrops", () => {
