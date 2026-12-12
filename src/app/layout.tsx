@@ -81,6 +81,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="h-full" suppressHydrationWarning>
+      <head>
+        <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="anonymous" />
+      </head>
       <body className="min-h-full bg-[#111111] text-[#f5f5f5]" suppressHydrationWarning>
         {/*
           Load the COI service worker on every page.

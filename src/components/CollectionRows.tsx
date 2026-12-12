@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Collection, CollectionFolder, CollectionSource, pullCollections, loadLocalCollections, normalizeGithubUrl } from "@/lib/collections";
 import { TMDBMovie } from "@/lib/tmdb";
 import { fetchAddons, fetchAddonManifest } from "@/lib/addons";
-import { fetchCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
+import { fetchCollectionCatalog, readCachedCollectionCatalog, CatalogMeta } from "@/lib/catalogs";
 import { fetchTmdbCollectionSource } from "@/lib/tmdb";
 import { extractYear } from "@/lib/searchUtils";
 import MediaPosterCard from "./MediaPosterCard";
@@ -16,12 +16,30 @@ import { getDynamicSystemCollections } from "@/lib/defaultCollections";
 
 export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: TMDBMovie) => void }) {
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [addonUrlById, setAddonUrlById] = useState<Map<string, string> | null>(null);
   const router = useRouter();
 
   useEffect(() => {
     let cancelled = false;
 
+    const loadAddonMap = async () => {
+      try {
+        const addons = await fetchAddons();
+        const idToUrl = new Map<string, string>();
+        await Promise.all(
+          addons.map(async (a) => {
+            const manifest = a.manifest || (await fetchAddonManifest(a.url));
+            if (manifest?.id) idToUrl.set(manifest.id, a.url);
+          }),
+        );
+        if (!cancelled) setAddonUrlById(idToUrl);
+      } catch {
+        if (!cancelled) setAddonUrlById(new Map());
+      }
+    };
+
     const load = async () => {
+      void loadAddonMap();
       const local = loadLocalCollections();
       const sys = await getDynamicSystemCollections();
       if (cancelled) return;
@@ -56,6 +74,7 @@ export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: T
 
     const handleProfileChange = () => {
       setCollections([]);
+      setAddonUrlById(null);
       load();
     };
     
@@ -73,6 +92,8 @@ export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: T
     router.push(`/collection/${encodeURIComponent(folder.id)}`);
   };
 
+  let rowCursor = 0;
+
   return (
     <>
       {collections.map((col) => {
@@ -80,13 +101,19 @@ export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: T
         if (col.viewMode === "ROWS") {
           return (
             <div key={col.id} className="mb-4">
-              {col.folders?.map((folder) => (
-                <FolderAsMovieRow
-                  key={`${col.id}:${folder.id}`}
-                  folder={folder}
-                  onSelectMovie={onSelectMovie}
-                />
-              ))}
+              {col.folders?.map((folder) => {
+                const rowIndex = rowCursor;
+                rowCursor += 1;
+                return (
+                  <FolderAsMovieRow
+                    key={`${col.id}:${folder.id}`}
+                    folder={folder}
+                    rowIndex={rowIndex}
+                    addonUrlById={addonUrlById}
+                    onSelectMovie={onSelectMovie}
+                  />
+                );
+              })}
             </div>
           );
         }
@@ -262,14 +289,20 @@ function CollectionRow({
  */
 function FolderAsMovieRow({
   folder,
+  rowIndex,
+  addonUrlById,
   onSelectMovie,
 }: {
   folder: CollectionFolder;
+  rowIndex: number;
+  addonUrlById: Map<string, string> | null;
   onSelectMovie: (m: TMDBMovie) => void;
 }) {
   const [metas, setMetas] = useState<CatalogMeta[]>([]);
   const [loading, setLoading] = useState(true);
+  const [nearViewport, setNearViewport] = useState(rowIndex < 3);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
@@ -278,56 +311,90 @@ function FolderAsMovieRow({
   };
 
   useEffect(() => {
-    let active = true;
-    const loadData = async () => {
-      try {
-        const idToUrl = new Map<string, string>();
-        const sources: CollectionSource[] = (folder.sources && folder.sources.length > 0)
-          ? folder.sources
-          : (folder.catalogSources || []).map((c) => ({ provider: "addon", ...c }));
-
-        const hasAddonSourcesNeedingLookup = sources.some(
-          (s) => (!s.provider || s.provider === "addon") && !s.url
-        );
-        if (hasAddonSourcesNeedingLookup) {
-          const addons = await fetchAddons();
-          await Promise.all(
-            addons.map(async (a) => {
-              const manifest = a.manifest || (await fetchAddonManifest(a.url));
-              if (manifest?.id) idToUrl.set(manifest.id, a.url);
-            }),
-          );
+    if (nearViewport) return;
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
         }
+      },
+      { rootMargin: "700px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [nearViewport]);
 
-        const metaLists = await Promise.all(
-          sources.map(async (s) => {
-            const config = { ...s };
-            if (s.provider === "tmdb" || s.tmdbSourceType || (!s.provider && !s.addonId && !s.catalogId)) {
-              return fetchTmdbCollectionSource(s);
-            }
-            let url = config.url || (config.addonId ? idToUrl.get(config.addonId) : undefined);
-            if (url && url.includes("v3-cinemeta.strem.io")) {
-              if (config.catalogId === "imdbRating" || config.catalogId === "featured") {
-                url = "https://cinemeta-catalogs.strem.io/imdbRating/manifest.json";
-                config.catalogId = "imdbRating";
-              } else {
-                url = "https://cinemeta-catalogs.strem.io/top/manifest.json";
-                config.catalogId = "top";
-              }
-            }
-            if (!url || !config.type || !config.catalogId) return [];
-            return fetchCollectionCatalog(url, config.type, config.catalogId, config.genre);
-          }),
-        );
+  useEffect(() => {
+    if (!nearViewport) return;
+    let active = true;
+    const resolveSourceUrl = (s: CollectionSource): { url?: string; catalogId?: string; isTmdb: boolean } => {
+      if (s.provider === "tmdb" || s.tmdbSourceType || (!s.provider && !s.addonId && !s.catalogId)) {
+        return { isTmdb: true };
+      }
+      let url = s.url || (s.addonId ? addonUrlById?.get(s.addonId) : undefined);
+      let catalogId = s.catalogId;
+      if (url && url.includes("v3-cinemeta.strem.io")) {
+        if (catalogId === "imdbRating" || catalogId === "featured") {
+          url = "https://cinemeta-catalogs.strem.io/imdbRating/manifest.json";
+          catalogId = "imdbRating";
+        } else {
+          url = "https://cinemeta-catalogs.strem.io/top/manifest.json";
+          catalogId = "top";
+        }
+      }
+      return { url, catalogId, isTmdb: false };
+    };
 
-        if (!active) return;
+    const loadData = async () => {
+      const sources: CollectionSource[] = (folder.sources && folder.sources.length > 0)
+        ? folder.sources
+        : (folder.catalogSources || []).map((c) => ({ provider: "addon", ...c }));
+      const hasAddonSourcesNeedingLookup = sources.some(
+        (s) => (!s.provider || s.provider === "addon") && !s.url,
+      );
+      if (hasAddonSourcesNeedingLookup && !addonUrlById) return;
+
+      const dedupeMetas = (lists: CatalogMeta[][]) => {
         const seen = new Set<string>();
-        const unique = metaLists.flat().filter((m) => {
+        return lists.flat().filter((m) => {
           if (!m.id || seen.has(m.id)) return false;
           seen.add(m.id);
           return true;
         });
-        setMetas(unique);
+      };
+
+      try {
+        const cachedLists = sources.map((s) => {
+          const resolved = resolveSourceUrl(s);
+          if (resolved.isTmdb || !resolved.url || !s.type || !resolved.catalogId) return [];
+          return readCachedCollectionCatalog(resolved.url, s.type, resolved.catalogId, s.genre) ?? [];
+        });
+        const cachedUnique = dedupeMetas(cachedLists);
+        if (active && cachedUnique.length > 0) {
+          setMetas(cachedUnique);
+          setLoading(false);
+        }
+
+        const metaLists = await Promise.all(
+          sources.map(async (s) => {
+            const resolved = resolveSourceUrl(s);
+            if (resolved.isTmdb) return fetchTmdbCollectionSource(s);
+            if (!resolved.url || !s.type || !resolved.catalogId) return [];
+            return fetchCollectionCatalog(resolved.url, s.type, resolved.catalogId, s.genre);
+          }),
+        );
+
+        if (!active) return;
+        const unique = dedupeMetas(metaLists);
+        if (unique.length > 0 || cachedUnique.length === 0) {
+          setMetas(unique);
+        }
       } catch (err) {
         console.error("Failed to load movie row", err);
       } finally {
@@ -336,7 +403,7 @@ function FolderAsMovieRow({
     };
     loadData();
     return () => { active = false; };
-  }, [folder.id, folder.sources, folder.catalogSources]);
+  }, [folder.id, folder.sources, folder.catalogSources, addonUrlById, nearViewport]);
 
   const handleMovieClick = async (meta: CatalogMeta) => {
     setResolvingId(meta.id);
@@ -384,7 +451,7 @@ function FolderAsMovieRow({
   const landscape = shape === "landscape" || shape === "wide";
 
   return (
-    <div className={`mb-8 relative group [content-visibility:auto] ${landscape
+    <div ref={containerRef} className={`mb-8 relative group [content-visibility:auto] ${landscape
       ? "[contain-intrinsic-block-size:auto_14.625rem] sm:[contain-intrinsic-block-size:auto_15.75rem]"
       : "[contain-intrinsic-block-size:auto_20.25rem] sm:[contain-intrinsic-block-size:auto_21.75rem]"}`}>
       <div
@@ -420,6 +487,7 @@ function FolderAsMovieRow({
                 subtitle={extractYear(meta.releaseInfo)}
                 posterUrl={meta.poster ? normalizeGithubUrl(meta.poster) : null}
                 variant={landscape ? "landscape" : "poster"}
+                priority={rowIndex < 2 && idx < 4}
                 resolving={resolvingId === meta.id}
                 onClick={() => handleMovieClick(meta)}
               />

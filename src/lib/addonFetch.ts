@@ -1,0 +1,149 @@
+const CATALOG_SWR_KEY = "nuvio_cat_swr_v1";
+const CATALOG_SWR_TTL_MS = 3 * 60_000;
+const MAX_CATALOG_SWR_ENTRIES = 30;
+
+const tmdbCardPosterPattern = /^\/t\/p\/(?:original|w780)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
+const tmdbCardLandscapePattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
+
+function fnv1aHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Retry once on gateway HTTP 503 warm-up responses while respecting Retry-After and AbortSignal. */
+export async function fetchWith503Retry(
+  url: string | URL,
+  init?: RequestInit,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const response = await fetchImpl(url, init);
+  if (response.status !== 503) return response;
+  const retryHeader = Number.parseFloat(response.headers.get("retry-after") ?? "");
+  const delayMs = Number.isFinite(retryHeader) && retryHeader > 0
+    ? Math.min(2500, Math.max(800, Math.round(retryHeader * 1000)))
+    : 1200;
+  await response.body?.cancel().catch(() => undefined);
+  await waitWithAbort(delayMs, init?.signal);
+  return fetchImpl(url, init);
+}
+
+/** Downscale oversized TMDB poster/landscape card URLs without affecting SVG assets or detail banners. */
+export function optimizeCardImageUrl(
+  url: string | null | undefined,
+  variant: "poster" | "landscape",
+): string | undefined {
+  if (!url) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.hostname !== "image.tmdb.org" || parsed.search) return url;
+  if (variant === "poster") {
+    const match = tmdbCardPosterPattern.exec(parsed.pathname);
+    return match ? `https://image.tmdb.org/t/p/w500/${match[1]}` : url;
+  }
+  const match = tmdbCardLandscapePattern.exec(parsed.pathname);
+  return match ? `https://image.tmdb.org/t/p/w780/${match[1]}` : url;
+}
+
+interface CatalogCacheEntry<T> {
+  at: number;
+  items: T[];
+}
+
+const memoryCatalogCache = new Map<string, CatalogCacheEntry<unknown>>();
+
+function buildCatalogCacheKey(
+  scope: string,
+  manifestUrl: string,
+  type: string,
+  catalogId: string,
+  genre?: string,
+): string {
+  const hash = fnv1aHash(JSON.stringify([manifestUrl, type, catalogId, genre?.trim() ?? ""]));
+  return `${scope}:${hash}`;
+}
+
+export function readCachedCatalog<T>(
+  scope: string | null | undefined,
+  manifestUrl: string,
+  type: string,
+  catalogId: string,
+  genre?: string,
+  now = Date.now(),
+): T[] | null {
+  if (!scope) return null;
+  const key = buildCatalogCacheKey(scope, manifestUrl, type, catalogId, genre);
+  const inMem = memoryCatalogCache.get(key) as CatalogCacheEntry<T> | undefined;
+  if (inMem && now - inMem.at < CATALOG_SWR_TTL_MS && inMem.items.length > 0) {
+    return inMem.items;
+  }
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(CATALOG_SWR_KEY);
+    if (!raw) return null;
+    const store = JSON.parse(raw) as Record<string, CatalogCacheEntry<T>>;
+    const hit = store?.[key];
+    if (!hit || now - hit.at >= CATALOG_SWR_TTL_MS || !Array.isArray(hit.items) || !hit.items.length) {
+      return null;
+    }
+    memoryCatalogCache.set(key, hit);
+    return hit.items;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedCatalog<T>(
+  scope: string | null | undefined,
+  manifestUrl: string,
+  type: string,
+  catalogId: string,
+  genre: string | undefined,
+  items: T[],
+  now = Date.now(),
+): void {
+  if (!scope || !items.length) return;
+  const key = buildCatalogCacheKey(scope, manifestUrl, type, catalogId, genre);
+  const entry: CatalogCacheEntry<T> = { at: now, items };
+  if (memoryCatalogCache.size >= MAX_CATALOG_SWR_ENTRIES) {
+    const oldest = memoryCatalogCache.keys().next().value;
+    if (oldest) memoryCatalogCache.delete(oldest);
+  }
+  memoryCatalogCache.set(key, entry);
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.sessionStorage.getItem(CATALOG_SWR_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, CatalogCacheEntry<unknown>>) : {};
+    const pruned = Object.entries(parsed)
+      .filter(([, val]) => val && now - val.at < CATALOG_SWR_TTL_MS)
+      .slice(-(MAX_CATALOG_SWR_ENTRIES - 1));
+    window.sessionStorage.setItem(
+      CATALOG_SWR_KEY,
+      JSON.stringify({ ...Object.fromEntries(pruned), [key]: entry }),
+    );
+  } catch {
+    // Storage quota full or blocked; in-memory cache still works cleanly.
+  }
+}

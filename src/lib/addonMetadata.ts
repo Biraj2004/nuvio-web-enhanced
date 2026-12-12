@@ -1,4 +1,5 @@
 import type { CatalogMeta } from "./catalogs";
+import { fetchWith503Retry } from "./addonFetch";
 import { fetchAddonManifest, fetchAddons } from "./addons";
 import { config } from "./config";
 import {
@@ -81,7 +82,7 @@ export async function fetchKitsuResumeMetadata(id: string, isActive: () => boole
         if (!manifest || !isActive()) return null;
         const type = ["series", "anime.series"].find((value) => supportsAddonMeta(manifest, value, id));
         if (!type) return null;
-        const response = await fetch(addonMetaUrl(url, type, id), { signal, credentials: "omit" });
+        const response = await fetchWith503Retry(addonMetaUrl(url, type, id), { signal, credentials: "omit" });
         if (!response.ok || !isActive()) return null;
         const payload: unknown = (await response.json())?.meta;
         const display = readKitsuResumeMetadata(payload, id);
@@ -134,7 +135,7 @@ export async function resolveAddonTitle(source: AddonTitleSource, signal?: Abort
     signal?.throwIfAborted();
     metaSupported = supportsAddonMeta(manifest, source.type, preview.id);
     if (metaSupported) {
-      const response = await fetch(addonMetaUrl(url, source.type, preview.id), { signal: requestSignal, credentials: "omit" });
+      const response = await fetchWith503Retry(addonMetaUrl(url, source.type, preview.id), { signal: requestSignal, credentials: "omit" });
       const data = response.ok ? (await response.json())?.meta : null;
       details = readAddonMetaPayload<AddonDetails>(data, preview.id);
     }

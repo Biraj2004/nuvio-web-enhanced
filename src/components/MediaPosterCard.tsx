@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { optimizeCardImageUrl } from "@/lib/addonFetch";
 
 export interface MediaPosterCardProps {
   title: string;
@@ -9,6 +10,7 @@ export interface MediaPosterCardProps {
   posterUrl?: string | null;
   variant?: "poster" | "landscape";
   fullWidth?: boolean;
+  priority?: boolean;
   resolving?: boolean;
   progressPct?: number;
   ariaLabel?: string;
@@ -27,6 +29,7 @@ export default function MediaPosterCard({
   posterUrl,
   variant = "poster",
   fullWidth = false,
+  priority = false,
   resolving = false,
   progressPct,
   ariaLabel,
@@ -35,7 +38,8 @@ export default function MediaPosterCard({
 }: MediaPosterCardProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const displayTitle = title.trim() || "Untitled";
-  const showImage = Boolean(posterUrl && failedSrc !== posterUrl);
+  const resolvedPosterUrl = optimizeCardImageUrl(posterUrl, variant);
+  const showImage = Boolean(resolvedPosterUrl && failedSrc !== resolvedPosterUrl);
 
   const sizeClass = fullWidth
     ? "w-full"
@@ -58,13 +62,14 @@ export default function MediaPosterCard({
         {showImage ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img
-            src={posterUrl!}
+            src={resolvedPosterUrl!}
             alt={displayTitle}
             className="w-full h-full object-cover"
-            loading="lazy"
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority ? "high" : "auto"}
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => setFailedSrc(posterUrl ?? null)}
+            onError={() => setFailedSrc(resolvedPosterUrl ?? null)}
           />
         ) : fallbackContent ? (
           fallbackContent

@@ -8,6 +8,8 @@
  */
 
 import { readAddonTitleDetails, type TitleDetails } from "./titleDetails";
+import { getLibraryScope } from "./library";
+import { fetchWith503Retry, readCachedCatalog, writeCachedCatalog } from "./addonFetch";
 
 export interface CatalogMeta {
   id: string;            // Stremio id (often an imdb id like tt..., or tmdb:123)
@@ -86,7 +88,7 @@ export async function searchCollectionCatalog(
     if (!trimmed) return [];
     const { base, query } = baseFromManifest(manifestUrl);
     const url = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}/search=${encodeURIComponent(trimmed)}.json${query}`;
-    const res = await fetch(url, { signal });
+    const res = await fetchWith503Retry(url, { signal });
     if (!res.ok) {
       if (reportFailure && res.status !== 404) throw new Error("Catalog search failed");
       return [];
@@ -97,6 +99,15 @@ export async function searchCollectionCatalog(
     if (reportFailure) throw error;
     return [];
   }
+}
+
+export function readCachedCollectionCatalog(
+  manifestUrl: string,
+  type: string,
+  catalogId: string,
+  genre?: string,
+): CatalogMeta[] | null {
+  return readCachedCatalog<CatalogMeta>(getLibraryScope(), manifestUrl, type, catalogId, genre);
 }
 
 export async function fetchCollectionCatalog(
@@ -119,10 +130,14 @@ export async function fetchCollectionCatalog(
 
     const extraPart = extraParts.length > 0 ? `/${extraParts.join("&")}` : "";
     const url = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}${extraPart}.json${query}`;
-    const res = await fetch(url);
+    const res = await fetchWith503Retry(url);
     if (!res.ok) return [];
     const data = await res.json();
-    return normalizeCatalogMetas(data?.metas, type).map((item) => ({ ...item, manifestUrl }));
+    const items = normalizeCatalogMetas(data?.metas, type).map((item) => ({ ...item, manifestUrl }));
+    if (!skip && items.length > 0) {
+      writeCachedCatalog(getLibraryScope(), manifestUrl, type, catalogId, genre, items);
+    }
+    return items;
   } catch {
     return [];
   }
