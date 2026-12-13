@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 export default function ExtensionsPage() {
   return (
-    <div className="min-h-dvh bg-(--nuvio-bg) text-(--nuvio-text)">
+    <div className="min-h-svh bg-(--nuvio-bg) text-(--nuvio-text)">
       <Sidebar />
       <main className="nuvio-shell-content">
         <div className="mx-auto max-w-6xl px-4 pt-7 sm:px-7 sm:pt-10 lg:px-10">

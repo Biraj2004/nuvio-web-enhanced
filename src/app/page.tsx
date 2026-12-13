@@ -50,7 +50,7 @@ export default function Home() {
 
   return (
     <div
-      className="min-h-dvh flex flex-col"
+      className="min-h-svh flex flex-col"
       style={{ background: "linear-gradient(135deg, #0d0d0d 0%, #1a0a1a 50%, #0a0d1a 100%)" }}
     >
       {/* Top bar */}

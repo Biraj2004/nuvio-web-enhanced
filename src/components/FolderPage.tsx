@@ -771,7 +771,7 @@ export default function FolderPage() {
 
   if (!mounted || !folder) {
     return (
-      <div className="min-h-dvh bg-[#111] flex items-center justify-center">
+      <div className="min-h-svh bg-[#111] flex items-center justify-center">
         <div className="w-12 h-12 border-4 border-white/10 border-t-white rounded-full animate-spin" />
       </div>
     );
@@ -779,7 +779,7 @@ export default function FolderPage() {
 
   return (
     <div
-      className="min-h-dvh bg-[#111] text-white flex flex-col"
+      className="min-h-svh bg-[#111] text-white flex flex-col"
       style={{
         opacity: showContent ? 1 : 0,
         transform: showContent ? "none" : "scale(0.985)",

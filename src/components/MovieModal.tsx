@@ -472,7 +472,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
         </div>
         {saveError && <p role="alert" className="px-5 py-3 text-sm text-red-300">{saveError}</p>}
         {/* Backdrop image */}
-        <div className="relative h-[clamp(11rem,40dvh,14rem)] sm:h-[clamp(12rem,46dvh,20rem)] w-full">
+        <div className="relative h-[clamp(11rem,40svh,14rem)] sm:h-[clamp(12rem,46svh,20rem)] w-full">
           {backdrop ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img

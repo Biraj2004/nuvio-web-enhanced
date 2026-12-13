@@ -383,7 +383,7 @@ function FolderAsMovieRow({
           observer.disconnect();
         }
       },
-      { rootMargin: "1200px 0px" },
+      { rootMargin: "700px 0px" },
     );
     observer.observe(node);
     return () => observer.disconnect();

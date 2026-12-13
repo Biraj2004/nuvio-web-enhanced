@@ -3,7 +3,7 @@ import AuthScreen from "@/components/AuthScreen";
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-dvh bg-[#0d0d0d]" />}>
+    <Suspense fallback={<div className="min-h-svh bg-[#0d0d0d]" />}>
       <AuthScreen />
     </Suspense>
   );
