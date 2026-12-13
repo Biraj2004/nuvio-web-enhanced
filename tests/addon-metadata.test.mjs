@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildAddonArcOptions,
+  formatOverviewForDisplay,
   isAddonDetailUnavailable,
   metadataImage,
   nextAddonEpisode,
@@ -298,4 +299,34 @@ test("buildAddonArcOptions rejects weak (<50%) matches and handles blank TMDB gr
   });
   assert.deepEqual(unnamed.map((o) => o.label), ["All Episodes (Ep 1–4)", "Arc 1 (Ep 1–2)", "Second (Ep 3–4)"]);
   assert.equal(unnamed[1].episodes[0].title, "[Filler] Ep 1");
+});
+
+test("formatOverviewForDisplay removes duplicate bold or bracketed Title lines and extracts Next Airing badges cleanly", () => {
+  // Duplicate bracketed bold title matches MovieModal heading -> stripped cleanly, body preserved.
+  assert.deepEqual(
+    formatOverviewForDisplay("[𝗧𝗶𝘁𝗹𝗲: 𝗦𝗽𝗶𝗱𝗲𝗿-𝗠𝗮𝗻: 𝗕𝗿𝗮𝗻𝗱 𝗡𝗲𝘄 𝗗𝗮𝘆]\n\nFighting crime full-time.", "Spider-Man: Brand New Day"),
+    { body: "Fighting crime full-time." },
+  );
+
+  // Duplicate unbracketed bold title + accented characters + [Next Airing] badge.
+  assert.deepEqual(
+    formatOverviewForDisplay(
+      "𝗧𝗶𝘁𝗹𝗲: 𝗣𝗼𝗸𝗲́𝗺𝗼𝗻\n[Next Airing: Episode 12 releases in 6d]\n\nPara 1.\n\nPara 2.",
+      "Pokémon",
+    ),
+    { nextAiring: "Episode 12 releases in 6d", body: "Para 1.\n\nPara 2." },
+  );
+
+  // When add-on title includes a season suffix missing from fallback heading, keep it as clean subtitleCue.
+  assert.deepEqual(
+    formatOverviewForDisplay(
+      "[𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮]\n[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs...",
+      "Black Clover",
+    ),
+    {
+      subtitleCue: "Black Clover Season 2",
+      nextAiring: "Episode 12 releases in 6d",
+      body: "As tyranny engulfs...",
+    },
+  );
 });

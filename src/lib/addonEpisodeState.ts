@@ -483,3 +483,65 @@ export function isAddonDetailUnavailable(options: {
   if (!options.hasOfficialTmdb) return true;
   return options.isSeries && options.useAddonEpisodes;
 }
+
+export interface FormattedOverviewDisplay {
+  subtitleCue?: string;
+  nextAiring?: string;
+  body: string;
+}
+
+/**
+ * Normalizes leading Title / [Next Airing] add-on headers for Nuvio Web detail views:
+ * strips bold or ASCII Title prefixes that duplicate the visible heading, lifts [Next Airing: ...]
+ * into its own status badge string, and preserves remaining synopsis lines cleanly.
+ */
+export function formatOverviewForDisplay(overview: string, visibleTitle: string): FormattedOverviewDisplay {
+  let remaining = overview.trimStart();
+  if (!remaining) return { body: "" };
+
+  const foldForCompare = (value: string) =>
+    value.normalize("NFKD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+  let subtitleCue: string | undefined;
+  const firstBreak = /\r?\n/.exec(remaining);
+  const firstLine = firstBreak ? remaining.slice(0, firstBreak.index).trim() : remaining.trim();
+  const unwrapped = firstLine.startsWith("[") && firstLine.endsWith("]")
+    ? firstLine.slice(1, -1).trim()
+    : firstLine;
+  const normalizedTitleMatch = /^Title:\s*(.+)$/i.exec(unwrapped.normalize("NFKD"));
+  if (normalizedTitleMatch) {
+    const extracted = normalizedTitleMatch[1].trim().normalize("NFC");
+    if (foldForCompare(extracted) !== foldForCompare(visibleTitle)) {
+      subtitleCue = extracted;
+    }
+    remaining = firstBreak ? remaining.slice(firstBreak.index + firstBreak[0].length).replace(/^(?:[ \t]*\r?\n)+|^[ \t]+/, "") : "";
+  }
+
+  let nextAiring: string | undefined;
+  const airingPattern = /\[Next Airing:\s*([^\r\n\]]+)\]/i;
+  const airingMatch = airingPattern.exec(remaining);
+  if (airingMatch) {
+    nextAiring = airingMatch[1].trim();
+    const lines = remaining.split(/\r?\n/);
+    const kept: string[] = [];
+    for (const line of lines) {
+      const cleaned = line
+        .replace(/([ \t]*)\[Next Airing:[^\r\n\]]*\]([ \t]*)/gi, (full, pre, post, offset, src) =>
+          offset > 0 && offset + full.length < src.length && (pre || post) ? " " : "")
+        .replace(/[ \t]+$/, "");
+      if (!cleaned.trim() && (kept.length === 0 || !kept[kept.length - 1].trim())) {
+        continue;
+      }
+      if (cleaned.trim() || kept.length > 0) {
+        kept.push(cleaned);
+      }
+    }
+    remaining = kept.join("\n").trim();
+  }
+
+  return {
+    ...(subtitleCue ? { subtitleCue } : {}),
+    ...(nextAiring ? { nextAiring } : {}),
+    body: remaining,
+  };
+}

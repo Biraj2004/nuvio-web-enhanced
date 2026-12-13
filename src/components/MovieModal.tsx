@@ -14,6 +14,7 @@ import type { TmdbEpisodeGroupDetail } from "@/lib/addonEpisodeState";
 import {
   buildAddonArcOptions,
   filterAiredEpisodeEntries,
+  formatOverviewForDisplay,
   metadataImage,
   resolveAddonTitle,
   selectPreferredEpisodeGroup,
@@ -709,14 +710,23 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
             </p>
           )}
           {movie.overview && (() => {
-            const trimmedOverview = movie.overview.trimStart();
-            const titleLineMatch = /^Title:\s*([^\r\n]+)(?:(?:\r?\n){1,2}([\s\S]*))?$/i.exec(trimmedOverview);
-            const displayOverview = titleLineMatch && titleLineMatch[1].trim().toLowerCase() === title.trim().toLowerCase()
-              ? (titleLineMatch[2] ?? "")
-              : movie.overview;
-            return displayOverview ? (
-              <p className="text-[#aaa] text-sm leading-relaxed mb-6 max-w-2xl">{displayOverview}</p>
-            ) : null;
+            const { subtitleCue, nextAiring, body } = formatOverviewForDisplay(movie.overview, title);
+            if (!subtitleCue && !nextAiring && !body) return null;
+            return (
+              <div className="mb-6 max-w-2xl space-y-2.5">
+                {subtitleCue && (
+                  <p className="text-sm font-semibold text-white/90">{subtitleCue}</p>
+                )}
+                {nextAiring && (
+                  <p className="inline-flex items-center rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-xs font-medium text-amber-200">
+                    Next Airing: {nextAiring}
+                  </p>
+                )}
+                {body && (
+                  <p className="text-[#aaa] text-sm leading-relaxed whitespace-pre-line">{body}</p>
+                )}
+              </div>
+            );
           })()}
           {cast.length > 0 && (
             <section aria-labelledby={castHeadingId} className="mt-6 border-t border-white/10 pt-5">

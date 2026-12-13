@@ -14,6 +14,7 @@ import {
 export {
   buildAddonArcOptions,
   filterAiredEpisodeEntries,
+  formatOverviewForDisplay,
   metadataImage,
   nextAddonEpisode,
   selectPreferredEpisodeGroup,
