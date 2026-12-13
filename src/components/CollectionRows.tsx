@@ -134,8 +134,8 @@ export default function CollectionRows({ onSelectMovie }: { onSelectMovie: (m: T
               {[1, 2, 3, 4, 5, 6].map((i) => (
                 <div key={i} className="w-36 sm:w-40 shrink-0">
                   <div className="aspect-2/3 rounded-xl bg-white/5 animate-pulse" />
-                  <div className="mt-2 h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
-                  <div className="mt-1 h-3 w-1/3 rounded bg-white/5 animate-pulse" />
+                  <div className="mt-2 h-5 w-4/5 rounded bg-white/10 animate-pulse" />
+                  <div className="mt-0.5 h-4 w-1/3 rounded bg-white/5 animate-pulse" />
                 </div>
               ))}
             </div>
@@ -229,8 +229,15 @@ function CollectionRow({
 
   if (folders.length === 0) return null;
 
+  const firstShape = folders[0]?.tileShape || "landscape";
+  const intrinsicRowSize = firstShape === "poster"
+    ? "[contain-intrinsic-block-size:auto_20.5rem] sm:[contain-intrinsic-block-size:auto_22rem]"
+    : firstShape === "wide"
+      ? "[contain-intrinsic-block-size:auto_14.5rem] sm:[contain-intrinsic-block-size:auto_15.5rem]"
+      : "[contain-intrinsic-block-size:auto_15.25rem] sm:[contain-intrinsic-block-size:auto_16.25rem]";
+
   return (
-    <div className="mb-8 relative group [content-visibility:auto] [contain-intrinsic-block-size:auto_18rem]">
+    <div className={`mb-8 relative group [content-visibility:auto] ${intrinsicRowSize}`}>
       <div className="flex items-center gap-2 mb-3 ml-1">
         <h2 className="text-white font-bold text-lg tracking-wide">{collection.title}</h2>
         <span className="text-[11px] bg-white/10 text-gray-300 font-semibold px-2 py-0.5 rounded-full border border-white/5">
@@ -383,7 +390,7 @@ function FolderAsMovieRow({
           observer.disconnect();
         }
       },
-      { rootMargin: "700px 0px" },
+      { rootMargin: "1200px 0px" },
     );
     observer.observe(node);
     return () => observer.disconnect();
@@ -516,9 +523,9 @@ function FolderAsMovieRow({
   const landscape = shape === "landscape" || shape === "wide";
 
   return (
-    <div ref={containerRef} className={`mb-8 relative group [content-visibility:auto] ${landscape
-      ? "[contain-intrinsic-block-size:auto_14.625rem] sm:[contain-intrinsic-block-size:auto_15.75rem]"
-      : "[contain-intrinsic-block-size:auto_20.25rem] sm:[contain-intrinsic-block-size:auto_21.75rem]"}`}>
+    <div ref={containerRef} className={`mb-8 relative group ${loading ? "" : "[content-visibility:auto]"} ${landscape
+      ? "[contain-intrinsic-block-size:auto_15.125rem] sm:[contain-intrinsic-block-size:auto_16.25rem]"
+      : "[contain-intrinsic-block-size:auto_20.5rem] sm:[contain-intrinsic-block-size:auto_22rem]"}`}>
       <div
         onClick={handleHeaderClick}
         className="flex items-center gap-2 cursor-pointer group/header w-fit mb-3 ml-1"
@@ -539,8 +546,8 @@ function FolderAsMovieRow({
               {[1, 2, 3, 4, 5, 6].map((i) => (
                 <div key={i} className={`shrink-0 ${landscape ? "w-56 sm:w-64" : "w-36 sm:w-40"}`}>
                   <div className={`animate-pulse rounded-xl bg-white/5 ${landscape ? "aspect-video" : "aspect-2/3"}`} />
-                  <div className="mt-2 h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
-                  <div className="mt-1 h-3 w-1/3 rounded bg-white/5 animate-pulse" />
+                  <div className="mt-2 h-5 w-4/5 rounded bg-white/10 animate-pulse" />
+                  <div className="mt-0.5 h-4 w-1/3 rounded bg-white/5 animate-pulse" />
                 </div>
               ))}
             </div>

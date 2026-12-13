@@ -93,7 +93,7 @@ export default function HeroBanner() {
 
   if (loading) {
     return (
-      <div className="relative h-[68dvh] min-h-104 max-h-184 bg-[#1a1a1a] animate-pulse rounded-none">
+      <div className="relative h-[68svh] min-h-104 max-h-184 bg-[#1a1a1a] animate-pulse rounded-none">
         <div className="absolute bottom-24 left-6 space-y-3">
           <div className="h-12 w-80 bg-[#2a2a2a] rounded-xl" />
           <div className="h-4 w-96 bg-[#2a2a2a] rounded" />
@@ -124,7 +124,7 @@ export default function HeroBanner() {
 
   return (
     <>
-      <div ref={heroRef} className="relative h-[68dvh] min-h-104 max-h-184 overflow-hidden">
+      <div ref={heroRef} className="relative h-[68svh] min-h-104 max-h-184 overflow-hidden">
         {movie.background && (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img

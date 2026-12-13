@@ -109,8 +109,8 @@ export default function ContentRow({ title, url, large, first, onSelectMovie }: 
           {Array.from({ length: 7 }).map((_, i) => (
             <div key={i} className={`shrink-0 ${large ? "w-36 sm:w-40" : "w-56 sm:w-64"}`}>
               <div className={`animate-pulse rounded-xl bg-white/5 ${large ? "aspect-2/3" : "aspect-video"}`} />
-              <div className="mt-2 h-3.5 w-4/5 rounded bg-white/10 animate-pulse" />
-              <div className="mt-1 h-3 w-1/3 rounded bg-white/5 animate-pulse" />
+              <div className="mt-2 h-5 w-4/5 rounded bg-white/10 animate-pulse" />
+              <div className="mt-0.5 h-4 w-1/3 rounded bg-white/5 animate-pulse" />
             </div>
           ))}
         </div>
