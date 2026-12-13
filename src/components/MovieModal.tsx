@@ -708,9 +708,16 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
                 className="text-(--nuvio-text) underline">{retryingDetails ? "Retrying…" : "Retry"}</button>
             </p>
           )}
-          {movie.overview && (
-            <p className="text-[#aaa] text-sm leading-relaxed mb-6 max-w-2xl">{movie.overview}</p>
-          )}
+          {movie.overview && (() => {
+            const trimmedOverview = movie.overview.trimStart();
+            const titleLineMatch = /^Title:\s*([^\r\n]+)(?:(?:\r?\n){1,2}([\s\S]*))?$/i.exec(trimmedOverview);
+            const displayOverview = titleLineMatch && titleLineMatch[1].trim().toLowerCase() === title.trim().toLowerCase()
+              ? (titleLineMatch[2] ?? "")
+              : movie.overview;
+            return displayOverview ? (
+              <p className="text-[#aaa] text-sm leading-relaxed mb-6 max-w-2xl">{displayOverview}</p>
+            ) : null;
+          })()}
           {cast.length > 0 && (
             <section aria-labelledby={castHeadingId} className="mt-6 border-t border-white/10 pt-5">
               <h3 id={castHeadingId} className="mb-4 text-lg font-semibold text-white">Cast</h3>
