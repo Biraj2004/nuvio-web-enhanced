@@ -5,7 +5,7 @@ const MANIFEST_SWR_KEY = "nuvio_manifest_swr_v1";
 const MANIFEST_SWR_TTL_MS = 5 * 60_000;
 const MAX_MANIFEST_SWR_ENTRIES = 16;
 
-const tmdbCardPosterPattern = /^\/t\/p\/(?:original|w780)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
+const tmdbCardPosterPattern = /^\/t\/p\/(?:original|w780|w600_and_h900_bestv2)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 const tmdbCardLandscapePattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 
 function fnv1aHash(value: string): string {

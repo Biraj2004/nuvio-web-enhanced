@@ -64,6 +64,10 @@ test("optimizeCardImageUrl downscales oversized TMDB card rasters while keeping 
     "https://image.tmdb.org/t/p/w500/poster.webp",
   );
   assert.equal(
+    optimizeCardImageUrl("https://image.tmdb.org/t/p/w600_and_h900_bestv2/poster.jpg", "poster"),
+    "https://image.tmdb.org/t/p/w500/poster.jpg",
+  );
+  assert.equal(
     optimizeCardImageUrl("https://image.tmdb.org/t/p/original/backdrop.jpg", "landscape"),
     "https://image.tmdb.org/t/p/w780/backdrop.jpg",
   );

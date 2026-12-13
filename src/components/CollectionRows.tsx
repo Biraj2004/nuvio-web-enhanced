@@ -487,6 +487,7 @@ function FolderAsMovieRow({
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
+  const [preloadedIndices, setPreloadedIndices] = useState<Set<number>>(() => new Set());
 
   const checkScroll = () => {
     if (!rowRef.current) return;
@@ -506,6 +507,42 @@ function FolderAsMovieRow({
       observer.disconnect();
     };
   }, [metas]);
+
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el || loading || metas.length === 0 || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const revealed: number[] = [];
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const idx = Number((entry.target as HTMLElement).dataset.cardIdx);
+          if (Number.isInteger(idx)) revealed.push(idx);
+          observer.unobserve(entry.target);
+        }
+        if (revealed.length > 0) {
+          setPreloadedIndices((prev) => {
+            const next = new Set(prev);
+            let changed = false;
+            for (const idx of revealed) {
+              if (!next.has(idx)) {
+                next.add(idx);
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+      },
+      { root: el, rootMargin: "0px 420px 0px 120px", threshold: 0 },
+    );
+    for (const child of Array.from(el.children)) {
+      if ((child as HTMLElement).dataset.cardIdx !== undefined) {
+        observer.observe(child);
+      }
+    }
+    return () => observer.disconnect();
+  }, [metas, loading]);
 
   const scrollLeft = () => rowRef.current?.scrollBy({ left: -600, behavior: "smooth" });
   const scrollRight = () => rowRef.current?.scrollBy({ left: 600, behavior: "smooth" });
@@ -546,11 +583,13 @@ function FolderAsMovieRow({
             metas.map((meta, idx) => (
               <MediaPosterCard
                 key={`${meta.id}-${idx}`}
+                cardIndex={idx}
                 title={meta.name}
                 subtitle={extractYear(meta.releaseInfo)}
                 posterUrl={meta.poster ? normalizeGithubUrl(meta.poster) : null}
                 variant={landscape ? "landscape" : "poster"}
                 priority={rowIndex < 2 && idx < 4}
+                eager={preloadedIndices.has(idx)}
                 resolving={resolvingId === meta.id}
                 onClick={() => handleMovieClick(meta)}
               />

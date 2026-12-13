@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { optimizeCardImageUrl } from "@/lib/addonFetch";
 
 export interface MediaPosterCardProps {
@@ -11,6 +11,8 @@ export interface MediaPosterCardProps {
   variant?: "poster" | "landscape";
   fullWidth?: boolean;
   priority?: boolean;
+  eager?: boolean;
+  cardIndex?: number;
   resolving?: boolean;
   progressPct?: number;
   ariaLabel?: string;
@@ -30,16 +32,28 @@ export default function MediaPosterCard({
   variant = "poster",
   fullWidth = false,
   priority = false,
+  eager = false,
+  cardIndex,
   resolving = false,
   progressPct,
   ariaLabel,
   onClick,
   fallbackContent,
 }: MediaPosterCardProps) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [retryState, setRetryState] = useState<{ src: string; attempt: number; failed: boolean } | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const displayTitle = title.trim() || "Untitled";
   const resolvedPosterUrl = optimizeCardImageUrl(posterUrl, variant);
-  const showImage = Boolean(resolvedPosterUrl && failedSrc !== resolvedPosterUrl);
+  const currentAttempt = retryState && retryState.src === resolvedPosterUrl ? retryState.attempt : 0;
+  const hasPermanentError = Boolean(retryState && retryState.src === resolvedPosterUrl && retryState.failed);
+  const showImage = Boolean(resolvedPosterUrl && !hasPermanentError);
+
+  useEffect(() => () => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, [resolvedPosterUrl]);
 
   const sizeClass = fullWidth
     ? "w-full"
@@ -52,6 +66,7 @@ export default function MediaPosterCard({
   return (
     <button
       type="button"
+      data-card-idx={cardIndex}
       aria-label={ariaLabel || `View details for ${displayTitle}${mediaTypeLabel ? `, ${mediaTypeLabel}` : ""}`}
       onClick={onClick}
       className={`group/card flex flex-col justify-start items-stretch text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white rounded-xl ${sizeClass}`}
@@ -62,14 +77,38 @@ export default function MediaPosterCard({
         {showImage ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img
+            key={`${resolvedPosterUrl}#${currentAttempt}`}
             src={resolvedPosterUrl!}
             alt={displayTitle}
-            className="w-full h-full object-cover"
-            loading={priority ? "eager" : "lazy"}
+            className="w-full h-full object-cover transition-opacity duration-200 opacity-0"
+            loading={priority || eager ? "eager" : "lazy"}
             fetchPriority={priority ? "high" : "auto"}
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => setFailedSrc(resolvedPosterUrl ?? null)}
+            onLoad={(e) => { e.currentTarget.style.opacity = "1"; }}
+            ref={(img) => {
+              if (img?.complete && img.naturalWidth > 0) {
+                img.style.transition = "none";
+                img.style.opacity = "1";
+              }
+            }}
+            onError={() => {
+              const target = resolvedPosterUrl;
+              if (!target) return;
+              if (retryTimerRef.current) {
+                clearTimeout(retryTimerRef.current);
+                retryTimerRef.current = null;
+              }
+              if ((typeof navigator !== "undefined" && navigator.onLine === false) || currentAttempt >= 2) {
+                setRetryState({ src: target, attempt: currentAttempt, failed: true });
+                return;
+              }
+              const nextAttempt = currentAttempt + 1;
+              retryTimerRef.current = setTimeout(() => {
+                retryTimerRef.current = null;
+                setRetryState({ src: target, attempt: nextAttempt, failed: false });
+              }, nextAttempt * 900);
+            }}
           />
         ) : fallbackContent ? (
           fallbackContent
