@@ -229,15 +229,8 @@ function CollectionRow({
 
   if (folders.length === 0) return null;
 
-  const firstShape = folders[0]?.tileShape || "landscape";
-  const intrinsicRowSize = firstShape === "poster"
-    ? "[contain-intrinsic-block-size:auto_20.5rem] sm:[contain-intrinsic-block-size:auto_22rem]"
-    : firstShape === "wide"
-      ? "[contain-intrinsic-block-size:auto_14.5rem] sm:[contain-intrinsic-block-size:auto_15.5rem]"
-      : "[contain-intrinsic-block-size:auto_15.25rem] sm:[contain-intrinsic-block-size:auto_16.25rem]";
-
   return (
-    <div className={`mb-8 relative group [content-visibility:auto] ${intrinsicRowSize}`}>
+    <div className="mb-8 relative group">
       <div className="flex items-center gap-2 mb-3 ml-1">
         <h2 className="text-white font-bold text-lg tracking-wide">{collection.title}</h2>
         <span className="text-[11px] bg-white/10 text-gray-300 font-semibold px-2 py-0.5 rounded-full border border-white/5">
@@ -523,9 +516,7 @@ function FolderAsMovieRow({
   const landscape = shape === "landscape" || shape === "wide";
 
   return (
-    <div ref={containerRef} className={`mb-8 relative group ${loading ? "" : "[content-visibility:auto]"} ${landscape
-      ? "[contain-intrinsic-block-size:auto_15.125rem] sm:[contain-intrinsic-block-size:auto_16.25rem]"
-      : "[contain-intrinsic-block-size:auto_20.5rem] sm:[contain-intrinsic-block-size:auto_22rem]"}`}>
+    <div ref={containerRef} className="mb-8 relative group">
       <div
         onClick={handleHeaderClick}
         className="flex items-center gap-2 cursor-pointer group/header w-fit mb-3 ml-1"
