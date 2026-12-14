@@ -206,3 +206,47 @@ test("series awaiting TMDB details waits before assuming Released on past-year f
     { kind: "released", label: "Released" },
   );
 });
+
+test("handles ambiguous current-year In Production, generic Released status on ongoing series, question-mark ranges, and seasonal 2027 strings", () => {
+  // Bare current-year "2026" with In Production and no full air date or aired episodes stays Not Released
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2026",
+      details: readAddonTitleDetails({ releaseInfo: "2026", status: "In Production" }),
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+
+  // Generic "Released" status on a series does not hide active Next Airing or open-ended ongoing cues
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2024",
+      details: readAddonTitleDetails({ releaseInfo: "2024–?", status: "Released" }),
+      nextAiring: "Episode 24 releases in 4d",
+      today: TODAY,
+    }),
+    { kind: "ongoing", label: "Ongoing" },
+  );
+
+  // Non-ISO seasonal release strings in 2027 resolve as Not Released
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      details: readAddonTitleDetails({ releaseInfo: "Spring 2027" }),
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+
+  // Completely blank metadata returns undefined rather than guessing
+  assert.equal(
+    resolveTitleReleaseStatus({
+      isSeries: false,
+      today: TODAY,
+    }),
+    undefined,
+  );
+});

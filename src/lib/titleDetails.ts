@@ -202,7 +202,7 @@ const ENDED_STATUSES = new Set([
 const CANCELED_STATUSES = new Set(["canceled", "cancelled"]);
 
 function isYearOrRangeOnly(value: string): boolean {
-  return /^\d{4}(?:\s*[–-]\s*(?:\d{4}|present|now|ongoing)?)?$/i.test(value);
+  return /^\d{4}(?:\s*[–-]\s*(?:\d{4}|present|now|ongoing|\?)?)?$/i.test(value);
 }
 
 function isFutureDateOrYear(value: string | undefined, today: string, currentYear: number): boolean {
@@ -212,16 +212,22 @@ function isFutureDateOrYear(value: string | undefined, today: string, currentYea
   const startYear = leadingYear(trimmed);
   if (startYear !== undefined && startYear > currentYear) return true;
   if (isYearOrRangeOnly(trimmed)) return false;
-  return isFutureReleaseDate(trimmed, today);
+  if (isFutureReleaseDate(trimmed, today)) return true;
+  if (startYear === undefined && !Number.isFinite(Date.parse(trimmed))) {
+    const embeddedYear = /\b((?:19|20)\d{2})\b/.exec(trimmed);
+    if (embeddedYear && Number(embeddedYear[1]) > currentYear) return true;
+  }
+  return false;
 }
 
-function isPastOrTodayDateOrYear(value: string | undefined, today: string, currentYear: number): boolean {
+function isPastOrTodayDateOrYear(value: string | undefined, today: string, currentYear: number, allowCurrentYearOnly = true): boolean {
   if (!value) return false;
   const trimmed = value.trim();
   if (!trimmed) return false;
   if (isYearOrRangeOnly(trimmed)) {
     const startYear = leadingYear(trimmed);
-    return startYear !== undefined && startYear <= currentYear;
+    if (startYear === undefined) return false;
+    return allowCurrentYearOnly ? startYear <= currentYear : startYear < currentYear;
   }
   if (/^\d{4}-\d{2}-\d{2}/.test(trimmed) || Number.isFinite(Date.parse(trimmed))) {
     return !isFutureReleaseDate(trimmed, today);
@@ -264,6 +270,16 @@ export function resolveTitleReleaseStatus({
   }
 
   const hasPastDate = dateCandidates.some((candidate) => isPastOrTodayDateOrYear(candidate, today, currentYear));
+  const hasExplicitPastDate = dateCandidates.some((candidate) => isPastOrTodayDateOrYear(candidate, today, currentYear, false));
+  const closedRange = releaseInfo ? /^(\d{4})\s*[–-]\s*(\d{4})$/.exec(releaseInfo) : null;
+  const openRange = releaseInfo ? /^\d{4}\s*[–-]\s*(?:present|now|ongoing|\?)?$/i.test(releaseInfo) : false;
+  const hasSeriesOngoingSignal = isSeries && Boolean(
+    details?.hasNextEpisodeToAir
+    || details?.inProduction
+    || nextAiring
+    || (hasAiredEpisode && hasUpcomingEpisode)
+    || openRange,
+  );
   const rawStatus = details?.status?.trim().toLowerCase();
 
   if (rawStatus) {
@@ -271,7 +287,7 @@ export function resolveTitleReleaseStatus({
       return RELEASE_STATUS_ENTRIES.not_released;
     }
     if (rawStatus === "in production") {
-      if (isSeries && (hasDatedPastEpisode || hasPastDate)) {
+      if (isSeries && (hasDatedPastEpisode || hasExplicitPastDate)) {
         return RELEASE_STATUS_ENTRIES.ongoing;
       }
       return RELEASE_STATUS_ENTRIES.not_released;
@@ -283,6 +299,9 @@ export function resolveTitleReleaseStatus({
       return RELEASE_STATUS_ENTRIES.ongoing;
     }
     if (ENDED_STATUSES.has(rawStatus)) {
+      if (rawStatus === "released" && hasSeriesOngoingSignal) {
+        return RELEASE_STATUS_ENTRIES.ongoing;
+      }
       return RELEASE_STATUS_ENTRIES.released;
     }
     if (CANCELED_STATUSES.has(rawStatus)) {
@@ -290,11 +309,8 @@ export function resolveTitleReleaseStatus({
     }
   }
 
-  const closedRange = releaseInfo ? /^(\d{4})\s*[–-]\s*(\d{4})$/.exec(releaseInfo) : null;
-  const openRange = releaseInfo ? /^\d{4}\s*[–-]\s*(?:present|now|ongoing)?$/i.test(releaseInfo) : false;
-
   if (isSeries) {
-    if (details?.hasNextEpisodeToAir || details?.inProduction || nextAiring || (hasAiredEpisode && hasUpcomingEpisode) || openRange) {
+    if (hasSeriesOngoingSignal) {
       return RELEASE_STATUS_ENTRIES.ongoing;
     }
     if (closedRange) {
