@@ -28,7 +28,30 @@ import { rememberAddonTitle } from "@/lib/playerRoute";
 import { isAnimeMovie } from "@/lib/searchUtils";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
-import { certificationLabel, formatTitleRuntime, mergeTitleDetails, readTmdbTitleDetails, type TitleDetails } from "@/lib/titleDetails";
+import {
+  certificationLabel,
+  formatTitleRuntime,
+  mergeTitleDetails,
+  readTmdbTitleDetails,
+  resolveTitleReleaseStatus,
+  type TitleDetails,
+  type TitleReleaseStatusKind,
+} from "@/lib/titleDetails";
+
+const RELEASE_STATUS_STYLES: Record<TitleReleaseStatusKind, { pill: string; dot: string }> = {
+  released: {
+    pill: "border-emerald-400/25 bg-emerald-400/10 text-emerald-300",
+    dot: "bg-emerald-400",
+  },
+  ongoing: {
+    pill: "border-sky-400/25 bg-sky-400/10 text-sky-300",
+    dot: "bg-sky-400",
+  },
+  not_released: {
+    pill: "border-amber-400/25 bg-amber-400/10 text-amber-300",
+    dot: "bg-amber-400",
+  },
+};
 import {
   LibraryCategory,
   addToLibrary,
@@ -115,7 +138,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   
   const [imdbRating, setImdbRating] = useState<string | null>(null);
   const [parentalGuide, setParentalGuide] = useState<{ key: string; certification: string }>();
-  const [tmdbDetails, setTmdbDetails] = useState<{ key: string; details: TitleDetails }>();
+  const [tmdbDetails, setTmdbDetails] = useState<{ key: string; details?: TitleDetails }>();
   const [externalRatings, setExternalRatings] = useState<ExternalRating[]>([]);
   
   const [showStreamPicker, setShowStreamPicker] = useState(false);
@@ -234,6 +257,18 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   const mediaType = isSeries ? "tv" : "movie";
   const titleKey = JSON.stringify([mediaType, movie.id, tmdbId, addon?.source.manifestUrl]);
   const details = mergeTitleDetails(movie.titleDetails, tmdbDetails?.key === titleKey ? tmdbDetails.details : undefined);
+  const overviewDisplay = useMemo(
+    () => (movie.overview ? formatOverviewForDisplay(movie.overview, title) : null),
+    [movie.overview, title],
+  );
+  const releaseStatus = resolveTitleReleaseStatus({
+    isSeries,
+    date,
+    details,
+    nextAiring: overviewDisplay?.nextAiring,
+    episodes: addon?.episodes,
+    awaitingTmdbDetails: tmdbId != null && tmdbDetails?.key !== titleKey,
+  });
   const runtime = formatTitleRuntime(details.runtime);
   const runtimeLabel = details.latestEpisodeRuntime ? "Latest episode runtime" : isSeries ? "Episode runtime" : "Runtime";
   const runtimeSuffix = details.latestEpisodeRuntime ? "latest episode" : isSeries ? "/ ep" : undefined;
@@ -268,7 +303,9 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
           }
         })
         .catch(err => {
-          if (cancelled || !needsSeasons) return;
+          if (cancelled) return;
+          setTmdbDetails({ key: titleKey });
+          if (!needsSeasons) return;
           console.error("Failed to fetch TV details", err);
           setEpisodeState({ key: `${movie.id}:1`, episodes: [], error: true });
         });
@@ -676,6 +713,16 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
                 {runtime}{runtimeSuffix && <span className="ml-1 text-xs">{runtimeSuffix}</span>}
               </span>
             )}
+            {releaseStatus && (
+              <span
+                data-release-status={releaseStatus.kind}
+                aria-label={`Release status: ${releaseStatus.label}`}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium ${RELEASE_STATUS_STYLES[releaseStatus.kind].pill}`}
+              >
+                <span aria-hidden="true" className={`size-1.5 rounded-full ${RELEASE_STATUS_STYLES[releaseStatus.kind].dot}`} />
+                {releaseStatus.label}
+              </span>
+            )}
           </div>
 
           {genres.length > 0 && (
@@ -709,25 +756,21 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
                 className="text-(--nuvio-text) underline">{retryingDetails ? "Retrying…" : "Retry"}</button>
             </p>
           )}
-          {movie.overview && (() => {
-            const { subtitleCue, nextAiring, body } = formatOverviewForDisplay(movie.overview, title);
-            if (!subtitleCue && !nextAiring && !body) return null;
-            return (
-              <div className="mb-6 max-w-2xl space-y-2.5">
-                {subtitleCue && (
-                  <p className="text-sm font-semibold text-white/90">{subtitleCue}</p>
-                )}
-                {nextAiring && (
-                  <p className="inline-flex items-center rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-xs font-medium text-amber-200">
-                    Next Airing: {nextAiring}
-                  </p>
-                )}
-                {body && (
-                  <p className="text-[#aaa] text-sm leading-relaxed whitespace-pre-line">{body}</p>
-                )}
-              </div>
-            );
-          })()}
+          {overviewDisplay && (overviewDisplay.subtitleCue || overviewDisplay.nextAiring || overviewDisplay.body) && (
+            <div className="mb-6 max-w-2xl space-y-2.5">
+              {overviewDisplay.subtitleCue && (
+                <p className="text-sm font-semibold text-white/90">{overviewDisplay.subtitleCue}</p>
+              )}
+              {overviewDisplay.nextAiring && (
+                <p className="inline-flex items-center rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-xs font-medium text-amber-200">
+                  Next Airing: {overviewDisplay.nextAiring}
+                </p>
+              )}
+              {overviewDisplay.body && (
+                <p className="text-[#aaa] text-sm leading-relaxed whitespace-pre-line">{overviewDisplay.body}</p>
+              )}
+            </div>
+          )}
           {cast.length > 0 && (
             <section aria-labelledby={castHeadingId} className="mt-6 border-t border-white/10 pt-5">
               <h3 id={castHeadingId} className="mb-4 text-lg font-semibold text-white">Cast</h3>

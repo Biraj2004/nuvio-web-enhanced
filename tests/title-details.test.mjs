@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  mergeTitleDetails,
+  readAddonTitleDetails,
+  readTmdbTitleDetails,
+  resolveTitleReleaseStatus,
+} from "../src/lib/titleDetails.ts";
+
+const TODAY = "2026-12-14";
+
+test("2027 movies and series resolve as Not Released even when linked to an older parent TMDB show", () => {
+  const addonSeason3 = readAddonTitleDetails({
+    releaseInfo: "2027",
+    runtime: "24 min",
+    certification: "PG",
+  });
+  const parentTmdb = readTmdbTitleDetails({
+    status: "Returning Series",
+    first_air_date: "2023-04-08",
+    in_production: true,
+    next_episode_to_air: { air_date: "2027-01-09", episode_number: 1 },
+    episode_run_time: [23],
+  }, "tv");
+
+  const merged = mergeTitleDetails(addonSeason3, parentTmdb);
+  assert.equal(merged.runtime, 24);
+  assert.equal(merged.status, undefined);
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2027",
+      details: merged,
+      nextAiring: "Episode 1 releases in 26d",
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+
+  // Even without nextAiring or TMDB details, a 2027 movie or series is Not Released immediately.
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: false,
+      date: "2027-06-18",
+      details: readTmdbTitleDetails({ status: "Released", release_date: "2027-06-18" }, "movie"),
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2027",
+      awaitingTmdbDetails: true,
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+});
+
+test("same-year future dates and pre-premiere Episode 1 cues resolve as Not Released", () => {
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: false,
+      date: "2026-12-25",
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2026",
+      details: readAddonTitleDetails({ releaseInfo: "2026", status: "Returning Series" }),
+      nextAiring: "Episode 1 releases in 26d",
+      episodes: [{ season: 1, episode: 2 }],
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+});
+
+test("series status distinguishes Ongoing from Released across TMDB and add-on signals", () => {
+  const returning = readTmdbTitleDetails({
+    status: "Returning Series",
+    first_air_date: "2023-04-08",
+  }, "tv");
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2023-04-08",
+      details: returning,
+      today: TODAY,
+    }),
+    { kind: "ongoing", label: "Ongoing" },
+  );
+
+  const ended = readTmdbTitleDetails({
+    status: "Ended",
+    first_air_date: "2008-01-20",
+  }, "tv");
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2008-01-20",
+      details: ended,
+      today: TODAY,
+    }),
+    { kind: "released", label: "Released" },
+  );
+
+  // Open-ended vs closed add-on releaseInfo ranges
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "1999",
+      details: readAddonTitleDetails({ releaseInfo: "1999–" }),
+      today: TODAY,
+    }),
+    { kind: "ongoing", label: "Ongoing" },
+  );
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2023",
+      details: readAddonTitleDetails({ releaseInfo: "2023–2024" }),
+      today: TODAY,
+    }),
+    { kind: "released", label: "Released" },
+  );
+
+  // Season 2 Episode 1 after aired Season 1 episodes is Ongoing
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2024",
+      nextAiring: "Season 2 Episode 1 releases in 6d",
+      episodes: [{ season: 1, episode: 12, released: "2024-03-30" }],
+      today: TODAY,
+    }),
+    { kind: "ongoing", label: "Ongoing" },
+  );
+});
+
+test("TMDB and add-on production statuses resolve accurately for movies and series", () => {
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: false,
+      date: "2026-12-01",
+      details: readTmdbTitleDetails({ status: "Released", release_date: "2026-12-01" }, "movie"),
+      today: TODAY,
+    }),
+    { kind: "released", label: "Released" },
+  );
+
+  for (const status of ["Planned", "In Production", "Post Production", "Rumored"]) {
+    assert.deepEqual(
+      resolveTitleReleaseStatus({
+        isSeries: false,
+        details: readTmdbTitleDetails({ status }, "movie"),
+        today: TODAY,
+      }),
+      { kind: "not_released", label: "Not Released" },
+      status,
+    );
+  }
+
+  // Series already past first air date in production for a new season is Ongoing; unaired In Production is Not Released
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2024-05-01",
+      details: readTmdbTitleDetails({ status: "In Production", first_air_date: "2024-05-01" }, "tv"),
+      today: TODAY,
+    }),
+    { kind: "ongoing", label: "Ongoing" },
+  );
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      details: readTmdbTitleDetails({ status: "In Production" }, "tv"),
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+});
+
+test("series awaiting TMDB details waits before assuming Released on past-year fallback", () => {
+  assert.equal(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2023-04-08",
+      awaitingTmdbDetails: true,
+      today: TODAY,
+    }),
+    undefined,
+  );
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2023-04-08",
+      awaitingTmdbDetails: false,
+      today: TODAY,
+    }),
+    { kind: "released", label: "Released" },
+  );
+});

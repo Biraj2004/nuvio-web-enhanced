@@ -1,4 +1,4 @@
-import { runtimeMinutes } from "./addonEpisodeState";
+import { currentLocalDate, isFutureReleaseDate, runtimeMinutes } from "./addonEpisodeState";
 
 interface CastMember {
   name: string;
@@ -11,7 +11,29 @@ export interface TitleDetails {
   latestEpisodeRuntime?: boolean;
   certification?: string;
   certificationCountry?: string;
+  status?: string;
+  releaseInfo?: string;
+  released?: string;
+  inProduction?: boolean;
+  hasNextEpisodeToAir?: boolean;
   cast: CastMember[];
+}
+
+export type TitleReleaseStatusKind = "released" | "ongoing" | "not_released";
+
+export interface TitleReleaseStatus {
+  kind: TitleReleaseStatusKind;
+  label: "Released" | "Ongoing" | "Not Released";
+}
+
+export interface ResolveTitleReleaseStatusInput {
+  isSeries: boolean;
+  date?: string;
+  details?: TitleDetails;
+  nextAiring?: string;
+  episodes?: ReadonlyArray<{ season: number; episode: number; released?: string; unavailable?: boolean }>;
+  awaitingTmdbDetails?: boolean;
+  today?: string;
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -55,15 +77,31 @@ function normalizeCast(value: unknown): CastMember[] {
   return [...cast.values()];
 }
 
+function leadingYear(value?: string): number | undefined {
+  const match = value ? /^(\d{4})/.exec(value.trim()) : null;
+  return match ? Number(match[1]) : undefined;
+}
+
+function booleanFlag(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
 export function readAddonTitleDetails(value: unknown): TitleDetails {
   const meta = object(value);
   const extras = object(meta.app_extras);
   const people = list(meta.people).filter((person) => object(person).role === "actor");
   const actors = list(meta.links).filter((link) => object(link).category === "actor");
+  const releaseInfo = label(meta.releaseInfo) ?? (typeof meta.year === "number" && Number.isFinite(meta.year)
+    ? String(meta.year)
+    : label(meta.year));
   return {
     runtime: readRuntime(meta.runtime),
     certification: [meta.certificationLocal, extras.certificationLocal, meta.certification, extras.certification, meta.contentRating]
       .map(certificationLabel).find(Boolean),
+    status: label(meta.status),
+    releaseInfo,
+    released: label(meta.released),
+    inProduction: booleanFlag(meta.in_production) ?? booleanFlag(meta.inProduction),
     cast: normalizeCast([...list(extras.cast), ...people, ...list(meta.cast), ...actors]),
   };
 }
@@ -79,11 +117,19 @@ export function readTmdbTitleDetails(value: unknown, type: "movie" | "tv"): Titl
     : certificationLabel(us?.rating);
   const runtime = type === "movie" ? readRuntime(data.runtime) : list(data.episode_run_time).map(readRuntime).find(Boolean);
   const latestEpisodeRuntime = type === "tv" && !runtime ? readRuntime(object(data.last_episode_to_air).runtime) : undefined;
+  const nextEpisode = type === "tv" ? object(data.next_episode_to_air) : {};
+  const hasNextEpisodeToAir = type === "tv"
+    ? Boolean(label(nextEpisode.air_date) || typeof nextEpisode.episode_number === "number")
+    : undefined;
   return {
     runtime: runtime ?? latestEpisodeRuntime,
     latestEpisodeRuntime: Boolean(latestEpisodeRuntime),
     certification,
     certificationCountry: certification ? "US" : undefined,
+    status: label(data.status),
+    released: label(type === "movie" ? data.release_date : data.first_air_date),
+    inProduction: booleanFlag(data.in_production),
+    hasNextEpisodeToAir,
     cast: normalizeCast(object(data.credits).cast),
   };
 }
@@ -98,13 +144,179 @@ export function mergeTitleDetails(primary?: TitleDetails, fallback?: TitleDetail
       portrait: person.portrait ?? match?.portrait,
     };
   }) : fallbackCast;
+  const primaryYear = leadingYear(primary?.released ?? primary?.releaseInfo);
+  const fallbackYear = leadingYear(fallback?.released ?? fallback?.releaseInfo);
+  const scopedFallback = !primaryYear || !fallbackYear || primaryYear === fallbackYear ? fallback : undefined;
   return {
     runtime: primary?.runtime ?? fallback?.runtime,
     latestEpisodeRuntime: primary?.runtime ? primary.latestEpisodeRuntime : fallback?.latestEpisodeRuntime,
     certification: primary?.certification ?? fallback?.certification,
     certificationCountry: primary?.certification ? primary.certificationCountry : fallback?.certificationCountry,
+    status: primary?.status ?? scopedFallback?.status,
+    releaseInfo: primary?.releaseInfo ?? scopedFallback?.releaseInfo,
+    released: primary?.released ?? scopedFallback?.released,
+    inProduction: primary?.inProduction ?? scopedFallback?.inProduction,
+    hasNextEpisodeToAir: primary?.hasNextEpisodeToAir ?? scopedFallback?.hasNextEpisodeToAir,
     cast,
   };
+}
+
+const RELEASE_STATUS_ENTRIES: Record<TitleReleaseStatusKind, TitleReleaseStatus> = {
+  released: { kind: "released", label: "Released" },
+  ongoing: { kind: "ongoing", label: "Ongoing" },
+  not_released: { kind: "not_released", label: "Not Released" },
+};
+
+const UNRELEASED_STATUSES = new Set([
+  "rumored",
+  "planned",
+  "post production",
+  "post-production",
+  "upcoming",
+  "not yet released",
+  "not released",
+  "unreleased",
+  "tba",
+  "tbd",
+  "announced",
+]);
+
+const ONGOING_STATUSES = new Set([
+  "returning series",
+  "continuing",
+  "ongoing",
+  "current",
+  "airing",
+  "currently airing",
+  "releasing",
+]);
+
+const ENDED_STATUSES = new Set([
+  "released",
+  "ended",
+  "finished",
+  "finished airing",
+  "completed",
+]);
+
+const CANCELED_STATUSES = new Set(["canceled", "cancelled"]);
+
+function isYearOrRangeOnly(value: string): boolean {
+  return /^\d{4}(?:\s*[–-]\s*(?:\d{4}|present|now|ongoing)?)?$/i.test(value);
+}
+
+function isFutureDateOrYear(value: string | undefined, today: string, currentYear: number): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const startYear = leadingYear(trimmed);
+  if (startYear !== undefined && startYear > currentYear) return true;
+  if (isYearOrRangeOnly(trimmed)) return false;
+  return isFutureReleaseDate(trimmed, today);
+}
+
+function isPastOrTodayDateOrYear(value: string | undefined, today: string, currentYear: number): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (isYearOrRangeOnly(trimmed)) {
+    const startYear = leadingYear(trimmed);
+    return startYear !== undefined && startYear <= currentYear;
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed) || Number.isFinite(Date.parse(trimmed))) {
+    return !isFutureReleaseDate(trimmed, today);
+  }
+  return false;
+}
+
+export function resolveTitleReleaseStatus({
+  isSeries,
+  date,
+  details,
+  nextAiring,
+  episodes,
+  awaitingTmdbDetails = false,
+  today = currentLocalDate(),
+}: ResolveTitleReleaseStatusInput): TitleReleaseStatus | undefined {
+  const currentYear = Number(today.slice(0, 4));
+  const releaseInfo = details?.releaseInfo?.trim();
+  const dateCandidates = [details?.released, date, releaseInfo];
+
+  if (dateCandidates.some((candidate) => isFutureDateOrYear(candidate, today, currentYear))) {
+    return RELEASE_STATUS_ENTRIES.not_released;
+  }
+
+  const regularEpisodes = episodes?.filter((ep) => ep.season > 0) ?? [];
+  const hasDatedPastEpisode = regularEpisodes.some((ep) => Boolean(ep.released) && !isFutureReleaseDate(ep.released, today));
+  const hasAiredEpisode = regularEpisodes.some((ep) => !ep.unavailable && (!ep.released || !isFutureReleaseDate(ep.released, today)));
+  const hasUpcomingEpisode = regularEpisodes.some((ep) => Boolean(ep.unavailable) || (Boolean(ep.released) && isFutureReleaseDate(ep.released, today)));
+
+  if (nextAiring) {
+    const isSeason2Plus = /\b(?:season\s*(?:[2-9]|\d{2,})|s0*(?:[2-9]|\d{2,}))\b/i.test(nextAiring);
+    const isPremiereEpisode1 = !isSeason2Plus && /\b(?:episode|ep\.?)\s*0*1\b|\bS0*1\s*E0*1\b/i.test(nextAiring);
+    if (isPremiereEpisode1 && !hasDatedPastEpisode) {
+      return RELEASE_STATUS_ENTRIES.not_released;
+    }
+  }
+
+  if (regularEpisodes.length > 0 && !hasAiredEpisode && hasUpcomingEpisode) {
+    return RELEASE_STATUS_ENTRIES.not_released;
+  }
+
+  const hasPastDate = dateCandidates.some((candidate) => isPastOrTodayDateOrYear(candidate, today, currentYear));
+  const rawStatus = details?.status?.trim().toLowerCase();
+
+  if (rawStatus) {
+    if (UNRELEASED_STATUSES.has(rawStatus)) {
+      return RELEASE_STATUS_ENTRIES.not_released;
+    }
+    if (rawStatus === "in production") {
+      if (isSeries && (hasDatedPastEpisode || hasPastDate)) {
+        return RELEASE_STATUS_ENTRIES.ongoing;
+      }
+      return RELEASE_STATUS_ENTRIES.not_released;
+    }
+    if (rawStatus === "pilot") {
+      return hasPastDate || hasAiredEpisode ? RELEASE_STATUS_ENTRIES.released : RELEASE_STATUS_ENTRIES.not_released;
+    }
+    if (isSeries && ONGOING_STATUSES.has(rawStatus)) {
+      return RELEASE_STATUS_ENTRIES.ongoing;
+    }
+    if (ENDED_STATUSES.has(rawStatus)) {
+      return RELEASE_STATUS_ENTRIES.released;
+    }
+    if (CANCELED_STATUSES.has(rawStatus)) {
+      return hasPastDate || hasAiredEpisode ? RELEASE_STATUS_ENTRIES.released : RELEASE_STATUS_ENTRIES.not_released;
+    }
+  }
+
+  const closedRange = releaseInfo ? /^(\d{4})\s*[–-]\s*(\d{4})$/.exec(releaseInfo) : null;
+  const openRange = releaseInfo ? /^\d{4}\s*[–-]\s*(?:present|now|ongoing)?$/i.test(releaseInfo) : false;
+
+  if (isSeries) {
+    if (details?.hasNextEpisodeToAir || details?.inProduction || nextAiring || (hasAiredEpisode && hasUpcomingEpisode) || openRange) {
+      return RELEASE_STATUS_ENTRIES.ongoing;
+    }
+    if (closedRange) {
+      const startYear = Number(closedRange[1]);
+      const endYear = Number(closedRange[2]);
+      if (startYear <= currentYear && endYear > currentYear) {
+        return RELEASE_STATUS_ENTRIES.ongoing;
+      }
+      if (endYear <= currentYear) {
+        return RELEASE_STATUS_ENTRIES.released;
+      }
+    }
+    if (awaitingTmdbDetails) {
+      return undefined;
+    }
+  }
+
+  if (hasPastDate || hasAiredEpisode) {
+    return RELEASE_STATUS_ENTRIES.released;
+  }
+
+  return undefined;
 }
 
 export function formatTitleRuntime(value?: number) {
