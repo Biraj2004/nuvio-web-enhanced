@@ -81,7 +81,7 @@ test("same-year future dates and pre-premiere Episode 1 cues resolve as Not Rele
   );
 });
 
-test("series status distinguishes Ongoing from Released across TMDB and add-on signals", () => {
+test("series status distinguishes Ongoing from Completed across TMDB and add-on signals", () => {
   const returning = readTmdbTitleDetails({
     status: "Returning Series",
     first_air_date: "2023-04-08",
@@ -107,7 +107,7 @@ test("series status distinguishes Ongoing from Released across TMDB and add-on s
       details: ended,
       today: TODAY,
     }),
-    { kind: "released", label: "Released" },
+    { kind: "completed", label: "Completed" },
   );
 
   // Open-ended vs closed add-on releaseInfo ranges
@@ -127,7 +127,7 @@ test("series status distinguishes Ongoing from Released across TMDB and add-on s
       details: readAddonTitleDetails({ releaseInfo: "2023–2024" }),
       today: TODAY,
     }),
-    { kind: "released", label: "Released" },
+    { kind: "completed", label: "Completed" },
   );
 
   // Season 2 Episode 1 after aired Season 1 episodes is Ongoing
@@ -186,7 +186,7 @@ test("TMDB and add-on production statuses resolve accurately for movies and seri
   );
 });
 
-test("series awaiting TMDB details waits before assuming Released on past-year fallback", () => {
+test("series awaiting TMDB details waits before assuming Completed on past-year fallback", () => {
   assert.equal(
     resolveTitleReleaseStatus({
       isSeries: true,
@@ -203,7 +203,7 @@ test("series awaiting TMDB details waits before assuming Released on past-year f
       awaitingTmdbDetails: false,
       today: TODAY,
     }),
-    { kind: "released", label: "Released" },
+    { kind: "completed", label: "Completed" },
   );
 });
 
@@ -248,5 +248,106 @@ test("handles ambiguous current-year In Production, generic Released status on o
       today: TODAY,
     }),
     undefined,
+  );
+});
+
+test("series never resolves to Released and handles generic addon Released, Canceled, and TMDB S01E01 pre-premiere", () => {
+  // Mini-series / ended series in current year resolves as Completed, not Released
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2026",
+      details: readTmdbTitleDetails({ status: "Ended", first_air_date: "2026-09-10" }, "tv"),
+      today: TODAY,
+    }),
+    { kind: "completed", label: "Completed" },
+  );
+
+  // Canceled series resolves as Completed after airing and Not Released if never aired
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2022-05-01",
+      details: readTmdbTitleDetails({ status: "Canceled", first_air_date: "2022-05-01" }, "tv"),
+      today: TODAY,
+    }),
+    { kind: "completed", label: "Completed" },
+  );
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      details: readTmdbTitleDetails({ status: "Canceled" }, "tv"),
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+
+  // Generic addon "Released" waits while TMDB is loading and yields to TMDB's specific series status once merged
+  const addonReleasedSeries = readAddonTitleDetails({ releaseInfo: "2024", status: "Released" });
+  assert.equal(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2024",
+      details: addonReleasedSeries,
+      awaitingTmdbDetails: true,
+      today: TODAY,
+    }),
+    undefined,
+  );
+  const tmdbReturningBetweenSeasons = readTmdbTitleDetails({
+    status: "Returning Series",
+    first_air_date: "2024-04-01",
+    in_production: false,
+    next_episode_to_air: null,
+  }, "tv");
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2024",
+      details: mergeTitleDetails(addonReleasedSeries, tmdbReturningBetweenSeasons),
+      awaitingTmdbDetails: false,
+      today: TODAY,
+    }),
+    { kind: "ongoing", label: "Ongoing" },
+  );
+
+  // Addon "Released" without TMDB ongoing signals resolves to Completed for series
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2024",
+      details: addonReleasedSeries,
+      awaitingTmdbDetails: false,
+      today: TODAY,
+    }),
+    { kind: "completed", label: "Completed" },
+  );
+
+  // TMDB series with future S01E01 next_episode_to_air and no past air date stays Not Released
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: true,
+      date: "2026",
+      details: mergeTitleDetails(
+        readAddonTitleDetails({ releaseInfo: "2026" }),
+        readTmdbTitleDetails({
+          status: "Returning Series",
+          next_episode_to_air: { season_number: 1, episode_number: 1, air_date: "2026-12-25" },
+        }, "tv"),
+      ),
+      today: TODAY,
+    }),
+    { kind: "not_released", label: "Not Released" },
+  );
+
+  // Movies always stay strictly Released or Not Released
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: false,
+      date: "2024-05-01",
+      details: { status: "Returning Series", cast: [] },
+      today: TODAY,
+    }),
+    { kind: "released", label: "Released" },
   );
 });

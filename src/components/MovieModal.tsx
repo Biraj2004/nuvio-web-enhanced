@@ -43,6 +43,10 @@ const RELEASE_STATUS_STYLES: Record<TitleReleaseStatusKind, { pill: string; dot:
     pill: "border-emerald-400/25 bg-emerald-400/10 text-emerald-300",
     dot: "bg-emerald-400",
   },
+  completed: {
+    pill: "border-emerald-400/25 bg-emerald-400/10 text-emerald-300",
+    dot: "bg-emerald-400",
+  },
   ongoing: {
     pill: "border-sky-400/25 bg-sky-400/10 text-sky-300",
     dot: "bg-sky-400",

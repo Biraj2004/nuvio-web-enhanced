@@ -16,14 +16,19 @@ export interface TitleDetails {
   released?: string;
   inProduction?: boolean;
   hasNextEpisodeToAir?: boolean;
+  nextEpisodeToAir?: {
+    season?: number;
+    episode?: number;
+    airDate?: string;
+  };
   cast: CastMember[];
 }
 
-export type TitleReleaseStatusKind = "released" | "ongoing" | "not_released";
+export type TitleReleaseStatusKind = "released" | "completed" | "ongoing" | "not_released";
 
 export interface TitleReleaseStatus {
   kind: TitleReleaseStatusKind;
-  label: "Released" | "Ongoing" | "Not Released";
+  label: "Released" | "Completed" | "Ongoing" | "Not Released";
 }
 
 export interface ResolveTitleReleaseStatusInput {
@@ -118,8 +123,22 @@ export function readTmdbTitleDetails(value: unknown, type: "movie" | "tv"): Titl
   const runtime = type === "movie" ? readRuntime(data.runtime) : list(data.episode_run_time).map(readRuntime).find(Boolean);
   const latestEpisodeRuntime = type === "tv" && !runtime ? readRuntime(object(data.last_episode_to_air).runtime) : undefined;
   const nextEpisode = type === "tv" ? object(data.next_episode_to_air) : {};
+  const nextEpisodeAirDate = type === "tv" ? label(nextEpisode.air_date) : undefined;
+  const nextEpisodeNumber = type === "tv" && typeof nextEpisode.episode_number === "number" && Number.isFinite(nextEpisode.episode_number)
+    ? nextEpisode.episode_number
+    : undefined;
+  const nextEpisodeSeason = type === "tv" && typeof nextEpisode.season_number === "number" && Number.isFinite(nextEpisode.season_number)
+    ? nextEpisode.season_number
+    : undefined;
   const hasNextEpisodeToAir = type === "tv"
-    ? Boolean(label(nextEpisode.air_date) || typeof nextEpisode.episode_number === "number")
+    ? Boolean(nextEpisodeAirDate || nextEpisodeNumber !== undefined)
+    : undefined;
+  const nextEpisodeToAir = hasNextEpisodeToAir
+    ? {
+        season: nextEpisodeSeason,
+        episode: nextEpisodeNumber,
+        airDate: nextEpisodeAirDate,
+      }
     : undefined;
   return {
     runtime: runtime ?? latestEpisodeRuntime,
@@ -130,6 +149,7 @@ export function readTmdbTitleDetails(value: unknown, type: "movie" | "tv"): Titl
     released: label(type === "movie" ? data.release_date : data.first_air_date),
     inProduction: booleanFlag(data.in_production),
     hasNextEpisodeToAir,
+    nextEpisodeToAir,
     cast: normalizeCast(object(data.credits).cast),
   };
 }
@@ -147,22 +167,28 @@ export function mergeTitleDetails(primary?: TitleDetails, fallback?: TitleDetail
   const primaryYear = leadingYear(primary?.released ?? primary?.releaseInfo);
   const fallbackYear = leadingYear(fallback?.released ?? fallback?.releaseInfo);
   const scopedFallback = !primaryYear || !fallbackYear || primaryYear === fallbackYear ? fallback : undefined;
+  const primaryStatus = primary?.status;
+  const status = primaryStatus?.trim().toLowerCase() === "released" && scopedFallback?.status
+    ? scopedFallback.status
+    : primaryStatus ?? scopedFallback?.status;
   return {
     runtime: primary?.runtime ?? fallback?.runtime,
     latestEpisodeRuntime: primary?.runtime ? primary.latestEpisodeRuntime : fallback?.latestEpisodeRuntime,
     certification: primary?.certification ?? fallback?.certification,
     certificationCountry: primary?.certification ? primary.certificationCountry : fallback?.certificationCountry,
-    status: primary?.status ?? scopedFallback?.status,
+    status,
     releaseInfo: primary?.releaseInfo ?? scopedFallback?.releaseInfo,
     released: primary?.released ?? scopedFallback?.released,
     inProduction: primary?.inProduction ?? scopedFallback?.inProduction,
     hasNextEpisodeToAir: primary?.hasNextEpisodeToAir ?? scopedFallback?.hasNextEpisodeToAir,
+    nextEpisodeToAir: primary?.nextEpisodeToAir ?? scopedFallback?.nextEpisodeToAir,
     cast,
   };
 }
 
 const RELEASE_STATUS_ENTRIES: Record<TitleReleaseStatusKind, TitleReleaseStatus> = {
   released: { kind: "released", label: "Released" },
+  completed: { kind: "completed", label: "Completed" },
   ongoing: { kind: "ongoing", label: "Ongoing" },
   not_released: { kind: "not_released", label: "Not Released" },
 };
@@ -269,8 +295,22 @@ export function resolveTitleReleaseStatus({
     return RELEASE_STATUS_ENTRIES.not_released;
   }
 
+  const finishedEntry = isSeries ? RELEASE_STATUS_ENTRIES.completed : RELEASE_STATUS_ENTRIES.released;
   const hasPastDate = dateCandidates.some((candidate) => isPastOrTodayDateOrYear(candidate, today, currentYear));
   const hasExplicitPastDate = dateCandidates.some((candidate) => isPastOrTodayDateOrYear(candidate, today, currentYear, false));
+  const nextTmdbEpisode = details?.nextEpisodeToAir;
+  if (
+    isSeries
+    && nextTmdbEpisode?.airDate
+    && isFutureReleaseDate(nextTmdbEpisode.airDate, today)
+    && nextTmdbEpisode.episode === 1
+    && (nextTmdbEpisode.season === undefined || nextTmdbEpisode.season === 1)
+    && !hasDatedPastEpisode
+    && !hasExplicitPastDate
+  ) {
+    return RELEASE_STATUS_ENTRIES.not_released;
+  }
+
   const closedRange = releaseInfo ? /^(\d{4})\s*[–-]\s*(\d{4})$/.exec(releaseInfo) : null;
   const openRange = releaseInfo ? /^\d{4}\s*[–-]\s*(?:present|now|ongoing|\?)?$/i.test(releaseInfo) : false;
   const hasSeriesOngoingSignal = isSeries && Boolean(
@@ -293,19 +333,24 @@ export function resolveTitleReleaseStatus({
       return RELEASE_STATUS_ENTRIES.not_released;
     }
     if (rawStatus === "pilot") {
-      return hasPastDate || hasAiredEpisode ? RELEASE_STATUS_ENTRIES.released : RELEASE_STATUS_ENTRIES.not_released;
+      return hasPastDate || hasAiredEpisode ? finishedEntry : RELEASE_STATUS_ENTRIES.not_released;
     }
     if (isSeries && ONGOING_STATUSES.has(rawStatus)) {
       return RELEASE_STATUS_ENTRIES.ongoing;
     }
     if (ENDED_STATUSES.has(rawStatus)) {
-      if (rawStatus === "released" && hasSeriesOngoingSignal) {
-        return RELEASE_STATUS_ENTRIES.ongoing;
+      if (isSeries && rawStatus === "released") {
+        if (hasSeriesOngoingSignal) {
+          return RELEASE_STATUS_ENTRIES.ongoing;
+        }
+        if (awaitingTmdbDetails) {
+          return undefined;
+        }
       }
-      return RELEASE_STATUS_ENTRIES.released;
+      return finishedEntry;
     }
     if (CANCELED_STATUSES.has(rawStatus)) {
-      return hasPastDate || hasAiredEpisode ? RELEASE_STATUS_ENTRIES.released : RELEASE_STATUS_ENTRIES.not_released;
+      return hasPastDate || hasAiredEpisode ? finishedEntry : RELEASE_STATUS_ENTRIES.not_released;
     }
   }
 
@@ -320,7 +365,7 @@ export function resolveTitleReleaseStatus({
         return RELEASE_STATUS_ENTRIES.ongoing;
       }
       if (endYear <= currentYear) {
-        return RELEASE_STATUS_ENTRIES.released;
+        return finishedEntry;
       }
     }
     if (awaitingTmdbDetails) {
@@ -329,7 +374,7 @@ export function resolveTitleReleaseStatus({
   }
 
   if (hasPastDate || hasAiredEpisode) {
-    return RELEASE_STATUS_ENTRIES.released;
+    return finishedEntry;
   }
 
   return undefined;
