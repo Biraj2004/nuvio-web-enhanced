@@ -22,6 +22,15 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: '/:asset(favicon\\.ico|favicon\\.svg|favicon-\\d+x\\d+\\.png|icon-\\d+\\.png|icon-maskable-\\d+\\.png|apple-touch-icon(?:-precomposed)?\\.png|site\\.webmanifest|manifest\\.json)',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=86400, stale-while-revalidate=604800',
+          },
+        ],
+      },
+      {
         source: '/:path*',
         headers: [
           {

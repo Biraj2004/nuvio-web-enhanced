@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { AuthProvider, useAuth } from "@/lib/useAuth";
 import { ProfilesProvider, useProfiles } from "@/lib/useProfiles";
 import { usePathname } from "next/navigation";
@@ -62,6 +62,49 @@ function LibrarySync() {
   return null;
 }
 
+function RouteFaviconSync() {
+  const pathname = usePathname();
+  const previousPath = useRef<string | null>(null);
+  const routeIcon = useRef<HTMLLinkElement | null>(null);
+
+  useEffect(() => {
+    if (previousPath.current === null) {
+      previousPath.current = pathname;
+      return;
+    }
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+
+    const head = document.head;
+    if (!head) return;
+
+    let link = routeIcon.current;
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      link.type = "image/png";
+      link.sizes = "512x512";
+      link.href = "/icon-512.png";
+      link.dataset.nuvioRouteIcon = "true";
+      routeIcon.current = link;
+    } else if (link.isConnected) {
+      link.remove();
+    }
+
+    // Re-attach on the next frame while SSR icons stay mounted so Chromium/Brave
+    // re-associates the favicon with the new pushState route without flickering.
+    const raf = window.requestAnimationFrame(() => {
+      if (!link.isConnected) head.appendChild(link);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (!link.isConnected) head.appendChild(link);
+    };
+  }, [pathname]);
+
+  return null;
+}
+
 export default function AppProviders({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
@@ -86,6 +129,7 @@ export default function AppProviders({ children }: { children: React.ReactNode }
     <AuthProvider>
       <ProfilesProvider>
         <LibrarySync />
+        <RouteFaviconSync />
         {children}
       </ProfilesProvider>
     </AuthProvider>

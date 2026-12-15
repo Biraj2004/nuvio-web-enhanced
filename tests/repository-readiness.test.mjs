@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { allowsLocalCompatibilityRequest } from "../src/lib/localCompatibility.ts";
@@ -86,4 +86,24 @@ test("TorBox proxy only allows requests to api.torbox.app /v1/api/ paths", () =>
 
 test("Supabase client initializes safely when build environment variables are absent", () => {
   assert.equal(typeof isSupabaseConfigured, "boolean");
+});
+
+test("app icons, manifests, and route favicon configuration have no missing assets or duplicate app/favicon.ico", () => {
+  assert.equal(existsSync("src/app/favicon.ico"), false);
+  const layoutSource = readFileSync("src/app/layout.tsx", "utf8");
+  const iconUrls = [...layoutSource.matchAll(/url:\s*"(\/[^"]+)"/g)].map((match) => match[1]);
+  assert.ok(iconUrls.includes("/favicon.ico"));
+  assert.ok(iconUrls.includes("/icon-192.png"));
+  assert.ok(iconUrls.includes("/apple-touch-icon.png"));
+  for (const url of iconUrls) {
+    assert.equal(existsSync(join("public", url.slice(1))), true, `Missing public asset for ${url}`);
+  }
+  for (const manifestPath of ["public/site.webmanifest", "public/manifest.json"]) {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    assert.equal(manifest.start_url, "/");
+    assert.equal(manifest.scope, "/");
+    for (const entry of manifest.icons) {
+      assert.equal(existsSync(join("public", entry.src.slice(1))), true, `Missing manifest icon ${entry.src}`);
+    }
+  }
 });
