@@ -167,6 +167,20 @@ export function handleInvalidTokenError(error: unknown): boolean {
   return true;
 }
 
+async function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: () => T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(onTimeout()), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function verifyOrRefreshSession(currentSession: Session): Promise<{
   session: Session | null;
   user: User | null;
@@ -271,7 +285,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const initSession = async () => {
       try {
-        const { data, error } = await supabase.auth.getSession();
+        const { data, error } = await withTimeout(
+          supabase.auth.getSession(),
+          4000,
+          () => ({ data: { session: null }, error: null }),
+        );
         if (!mounted) return;
 
         if (error && isInvalidTokenError(error)) {
@@ -280,7 +298,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (data?.session) {
-          await applyVerifiedSession(data.session);
+          // Unlock UI immediately from the local session while verifying/refreshing with Supabase in the background.
+          setSession(data.session);
+          const name = deriveDisplayName(data.session.user, false);
+          setLiveName(name);
+          setLiveAuth(true);
+          try {
+            localStorage.setItem("nuvio_is_authenticated_cache", "true");
+            localStorage.setItem("nuvio_display_name_cache", name);
+          } catch {}
+          setLoading(false);
+          void applyVerifiedSession(data.session);
+          return;
         } else {
           clearSignedOutUi();
         }
@@ -388,7 +417,11 @@ export function useAuth(): AuthInfo {
 
     const initFallback = async () => {
       try {
-        const { data, error } = await supabase.auth.getSession();
+        const { data, error } = await withTimeout(
+          supabase.auth.getSession(),
+          4000,
+          () => ({ data: { session: null }, error: null }),
+        );
         if (!mounted) return;
 
         if (error && isInvalidTokenError(error)) {
@@ -397,7 +430,12 @@ export function useAuth(): AuthInfo {
         }
 
         if (data?.session) {
-          await applyFallbackSession(data.session);
+          setSession(data.session);
+          setLiveName(deriveDisplayName(data.session.user, false));
+          setLiveAuth(true);
+          setLoading(false);
+          void applyFallbackSession(data.session);
+          return;
         } else {
           setSession(null);
           setLiveName(isAnonymous ? "Guest" : "Sign In");

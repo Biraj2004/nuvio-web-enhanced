@@ -42,7 +42,6 @@ export default function Dashboard() {
   const { isAuthenticated, isAnonymous, loading: authLoading } = useAuth();
   const { loading: profilesLoading } = useProfiles();
   const selectedMovie = useSyncExternalStore(subscribeLastMovie, getLastMovieSnapshot, () => null);
-  const [mounted, setMounted] = React.useState(false);
 
   const handleSelectMovie = (m: TMDBMovie | null) => {
     try {
@@ -62,8 +61,6 @@ export default function Dashboard() {
       } else if (isAuthenticated) {
         syncWatchProgressFromCloud();
       }
-      // Give a tiny frame delay to ensure browser layout is stable before fading in
-      requestAnimationFrame(() => setMounted(true));
     }
   }, [isAuthenticated, isAnonymous, authLoading, router]);
 
@@ -85,14 +82,7 @@ export default function Dashboard() {
       <Sidebar />
 
       {/* Main content offset by sidebar width */}
-      <main
-        className="flex-1 min-w-0 nuvio-shell-content"
-        style={{
-          opacity: mounted ? 1 : 0,
-          transform: mounted ? "none" : "translateY(12px)",
-          transition: "opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1), transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)",
-        }}
-      >
+      <main className="flex-1 min-w-0 nuvio-shell-content">
         {/* Hero */}
         <HeroBanner />
 

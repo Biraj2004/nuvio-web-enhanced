@@ -61,7 +61,8 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
   const storedProfileId = useSyncExternalStore(subscribeProfilesStorage, getActiveProfileId, () => 1);
   const activeProfileId = selectedProfileId ?? storedProfileId;
   const profiles = liveProfiles ?? cachedProfiles ?? DEFAULT_FALLBACK_PROFILES;
-  const [loading, setLoading] = useState(true);
+  const [rawLoading, setRawLoading] = useState(true);
+  const loading = rawLoading && !cachedProfiles;
   const requestVersion = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -83,7 +84,7 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
       const cached = getCachedProfilesSnapshot();
       if (cached) setLiveProfiles(cached);
     }
-    setLoading(false);
+    setRawLoading(false);
   }, []);
 
   useEffect(() => {
@@ -116,7 +117,7 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
         currentAccount = null;
         requestVersion.current++;
         window.clearTimeout(accountRefresh);
-        setLoading(false);
+        setRawLoading(false);
         setLiveProfiles([]);
         try {
           localStorage.removeItem("nuvio_profiles_cache");
@@ -176,7 +177,8 @@ export function useProfiles(): ProfilesState {
     return 1;
   });
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const [loading, setLoading] = useState(true);
+  const [rawLoading, setRawLoading] = useState(true);
+  const loading = rawLoading && profiles.length === 0;
 
   // eslint-disable-next-line react-hooks/rules-of-hooks
   const refresh = useCallback(async () => {
@@ -190,7 +192,7 @@ export function useProfiles(): ProfilesState {
       const cached = getCachedProfilesSnapshot();
       if (cached) setProfiles(cached);
     }
-    setLoading(false);
+    setRawLoading(false);
   }, []);
 
   // eslint-disable-next-line react-hooks/rules-of-hooks

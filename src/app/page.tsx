@@ -19,6 +19,10 @@ export default function Home() {
   const [signingOut, setSigningOut] = React.useState(false);
 
   React.useEffect(() => {
+    router.prefetch("/dashboard");
+  }, [router]);
+
+  React.useEffect(() => {
     if (showToast) {
       const timer = setTimeout(() => {
         try { localStorage.setItem("nuvio_anon", "1"); } catch { /* ignore */ }

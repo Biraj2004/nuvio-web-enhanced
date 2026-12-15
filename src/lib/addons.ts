@@ -100,14 +100,18 @@ export function readCachedAddonManifest(url: string): AddonManifest | null {
   return stored;
 }
 
-export async function fetchAddonManifest(url: string): Promise<AddonManifest | null> {
+export async function fetchAddonManifest(url: string, { refresh = false } = {}): Promise<AddonManifest | null> {
+  if (!refresh) {
+    const cached = readCachedAddonManifest(url);
+    if (cached) return cached;
+  }
   if (manifestCache.has(url)) return manifestCache.get(url)!;
   if (manifestFetchPromises.has(url)) return manifestFetchPromises.get(url)!;
 
   const scope = getLibraryScope();
   const promise = (async (): Promise<AddonManifest | null> => {
     try {
-      const res = await fetchWith503Retry(url);
+      const res = await fetchWith503Retry(url, { signal: AbortSignal.timeout(6000) });
       if (!res.ok) {
         if (res.status < 500 && res.status !== 429) manifestCache.set(url, null);
         return null;
@@ -284,7 +288,8 @@ export async function toggleAddon(url: string, existing: ManagedAddon[]): Promis
 
 /** Re-fetch one addon's manifest (the per-addon refresh button). */
 export async function refreshAddon(url: string, existing: ManagedAddon[]): Promise<ManagedAddon[]> {
-  const manifest = await fetchAddonManifest(url);
+  clearManifestCache(url);
+  const manifest = await fetchAddonManifest(url, { refresh: true });
   return existing.map((a) =>
     a.url === url
       ? { ...a, manifest, name: manifest?.name || a.name, errorMessage: manifest ? null : "Failed to refresh manifest" }
@@ -296,7 +301,8 @@ export async function refreshAddon(url: string, existing: ManagedAddon[]): Promi
 export async function refreshAllAddons(existing: ManagedAddon[]): Promise<ManagedAddon[]> {
   const refreshed = await Promise.all(
     existing.map(async (a) => {
-      const manifest = await fetchAddonManifest(a.url);
+      clearManifestCache(a.url);
+      const manifest = await fetchAddonManifest(a.url, { refresh: true });
       return { ...a, manifest, name: manifest?.name || a.name, errorMessage: manifest ? null : "Failed to refresh manifest" };
     }),
   );

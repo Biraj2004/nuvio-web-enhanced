@@ -73,9 +73,27 @@ export function setActiveProfileId(index: number) {
   window.dispatchEvent(new CustomEvent("nuvio:profile-changed", { detail: index }));
 }
 
+async function withTimeout<T, F>(promise: PromiseLike<T>, ms: number, onTimeout: () => F): Promise<T | F> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise),
+      new Promise<F>((resolve) => {
+        timer = setTimeout(() => resolve(onTimeout()), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export async function pullProfiles(): Promise<NuvioProfile[]> {
   try {
-    const { data: { session } } = await supabase.auth.getSession();
+    const { data: { session } } = await withTimeout(
+      supabase.auth.getSession(),
+      4000,
+      () => ({ data: { session: null } }),
+    );
     if (!session) {
       // Fallback to local cache so offline and local guests retain profiles
       if (typeof window !== "undefined") {
@@ -94,7 +112,11 @@ export async function pullProfiles(): Promise<NuvioProfile[]> {
 
     // 1. Primary: Supabase sync_pull_profiles RPC
     try {
-      const { data, error } = await supabase.rpc("sync_pull_profiles");
+      const { data, error } = await withTimeout(
+        supabase.rpc("sync_pull_profiles"),
+        4000,
+        () => ({ data: null, error: null }),
+      );
       if (error) {
         handleInvalidTokenError(error);
       } else if (data && Array.isArray(data) && data.length > 0) {
@@ -107,11 +129,15 @@ export async function pullProfiles(): Promise<NuvioProfile[]> {
     // 2. Direct table fallback if RPC returned 0 rows
     if (userProfiles.length === 0) {
       try {
-        const { data: tableData } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("user_id", session.user.id)
-          .order("profile_index", { ascending: true });
+        const { data: tableData } = await withTimeout(
+          supabase
+            .from("profiles")
+            .select("*")
+            .eq("user_id", session.user.id)
+            .order("profile_index", { ascending: true }),
+          4000,
+          () => ({ data: null }),
+        );
         if (tableData && Array.isArray(tableData) && tableData.length > 0) {
           userProfiles = tableData;
         }

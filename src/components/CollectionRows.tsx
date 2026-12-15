@@ -359,7 +359,7 @@ function FolderAsMovieRow({
 }) {
   const [metas, setMetas] = useState<CatalogMeta[]>([]);
   const [loading, setLoading] = useState(true);
-  const [nearViewport, setNearViewport] = useState(rowIndex < 3);
+  const [nearViewport, setNearViewport] = useState(rowIndex < 4);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
