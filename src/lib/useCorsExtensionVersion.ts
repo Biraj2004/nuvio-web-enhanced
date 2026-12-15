@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { checkCorsExtension } from "./extensionDetection";
 
-export function useCorsExtensionVersion(enabled = true) {
-  const [version, setVersion] = useState<string | null>();
+export function useCorsExtensionVersion(enabled = true, recheckKey = 0) {
+  const [state, setState] = useState<{ key: number; version: string | null }>();
 
   useEffect(() => {
     if (!enabled) return;
@@ -14,7 +14,7 @@ export function useCorsExtensionVersion(enabled = true) {
       const active = new AbortController();
       request = active;
       void checkCorsExtension(active.signal).catch(() => null).then((detected) => {
-        if (!active.signal.aborted) setVersion(detected);
+        if (!active.signal.aborted) setState({ key: recheckKey, version: detected });
       });
     }
     refresh();
@@ -23,7 +23,7 @@ export function useCorsExtensionVersion(enabled = true) {
       request.abort();
       window.removeEventListener("focus", refresh);
     };
-  }, [enabled]);
+  }, [enabled, recheckKey]);
 
-  return version;
+  return enabled && state?.key === recheckKey ? state.version : undefined;
 }

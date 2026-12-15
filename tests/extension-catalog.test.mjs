@@ -3,7 +3,16 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { knownReleases, normalizeExtensionVersion, selectPublishedRelease } from "../src/lib/extensionCatalog.ts";
-import { canCheckCorsExtension, canCheckMpvBridge, checkCorsExtension, checkMpvBridge, mpvBridgeOrigin } from "../src/lib/extensionDetection.ts";
+import {
+  canCheckCorsExtension,
+  canCheckMpvBridge,
+  canCheckSearchExtension,
+  checkCorsExtension,
+  checkMpvBridge,
+  checkMpvBridgeStatus,
+  checkSearchExtension,
+  mpvBridgeOrigin,
+} from "../src/lib/extensionDetection.ts";
 
 const release = (tag, names, flags = {}) => ({
   tag_name: tag, draft: false, prerelease: false, assets: names.map((name) => ({ name })), ...flags,
@@ -123,4 +132,62 @@ test("the MPV check sends an empty URL and accepts only a matching rejection fro
   const pending = checkMpvBridge(request.signal);
   request.abort();
   assert.equal(await pending, false);
+});
+
+test("the search extension check confirms its version across Chromium and Firefox on the hosted origin", async (t) => {
+  const chromeUa = "Mozilla/5.0 (Windows NT 10.0) Chrome/120.0.0.0";
+  const firefoxUa = "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0";
+  assert.equal(canCheckSearchExtension("http://localhost:3000", chromeUa), false);
+  assert.equal(canCheckSearchExtension(mpvBridgeOrigin, `${chromeUa} Mobile`), false);
+  assert.equal(canCheckSearchExtension(mpvBridgeOrigin, chromeUa), true);
+  assert.equal(canCheckSearchExtension(mpvBridgeOrigin, firefoxUa), true);
+
+  t.mock.getter(globalThis, "navigator", () => ({ userAgent: firefoxUa }));
+  const page = new EventTarget();
+  page.location = { origin: mpvBridgeOrigin };
+  page.setTimeout = setTimeout;
+  page.clearTimeout = clearTimeout;
+  const messages = [];
+  const dispatch = (data, eventOrigin, source = page) => {
+    const event = new MessageEvent("message", { origin: eventOrigin, data });
+    Object.defineProperty(event, "source", { value: source });
+    page.dispatchEvent(event);
+  };
+  page.postMessage = (data, target) => {
+    assert.equal(target, mpvBridgeOrigin);
+    messages.push(data);
+    queueMicrotask(() => dispatch({ type: "nuvio:search-status-response", id: data.id, version: "1.2.2" }, mpvBridgeOrigin));
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = page;
+  t.after(() => { if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });
+
+  assert.equal(await checkSearchExtension(new AbortController().signal), "1.2.2");
+  assert.equal(messages[0].type, "nuvio:search-status-request");
+
+  const canceled = new AbortController();
+  const aborted = checkSearchExtension(canceled.signal);
+  canceled.abort();
+  assert.equal(await aborted, null);
+});
+
+test("checkMpvBridgeStatus captures optional version when provided by the bridge", async (t) => {
+  const userAgent = "Mozilla/5.0 (Windows NT 10.0) Chrome/120.0.0.0";
+  t.mock.getter(globalThis, "navigator", () => ({ userAgent }));
+  const page = new EventTarget();
+  page.location = { origin: mpvBridgeOrigin };
+  page.setTimeout = setTimeout;
+  page.clearTimeout = clearTimeout;
+  page.postMessage = (probe, origin) => {
+    const event = new MessageEvent("message", {
+      origin,
+      data: { type: "nuvio:mpv-result", success: false, id: probe.id, version: "1.2.0" },
+    });
+    Object.defineProperty(event, "source", { value: page });
+    queueMicrotask(() => page.dispatchEvent(event));
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = page;
+  t.after(() => { if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });
+  assert.deepEqual(await checkMpvBridgeStatus(new AbortController().signal), { detected: true, version: "1.2.0" });
 });

@@ -6,7 +6,14 @@ import {
   configGuide, configZip, extensionIds, knownReleases,
   releasePages, type ExtensionId, type ExtensionReleases, type ToolRelease,
 } from "@/lib/extensionCatalog";
-import { canCheckMpvBridge, checkMpvBridge } from "@/lib/extensionDetection";
+import {
+  canCheckCorsExtension,
+  canCheckMpvBridge,
+  canCheckSearchExtension,
+  checkMpvBridgeStatus,
+  checkSearchExtension,
+  isDesktopFirefox,
+} from "@/lib/extensionDetection";
 import { useCorsExtensionVersion } from "@/lib/useCorsExtensionVersion";
 import ExternalLink from "./ExternalLink";
 
@@ -43,26 +50,52 @@ const tools = {
   },
 };
 
-type BridgeStatus = "unavailable" | "checking" | "detected" | "not-detected";
+type DetectionState = "unavailable" | "checking" | "detected" | "not-detected";
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)";
 const downloadButton = `${button} bg-(--nuvio-text) text-black hover:bg-white/80`;
 const secondaryButton = `${button} border border-white/15 text-(--nuvio-text) hover:border-white/25 hover:bg-white/8`;
 const textLink = "inline-flex min-h-11 items-center gap-1.5 rounded-lg text-sm font-medium text-(--nuvio-text-muted) transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--nuvio-focus)";
 
-function getStatus(id: ExtensionId, bridge: BridgeStatus) {
-  if (bridge === "checking") return { label: "Checking…", connection: "Chromium bridge", dot: "bg-blue-400 motion-safe:animate-pulse" };
-  if (bridge === "detected") return { label: "Installed", connection: "Bridge active · Chromium", dot: "bg-emerald-400" };
-  if (bridge === "not-detected") return { label: "Not detected", connection: "No bridge response", dot: "bg-amber-400" };
-  return { label: "Unverified", connection: id === "mpv" ? "Hosted Windows check" : "Check in browser", dot: "bg-zinc-400" };
+function getStatus(id: ExtensionId, state: DetectionState, installedVersion?: string, browserLabel = "Chromium") {
+  if (state === "checking") {
+    return {
+      label: "Checking…",
+      connection: id === "mpv" ? "Chromium bridge" : `${browserLabel} extension`,
+      dot: "bg-sky-400 motion-safe:animate-pulse",
+      pill: "border-sky-400/25 bg-sky-400/10 text-sky-300",
+    };
+  }
+  if (state === "detected") {
+    return {
+      label: installedVersion ? `Installed · v${installedVersion}` : "Installed",
+      connection: id === "mpv"
+        ? (installedVersion ? `Bridge active · ${browserLabel}` : `Bridge active · ${browserLabel}`)
+        : `Direct · ${browserLabel}`,
+      dot: "bg-emerald-400",
+      pill: "border-emerald-400/25 bg-emerald-400/10 text-emerald-300",
+    };
+  }
+  if (state === "not-detected") {
+    return {
+      label: "Not installed",
+      connection: id === "mpv" ? "No bridge response" : "No extension response",
+      dot: "bg-red-400",
+      pill: "border-red-400/25 bg-red-400/10 text-red-300",
+    };
+  }
+  return {
+    label: "Unverified",
+    connection: id === "mpv" ? "Hosted Windows check" : id === "cors" ? "Desktop Chromium check" : "Hosted desktop check",
+    dot: "bg-zinc-400",
+    pill: "border-white/10 bg-white/5 text-white/75",
+  };
 }
 
-function ToolCard({ id, release, bridge = "unavailable", installedVersion }: {
-  id: ExtensionId; release: ToolRelease; bridge?: BridgeStatus; installedVersion?: string;
+function ToolCard({ id, release, state, installedVersion, browserLabel }: {
+  id: ExtensionId; release: ToolRelease; state: DetectionState; installedVersion?: string; browserLabel?: string;
 }) {
   const tool = tools[id];
-  const status = installedVersion
-    ? { label: `Installed · v${installedVersion}`, connection: "Direct · Chromium", dot: "bg-emerald-400" }
-    : getStatus(id, bridge);
+  const status = getStatus(id, state, installedVersion, browserLabel);
   const statusRow = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 px-3 py-2";
 
   return (
@@ -77,9 +110,14 @@ function ToolCard({ id, release, bridge = "unavailable", installedVersion }: {
       <dl className="mt-5 divide-y divide-white/10 overflow-hidden rounded-xl bg-(--nuvio-bg-elevated) text-xs sm:text-sm md:grid md:auto-rows-fr" aria-live="polite">
         <div className={statusRow}>
           <dt className="font-medium">Status</dt>
-          <dd className="flex items-center justify-end gap-2 text-right text-white/75">
-            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${status.dot}`} />
-            <span className="min-w-0 wrap-break-word tabular-nums">{status.label}</span>
+          <dd className="flex items-center justify-end text-right">
+            <span
+              data-extension-status={state}
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium ${status.pill}`}
+            >
+              <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${status.dot}`} />
+              <span className="min-w-0 wrap-break-word tabular-nums">{status.label}</span>
+            </span>
           </dd>
         </div>
         <div className={statusRow}>
@@ -114,16 +152,34 @@ function ToolCard({ id, release, bridge = "unavailable", installedVersion }: {
 
 function subscribeNever() { return () => {}; }
 function getUnsupportedSnapshot() { return false; }
+function getCorsBrowserSnapshot() { return canCheckCorsExtension(window.location.origin, navigator.userAgent); }
 function getMpvBrowserSnapshot() { return canCheckMpvBridge(window.location.origin, navigator.userAgent); }
+function getSearchBrowserSnapshot() { return canCheckSearchExtension(window.location.origin, navigator.userAgent); }
+function getSearchBrowserLabelSnapshot() { return isDesktopFirefox(navigator.userAgent) ? "Firefox" : "Chromium"; }
+function getServerBrowserLabelSnapshot() { return "Chromium"; }
 
 export default function ExtensionTools() {
+  const corsCheckAvailable = useSyncExternalStore(subscribeNever, getCorsBrowserSnapshot, getUnsupportedSnapshot);
   const mpvCheckAvailable = useSyncExternalStore(subscribeNever, getMpvBrowserSnapshot, getUnsupportedSnapshot);
-  const corsVersion = useCorsExtensionVersion();
+  const searchCheckAvailable = useSyncExternalStore(subscribeNever, getSearchBrowserSnapshot, getUnsupportedSnapshot);
+  const searchBrowserLabel = useSyncExternalStore(subscribeNever, getSearchBrowserLabelSnapshot, getServerBrowserLabelSnapshot);
   const [releases, setReleases] = useState(knownReleases);
   const [checkId, setCheckId] = useState(0);
-  const [probe, setProbe] = useState<{ id: number; detected: boolean }>();
-  const bridge: BridgeStatus = !mpvCheckAvailable ? "unavailable" : probe?.id !== checkId ? "checking"
-    : probe.detected ? "detected" : "not-detected";
+  const corsVersion = useCorsExtensionVersion(corsCheckAvailable, checkId);
+  const [mpvProbe, setMpvProbe] = useState<{ id: number; detected: boolean; version?: string }>();
+  const [searchProbe, setSearchProbe] = useState<{ id: number; version: string | null }>();
+
+  const corsState: DetectionState = !corsCheckAvailable ? "unavailable"
+    : corsVersion === undefined ? "checking"
+    : corsVersion ? "detected" : "not-detected";
+  const mpvState: DetectionState = !mpvCheckAvailable ? "unavailable"
+    : mpvProbe?.id !== checkId ? "checking"
+    : mpvProbe.detected ? "detected" : "not-detected";
+  const searchState: DetectionState = !searchCheckAvailable ? "unavailable"
+    : searchProbe?.id !== checkId ? "checking"
+    : searchProbe.version ? "detected" : "not-detected";
+  const anyCheckAvailable = corsCheckAvailable || mpvCheckAvailable || searchCheckAvailable;
+  const anyChecking = corsState === "checking" || mpvState === "checking" || searchState === "checking";
 
   useEffect(() => {
     const request = new AbortController();
@@ -135,14 +191,41 @@ export default function ExtensionTools() {
   }, []);
 
   useEffect(() => {
-    if (!mpvCheckAvailable) return;
-    const request = new AbortController();
-    const update = (detected: boolean) => {
-      if (!request.signal.aborted) setProbe({ id: checkId, detected });
+    if (!mpvCheckAvailable && !searchCheckAvailable) return;
+    let request: AbortController | undefined;
+    function runProbes() {
+      request?.abort();
+      const active = new AbortController();
+      request = active;
+      if (mpvCheckAvailable) {
+        const updateMpv = (result: { detected: boolean; version?: string }) => {
+          if (!active.signal.aborted) setMpvProbe({ id: checkId, ...result });
+        };
+        void checkMpvBridgeStatus(active.signal).then(updateMpv).catch(() => updateMpv({ detected: false }));
+      }
+      if (searchCheckAvailable) {
+        const updateSearch = (version: string | null) => {
+          if (!active.signal.aborted) setSearchProbe({ id: checkId, version });
+        };
+        void checkSearchExtension(active.signal).then(updateSearch).catch(() => updateSearch(null));
+      }
+    }
+    runProbes();
+    const onFocus = () => {
+      if (document.visibilityState === "visible") runProbes();
     };
-    void checkMpvBridge(request.signal).then(update).catch(() => update(false));
-    return () => request.abort();
-  }, [checkId, mpvCheckAvailable]);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      request?.abort();
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [checkId, mpvCheckAvailable, searchCheckAvailable]);
+
+  const cardStatus: Record<ExtensionId, { state: DetectionState; version?: string; browserLabel?: string }> = {
+    cors: { state: corsState, version: corsVersion ?? undefined, browserLabel: "Chromium" },
+    mpv: { state: mpvState, version: mpvProbe?.version, browserLabel: "Chromium" },
+    search: { state: searchState, version: searchProbe?.version ?? undefined, browserLabel: searchBrowserLabel },
+  };
 
   return (
     <>
@@ -152,18 +235,27 @@ export default function ExtensionTools() {
             <h2 id="browser-extensions-title" className="text-2xl font-bold tracking-tight">Browser extensions</h2>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-(--nuvio-text-muted)">Start with CORS Unlocker for direct playback on supported desktop browsers. Add Play in MPV for external playback or the search extension for Watch on Nuvio shortcuts.</p>
           </div>
-          {mpvCheckAvailable && (
-            <button type="button" onClick={() => setCheckId((id) => id + 1)} disabled={bridge === "checking"} className={`${secondaryButton} disabled:opacity-60`}>
-              <RefreshCw aria-hidden="true" className={`size-4 ${bridge === "checking" ? "motion-safe:animate-spin" : ""}`} />
-              {bridge === "checking" ? "Checking MPV…" : "Recheck MPV extension"}
+          {anyCheckAvailable && (
+            <button type="button" onClick={() => setCheckId((id) => id + 1)} disabled={anyChecking} className={`${secondaryButton} disabled:opacity-60`}>
+              <RefreshCw aria-hidden="true" className={`size-4 ${anyChecking ? "motion-safe:animate-spin" : ""}`} />
+              {anyChecking ? "Checking extensions…" : "Recheck extensions"}
             </button>
           )}
         </div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {extensionIds.map((id) => <ToolCard key={id} id={id} release={releases[id]} bridge={id === "mpv" ? bridge : undefined} installedVersion={id === "cors" ? corsVersion ?? undefined : undefined} />)}
+          {extensionIds.map((id) => (
+            <ToolCard
+              key={id}
+              id={id}
+              release={releases[id]}
+              state={cardStatus[id].state}
+              installedVersion={cardStatus[id].version}
+              browserLabel={cardStatus[id].browserLabel}
+            />
+          ))}
         </div>
         <p className="mt-4 max-w-3xl text-xs leading-relaxed text-(--nuvio-text-muted)">
-          Nuvio checks compatible CORS Unlocker versions and the hosted Play in MPV bridge. After installing or updating, reload this page. Use your browser’s extensions manager to confirm any installation shown as unverified.
+          Nuvio checks compatible versions of CORS Unlocker, Play in MPV, and Nuvio for Google Search in supported desktop browsers. After installing or updating, reload this page or use Recheck extensions. Use your browser’s extensions manager to confirm any installation shown as unverified.
         </p>
       </section>
 
