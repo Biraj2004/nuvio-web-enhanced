@@ -371,6 +371,8 @@ export function resolveTitleReleaseStatus({
     if (awaitingTmdbDetails) {
       return undefined;
     }
+  } else if (awaitingTmdbDetails && !rawStatus && !hasExplicitPastDate) {
+    return undefined;
   }
 
   if (hasPastDate || hasAiredEpisode) {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  createManifestSwrStore,
   fetchWith503Retry,
   optimizeCardImageUrl,
   readCachedCatalog,
@@ -163,6 +164,54 @@ test("scoped manifest SWR cache isolates profiles, honors TTL, and hashes URLs",
     );
     const raw = store.get("nuvio_manifest_swr_v1") || "";
     assert.equal(raw.includes("secret-token"), false);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});
+
+test("stale manifest warmed via readCached still triggers coalesced background revalidation on getOrFetch", async () => {
+  const prevWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+    },
+  };
+  try {
+    const swr = createManifestSwrStore();
+    const url = "https://addon.example/stale-swr/manifest.json";
+    const staleManifest = { id: "com.test.stale", name: "Old", version: "1.0.0", catalogs: [] };
+    const freshManifest = { id: "com.test.stale", name: "Updated", version: "1.1.0", catalogs: [{ type: "movie", id: "new", name: "New Releases" }] };
+    const now = 10_000_000;
+    writeCachedManifest("guest:1", url, staleManifest, now - 6 * 60_000);
+
+    let fetchCalls = 0;
+    let resolveFetch;
+    const fetcher = () => {
+      fetchCalls += 1;
+      return new Promise((resolve) => {
+        resolveFetch = () => resolve({ status: "ok", manifest: freshManifest });
+      });
+    };
+
+    const cached = swr.readCached("guest:1", url, now);
+    assert.deepEqual(cached, staleManifest);
+    assert.equal(fetchCalls, 0);
+
+    const immediate = await swr.getOrFetch("guest:1", url, fetcher, { now });
+    assert.deepEqual(immediate, staleManifest);
+    assert.equal(fetchCalls, 1);
+
+    // Second call while revalidation is in-flight coalesces and does not double-fetch.
+    assert.deepEqual(await swr.getOrFetch("guest:1", url, fetcher, { now }), staleManifest);
+    assert.equal(fetchCalls, 1);
+
+    resolveFetch();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(await swr.getOrFetch("guest:1", url, fetcher, { now }), freshManifest);
+    assert.equal(fetchCalls, 1);
   } finally {
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;

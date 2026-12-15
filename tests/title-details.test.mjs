@@ -350,4 +350,24 @@ test("series never resolves to Released and handles generic addon Released, Canc
     }),
     { kind: "released", label: "Released" },
   );
+
+  // Bare current-year movie ("2026" without YYYY-MM-DD or status) waits for TMDB before claiming Released
+  assert.equal(
+    resolveTitleReleaseStatus({
+      isSeries: false,
+      date: "2026",
+      awaitingTmdbDetails: true,
+      today: TODAY,
+    }),
+    undefined,
+  );
+  assert.deepEqual(
+    resolveTitleReleaseStatus({
+      isSeries: false,
+      date: "2026-12-01",
+      awaitingTmdbDetails: true,
+      today: TODAY,
+    }),
+    { kind: "released", label: "Released" },
+  );
 });

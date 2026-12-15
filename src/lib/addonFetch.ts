@@ -230,6 +230,94 @@ export function writeCachedManifest<T>(
   }
 }
 
+export type ManifestFetchOutcome<T> =
+  | { status: "ok"; manifest: T }
+  | { status: "invalid" }
+  | { status: "transient" };
+
+/** Shared memory + localStorage SWR manifest coordinator so warm/stale reads never suppress background revalidation. */
+export function createManifestSwrStore<T>() {
+  const memory = new Map<string, T | null>();
+  const staleUrls = new Set<string>();
+  const inflight = new Map<string, Promise<T | null>>();
+
+  const clear = (url?: string) => {
+    if (url) {
+      memory.delete(url);
+      staleUrls.delete(url);
+      inflight.delete(url);
+    } else {
+      memory.clear();
+      staleUrls.clear();
+      inflight.clear();
+    }
+  };
+
+  const readCached = (scope: string | null | undefined, url: string, now = Date.now()): T | null => {
+    if (memory.has(url)) return memory.get(url) ?? null;
+    const entry = readManifestCacheEntry<T>(scope, url, now);
+    if (entry) {
+      memory.set(url, entry.manifest);
+      if (entry.stale) staleUrls.add(url);
+    }
+    return entry?.manifest ?? null;
+  };
+
+  const fetchNetwork = (
+    scope: string | null | undefined,
+    url: string,
+    fetcher: (targetUrl: string) => Promise<ManifestFetchOutcome<T>>,
+    now = Date.now(),
+  ): Promise<T | null> => {
+    if (inflight.has(url)) return inflight.get(url)!;
+    const promise = (async (): Promise<T | null> => {
+      try {
+        const outcome = await fetcher(url);
+        if (outcome.status === "ok") {
+          staleUrls.delete(url);
+          memory.set(url, outcome.manifest);
+          writeCachedManifest(scope, url, outcome.manifest, now);
+          return outcome.manifest;
+        }
+        if (outcome.status === "invalid") {
+          staleUrls.delete(url);
+          memory.set(url, null);
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        inflight.delete(url);
+      }
+    })();
+    inflight.set(url, promise);
+    return promise;
+  };
+
+  const getOrFetch = async (
+    scope: string | null | undefined,
+    url: string,
+    fetcher: (targetUrl: string) => Promise<ManifestFetchOutcome<T>>,
+    { refresh = false, now = Date.now() } = {},
+  ): Promise<T | null> => {
+    if (!refresh) {
+      if (memory.has(url)) {
+        if (staleUrls.delete(url)) void fetchNetwork(scope, url, fetcher, now);
+        return memory.get(url) ?? null;
+      }
+      const entry = readManifestCacheEntry<T>(scope, url, now);
+      if (entry) {
+        memory.set(url, entry.manifest);
+        if (entry.stale) void fetchNetwork(scope, url, fetcher, now);
+        return entry.manifest;
+      }
+    }
+    return fetchNetwork(scope, url, fetcher, now);
+  };
+
+  return { clear, readCached, getOrFetch };
+}
+
 const MAX_CONCURRENT_CATALOG_ROWS = 3;
 let activeCatalogRows = 0;
 let catalogTaskSeq = 0;

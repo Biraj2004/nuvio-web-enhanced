@@ -2,7 +2,7 @@ import { supabase } from "./supabase";
 import { getActiveProfileId } from "./profiles";
 import { getLibraryScope } from "./library";
 import { deviceStorageKey, readDeviceList } from "./deviceStorage";
-import { fetchWith503Retry, readManifestCacheEntry, writeCachedManifest } from "./addonFetch";
+import { createManifestSwrStore, fetchWith503Retry, type ManifestFetchOutcome } from "./addonFetch";
 
 /**
  * Addon management — an Addon is a SINGLE Stremio addon (one manifest.json).
@@ -79,69 +79,29 @@ export function normalizeManifestUrl(input: string): string {
   return base + query;
 }
 
-const manifestCache = new Map<string, AddonManifest | null>();
-const manifestFetchPromises = new Map<string, Promise<AddonManifest | null>>();
+const manifestStore = createManifestSwrStore<AddonManifest>();
 
 /** Clear the cached manifest for a URL so the next fetch always hits the network. */
 export function clearManifestCache(url?: string) {
-  if (url) {
-    manifestCache.delete(url);
-    manifestFetchPromises.delete(url);
-  } else {
-    manifestCache.clear();
-    manifestFetchPromises.clear();
-  }
+  manifestStore.clear(url);
 }
 
 export function readCachedAddonManifest(url: string): AddonManifest | null {
-  if (manifestCache.has(url)) return manifestCache.get(url) ?? null;
-  const entry = readManifestCacheEntry<AddonManifest>(getLibraryScope(), url);
-  if (entry) manifestCache.set(url, entry.manifest);
-  return entry?.manifest ?? null;
+  return manifestStore.readCached(getLibraryScope(), url);
 }
 
-function fetchManifestFromNetwork(url: string, scope: string | null): Promise<AddonManifest | null> {
-  if (manifestFetchPromises.has(url)) return manifestFetchPromises.get(url)!;
-  const promise = (async (): Promise<AddonManifest | null> => {
-    try {
-      const res = await fetchWith503Retry(url, { signal: AbortSignal.timeout(6000) });
-      if (!res.ok) {
-        if (res.status < 500 && res.status !== 429) manifestCache.set(url, null);
-        return null;
-      }
-      const manifest = (await res.json()) as AddonManifest;
-
-      // Minimal validity check: must have an id and name
-      if (!manifest?.id || !manifest?.name) {
-        manifestCache.set(url, null); return null;
-      }
-
-      manifestCache.set(url, manifest);
-      writeCachedManifest(scope, url, manifest);
-      return manifest;
-    } catch {
-      return null;
-    } finally {
-      manifestFetchPromises.delete(url);
-    }
-  })();
-
-  manifestFetchPromises.set(url, promise);
-  return promise;
+async function fetchManifestOutcome(url: string): Promise<ManifestFetchOutcome<AddonManifest>> {
+  const res = await fetchWith503Retry(url, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) {
+    return res.status < 500 && res.status !== 429 ? { status: "invalid" } : { status: "transient" };
+  }
+  const manifest = (await res.json()) as AddonManifest;
+  if (!manifest?.id || !manifest?.name) return { status: "invalid" };
+  return { status: "ok", manifest };
 }
 
 export async function fetchAddonManifest(url: string, { refresh = false } = {}): Promise<AddonManifest | null> {
-  const scope = getLibraryScope();
-  if (!refresh) {
-    if (manifestCache.has(url)) return manifestCache.get(url)!;
-    const entry = readManifestCacheEntry<AddonManifest>(scope, url);
-    if (entry) {
-      manifestCache.set(url, entry.manifest);
-      if (entry.stale) void fetchManifestFromNetwork(url, scope);
-      return entry.manifest;
-    }
-  }
-  return fetchManifestFromNetwork(url, scope);
+  return manifestStore.getOrFetch(getLibraryScope(), url, fetchManifestOutcome, { refresh });
 }
 
 export function readCachedAddons(profileId = getActiveProfileId(), { installedOnly = false } = {}): ManagedAddon[] | null {
