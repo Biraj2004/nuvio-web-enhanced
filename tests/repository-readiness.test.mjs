@@ -6,6 +6,7 @@ import { allowsLocalCompatibilityRequest } from "../src/lib/localCompatibility.t
 import { GET as getTraktConfiguration, POST as exchangeTraktToken } from "../src/app/api/trakt/oauth/route.ts";
 import { resolveTorboxUrl } from "../src/lib/torboxPolicy.ts";
 import { isSupabaseConfigured } from "../src/lib/supabase.ts";
+import { optionalExternalMetadataUrl } from "../src/lib/config.ts";
 
 test("the extension's manifest references files included in the source package", () => {
   const root = "NuvioCorsExtension";
@@ -106,4 +107,12 @@ test("app icons, manifests, and route favicon configuration have no missing asse
       assert.equal(existsSync(join("public", entry.src.slice(1))), true, `Missing manifest icon ${entry.src}`);
     }
   }
+});
+
+test("optionalExternalMetadataUrl skips deprecated broken public endpoints and normalizes valid bases", () => {
+  assert.equal(optionalExternalMetadataUrl(undefined), "");
+  assert.equal(optionalExternalMetadataUrl("https://api.imdbapi.dev/"), "");
+  assert.equal(optionalExternalMetadataUrl("https://seriesgraph.com/"), "");
+  assert.equal(optionalExternalMetadataUrl("https://ratings.example.com/v1"), "https://ratings.example.com/v1/");
+  assert.equal(optionalExternalMetadataUrl("not-a-url"), "");
 });

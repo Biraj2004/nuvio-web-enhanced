@@ -2,11 +2,15 @@
 
 Search cards and title details identify movies with an amber **Movie** badge and series, including anime series, with a lavender **Series** badge. A recap film such as *Solo Leveling -ReAwakening-* opens as a movie. Open the *Solo Leveling* series to find **Episodes** below the synopsis.
 
-## Metadata and cast
+## Metadata, release status, and cast
 
-The row below the title shows the media type, year, language, age rating, and runtime when available. Series runtimes are marked per episode, or as the latest episode’s runtime when that is the only value available. The cast section shows up to seven people with their roles and portraits when supplied.
+The row below the title shows the media type, release year, language, age rating, runtime, and color-coded release status when available:
+- **Movies:** **Released** or **Not Released** (movies whose current-year metadata lacks an exact date or explicit status wait for TMDB confirmation before displaying **Released**).
+- **Series & Anime:** **Completed**, **Ongoing**, or **Not Released**, resolved from air dates, TMDB status (`Returning Series`, `Ended`, `Canceled`, `In Production`), next-episode metadata, and add-on episode schedules.
 
-Nuvio uses the add-on’s runtime, age rating, and cast when provided. A matched TMDB record can supply missing values or add portraits and roles to matching cast names. TMDB certification uses the US rating when available. A configured parental guide can provide an age rating when the other sources have none. [Metadata configuration](DEPLOYMENT.md#configure-services)
+Series runtimes are marked per episode, or as the latest episode’s runtime when that is the only value available. The cast section shows up to seven people with their roles and portraits when supplied.
+
+Nuvio uses the add-on’s runtime, age rating, and cast when provided. A matched TMDB record can supply missing values or add portraits and roles to matching cast names. TMDB certification uses the US rating when available. MDBList supplies multi-provider scores when configured on the server; optional custom IMDb ratings or parental-guide fallback URLs can supply missing values (deprecated unresponsive public defaults are skipped automatically). [Metadata configuration](DEPLOYMENT.md#configure-services)
 
 ## Find an episode
 

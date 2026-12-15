@@ -66,9 +66,9 @@
 
 ## Features
 
-- **Artwork-Led Discovery & Search:** Browse profile catalogs and collections. Search shows each catalog as it responds, so you can open results while slower add-ons are still loading.
-- **Title Details & Episode Finder:** See available age ratings, runtimes, and up to seven cast members. Jump to an exact episode number with surrounding episodes still visible, or filter by title. [Title details guide](docs/TITLE_DETAILS.md)
-- **Continue Watching:** Resume at the saved position, open the title details with the info button, or clear progress after confirmation. The web app can recover episode titles and thumbnails for synced Kitsu progress from compatible add-ons. [Profile and progress guide](docs/LIBRARY_SYNC.md#continue-watching)
+- **Artwork-Led Discovery & Search:** Browse profile catalogs and collections with stale-while-revalidate (SWR) manifest and catalog warm reads backed by live upstream refreshes. Search queries each enabled add-on catalog in parallel as it responds, so slow or subtitle/sync-only add-ons never block visible results.
+- **Title Details & Episode Finder:** View color-coded release status badges (**Released** / **Not Released** for movies; **Completed** / **Ongoing** / **Not Released** for series), age ratings, runtimes, external ratings, and up to seven cast members. Jump to an exact episode number with surrounding episodes still visible, or filter by title. [Title details guide](docs/TITLE_DETAILS.md)
+- **Continue Watching:** Resume at the saved position with prioritized visible thumbnails, open title details with the info button, or clear progress after confirmation. The web app can recover episode titles and thumbnails for synced Kitsu progress from compatible add-ons. [Profile and progress guide](docs/LIBRARY_SYNC.md#continue-watching)
 - **Progressive Add-on Stream Picker:** See stream results as providers respond, in the active profile’s saved add-on order. Use **Reload stream add-ons** to retry after the first load completes.
 - **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
 - **External Player Handoff:** Saves playback position and releases the browser stream before opening your chosen player. Use **Open in MPV** with the Play in MPV bridge on hosted Windows, or the opt-in Windows localhost launcher for mpv and VLC. **Play in browser** and **Download .m3u** remain available from the playback card. [External player setup](docs/PLAYBACK_COMPATIBILITY.md#direct-external-handoff)
@@ -89,7 +89,7 @@ Open **Extensions** in Nuvio for browser-specific downloads, setup instructions,
 | **Play in MPV** | Use for external playback from Nuvio on Windows with Chrome, Brave, or Edge. MPV is the recommended option for the widest playback compatibility. [Extension releases](https://github.com/Biraj2004/biraj-mpv-conf/releases) · [MPV Windows builds](https://github.com/zhongfly/mpv-winbuild/releases) · [Biraj’s MPV configuration](https://biraj2004.github.io/biraj-mpv-conf/) |
 | **Nuvio for Google Search** | Adds an optional **Watch on Nuvio** shortcut to supported movie and series results on Google, DuckDuckGo, and Brave Search. [Chromium and Firefox releases](https://github.com/Biraj2004/nuvio-google-search/releases) |
 
-The Extensions page shows the installed CORS Unlocker version when its status script responds. The hosted Windows check can confirm that the Play in MPV bridge responds. For any extension shown as **Unverified**, check your browser’s extensions manager. **Latest** refers to the published release version or the last known download if the release lookup is unavailable.
+The Extensions page shows the installed extension and version when **Nuvio CORS Unlocker** or **Nuvio for Google Search** responds, confirms when **Play in MPV**'s desktop bridge is active, marks confirmed-absent add-ons as **Not installed**, and shows **Unverified** when browser detection is unavailable (check your browser’s extensions manager). **Latest** refers to the published release version or the last known download if the release lookup is unavailable.
 
 ---
 
@@ -149,7 +149,7 @@ Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.en
 | `npm run lint` | Run ESLint checks across the codebase |
 
 ```bash
-npm test && npm run typecheck && npm run build
+npm test && npm run typecheck && npm run lint && npm run build
 ```
 
 ---

@@ -1,11 +1,33 @@
+const UNSUPPORTED_EXTERNAL_METADATA_HOSTS = new Set(["api.imdbapi.dev", "seriesgraph.com"]);
+
+/** Normalize optional external rating/guide URLs and ignore deprecated public endpoints that fail in browsers. */
+export function optionalExternalMetadataUrl(value: string | undefined): string {
+  const trimmed = value?.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      UNSUPPORTED_EXTERNAL_METADATA_HOSTS.has(hostname) ||
+      [...UNSUPPORTED_EXTERNAL_METADATA_HOSTS].some((blocked) => hostname.endsWith(`.${blocked}`))
+    ) {
+      return "";
+    }
+    return parsed.href.endsWith("/") ? parsed.href : `${parsed.href}/`;
+  } catch {
+    return "";
+  }
+}
+
 export const config = {
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL || "",
   supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "",
   tvLoginRedirectBaseUrl: process.env.NEXT_PUBLIC_TV_LOGIN_REDIRECT_BASE_URL || "",
   youtubeProxyUrl: process.env.NEXT_PUBLIC_YOUTUBE_PROXY_URL || "",
-  parentalGuideApiUrl: process.env.NEXT_PUBLIC_PARENTAL_GUIDE_API_URL || "",
+  parentalGuideApiUrl: optionalExternalMetadataUrl(process.env.NEXT_PUBLIC_PARENTAL_GUIDE_API_URL),
   introDbApiUrl: process.env.NEXT_PUBLIC_INTRODB_API_URL || "",
-  imdbRatingsApiBaseUrl: process.env.NEXT_PUBLIC_IMDB_RATINGS_API_BASE_URL || "",
+  imdbRatingsApiBaseUrl: optionalExternalMetadataUrl(process.env.NEXT_PUBLIC_IMDB_RATINGS_API_BASE_URL),
   avatarPublicBaseUrl: process.env.NEXT_PUBLIC_AVATAR_PUBLIC_BASE_URL || "",
   contributionsUrl: process.env.NEXT_PUBLIC_CONTRIBUTIONS_URL || "",
   donationsBaseUrl: process.env.NEXT_PUBLIC_DONATIONS_BASE_URL || "",
