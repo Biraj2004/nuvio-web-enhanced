@@ -2,7 +2,7 @@ import { supabase } from "./supabase";
 import { getActiveProfileId } from "./profiles";
 import { getLibraryScope } from "./library";
 import { deviceStorageKey, readDeviceList } from "./deviceStorage";
-import { fetchWith503Retry, readCachedManifest, writeCachedManifest } from "./addonFetch";
+import { fetchWith503Retry, readManifestCacheEntry, writeCachedManifest } from "./addonFetch";
 
 /**
  * Addon management — an Addon is a SINGLE Stremio addon (one manifest.json).
@@ -95,20 +95,13 @@ export function clearManifestCache(url?: string) {
 
 export function readCachedAddonManifest(url: string): AddonManifest | null {
   if (manifestCache.has(url)) return manifestCache.get(url) ?? null;
-  const stored = readCachedManifest<AddonManifest>(getLibraryScope(), url);
-  if (stored) manifestCache.set(url, stored);
-  return stored;
+  const entry = readManifestCacheEntry<AddonManifest>(getLibraryScope(), url);
+  if (entry) manifestCache.set(url, entry.manifest);
+  return entry?.manifest ?? null;
 }
 
-export async function fetchAddonManifest(url: string, { refresh = false } = {}): Promise<AddonManifest | null> {
-  if (!refresh) {
-    const cached = readCachedAddonManifest(url);
-    if (cached) return cached;
-  }
-  if (manifestCache.has(url)) return manifestCache.get(url)!;
+function fetchManifestFromNetwork(url: string, scope: string | null): Promise<AddonManifest | null> {
   if (manifestFetchPromises.has(url)) return manifestFetchPromises.get(url)!;
-
-  const scope = getLibraryScope();
   const promise = (async (): Promise<AddonManifest | null> => {
     try {
       const res = await fetchWith503Retry(url, { signal: AbortSignal.timeout(6000) });
@@ -135,6 +128,20 @@ export async function fetchAddonManifest(url: string, { refresh = false } = {}):
 
   manifestFetchPromises.set(url, promise);
   return promise;
+}
+
+export async function fetchAddonManifest(url: string, { refresh = false } = {}): Promise<AddonManifest | null> {
+  const scope = getLibraryScope();
+  if (!refresh) {
+    if (manifestCache.has(url)) return manifestCache.get(url)!;
+    const entry = readManifestCacheEntry<AddonManifest>(scope, url);
+    if (entry) {
+      manifestCache.set(url, entry.manifest);
+      if (entry.stale) void fetchManifestFromNetwork(url, scope);
+      return entry.manifest;
+    }
+  }
+  return fetchManifestFromNetwork(url, scope);
 }
 
 export function readCachedAddons(profileId = getActiveProfileId(), { installedOnly = false } = {}): ManagedAddon[] | null {

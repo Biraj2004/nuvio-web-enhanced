@@ -3,7 +3,8 @@ const CATALOG_SWR_TTL_MS = 3 * 60_000;
 const MAX_CATALOG_SWR_ENTRIES = 20;
 const MANIFEST_SWR_KEY = "nuvio_manifest_swr_v1";
 const MANIFEST_SWR_TTL_MS = 5 * 60_000;
-const MAX_MANIFEST_SWR_ENTRIES = 16;
+const MANIFEST_STALE_TTL_MS = 7 * 24 * 60 * 60_000;
+const MAX_MANIFEST_SWR_ENTRIES = 32;
 
 const tmdbCardPosterPattern = /^\/t\/p\/(?:original|w780|w600_and_h900_bestv2)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 const tmdbCardLandscapePattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
@@ -174,11 +175,11 @@ export function writeCachedCatalog<T>(
   }
 }
 
-export function readCachedManifest<T>(
+export function readManifestCacheEntry<T>(
   scope: string | null | undefined,
   manifestUrl: string,
   now = Date.now(),
-): T | null {
+): { manifest: T; stale: boolean } | null {
   if (!scope || !manifestUrl) return null;
   const storage = getBrowserStorage();
   if (!storage) return null;
@@ -188,11 +189,20 @@ export function readCachedManifest<T>(
     if (!raw) return null;
     const store = JSON.parse(raw) as Record<string, { at: number; manifest: T }>;
     const hit = store?.[key];
-    if (!hit || now - hit.at >= MANIFEST_SWR_TTL_MS || !hit.manifest) return null;
-    return hit.manifest;
+    if (!hit || !hit.manifest || now - hit.at >= MANIFEST_STALE_TTL_MS) return null;
+    return { manifest: hit.manifest, stale: now - hit.at >= MANIFEST_SWR_TTL_MS };
   } catch {
     return null;
   }
+}
+
+export function readCachedManifest<T>(
+  scope: string | null | undefined,
+  manifestUrl: string,
+  now = Date.now(),
+): T | null {
+  const entry = readManifestCacheEntry<T>(scope, manifestUrl, now);
+  return entry && !entry.stale ? entry.manifest : null;
 }
 
 export function writeCachedManifest<T>(
@@ -209,7 +219,7 @@ export function writeCachedManifest<T>(
     const raw = storage.getItem(MANIFEST_SWR_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, { at: number; manifest: unknown }>) : {};
     const pruned = Object.entries(parsed)
-      .filter(([, val]) => val && now - val.at < MANIFEST_SWR_TTL_MS)
+      .filter(([, val]) => val && now - val.at < MANIFEST_STALE_TTL_MS)
       .slice(-(MAX_MANIFEST_SWR_ENTRIES - 1));
     storage.setItem(
       MANIFEST_SWR_KEY,

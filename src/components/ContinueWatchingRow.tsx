@@ -441,7 +441,7 @@ export default function ContinueWatchingRow({ first: _unused, onSelectMovie }: {
             ref={rowRef}
             className="flex items-start gap-4 overflow-x-auto hide-scrollbar pb-4 pt-2 px-1.5"
           >
-            {enrichedItems.map((item) => {
+            {enrichedItems.map((item, idx) => {
               const data = item.tmdbData;
               const kitsuEpisodes = item.kitsuDisplay?.episodes ?? (isKitsuSeriesId(item.id) ? data?.addon?.episodes : undefined);
               const episode = kitsuEpisodes && selectKitsuResumeEpisode(kitsuEpisodes, item.videoId, item.season, item.episode);
@@ -467,6 +467,7 @@ export default function ContinueWatchingRow({ first: _unused, onSelectMovie }: {
                   subtitle={subtitle}
                   posterUrl={imgSrc}
                   variant="landscape"
+                  priority={idx < 4}
                   progressPct={percent}
                   ariaLabel={`Resume ${title_}${episodeBadge ? ` ${episodeBadge}` : ""}`}
                   onClick={() => handlePlay(item)}

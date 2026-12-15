@@ -5,6 +5,7 @@ import {
   optimizeCardImageUrl,
   readCachedCatalog,
   readCachedManifest,
+  readManifestCacheEntry,
   scheduleCatalogRow,
   writeCachedCatalog,
   writeCachedManifest,
@@ -150,6 +151,14 @@ test("scoped manifest SWR cache isolates profiles, honors TTL, and hashes URLs",
     );
     assert.equal(
       readCachedManifest("user1:1", "https://gw.example/secret-token/manifest.json", 1000 + 6 * 60_000),
+      null,
+    );
+    assert.deepEqual(
+      readManifestCacheEntry("user1:1", "https://gw.example/secret-token/manifest.json", 1000 + 6 * 60_000),
+      { manifest, stale: true },
+    );
+    assert.equal(
+      readManifestCacheEntry("user1:1", "https://gw.example/secret-token/manifest.json", 1000 + 8 * 24 * 60 * 60_000),
       null,
     );
     const raw = store.get("nuvio_manifest_swr_v1") || "";
