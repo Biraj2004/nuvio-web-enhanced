@@ -50,6 +50,7 @@ export function runtimeMinutes(value: unknown) {
 }
 
 const ISO_DATE_PREFIX = /^(\d{4}-\d{2}-\d{2})/;
+const NON_MIDNIGHT_TZ_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T(?!00:00:00(?:\.0+)?(?:Z|[+-]00:00)?$)\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 const GENERIC_EPISODE_TITLE = /^(?:episode|ep\.?)\s*#?\s*\d+$/i;
 const TBA_EPISODE_TITLE = /^(?:tba|tbd|to be announced|unannounced|untitled)$/i;
 const PLACEHOLDER_EPISODE_THUMBNAIL = /(?:^|\/)(?:missing[-_]?thumbnail|no[-_]?thumbnail|default[-_]?thumbnail|empty[-_]?thumbnail|placeholder[-_]?thumbnail|episode[-_]?placeholder)\.(?:png|jpe?g|webp|svg)$/i;
@@ -123,24 +124,40 @@ export function currentLocalDate(now = new Date()): string {
   return new Intl.DateTimeFormat("sv-SE").format(now);
 }
 
+export function isTimezoneTimestamp(value: string | null | undefined): boolean {
+  return typeof value === "string" && NON_MIDNIGHT_TZ_TIMESTAMP.test(value.trim());
+}
+
 /** True when an air/release date string is valid and strictly in the future relative to `today`. */
-export function isFutureReleaseDate(released: string | null | undefined, today = currentLocalDate()): boolean {
+export function isFutureReleaseDate(
+  released: string | null | undefined,
+  today = currentLocalDate(),
+  now = Date.now(),
+): boolean {
   if (typeof released !== "string") return false;
   const trimmed = released.trim();
   if (!trimmed) return false;
+  if (NON_MIDNIGHT_TZ_TIMESTAMP.test(trimmed)) {
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) {
+      const releaseDay = currentLocalDate(new Date(parsed));
+      if (releaseDay !== today) return releaseDay > today;
+      return today === currentLocalDate(new Date(now)) && parsed > now;
+    }
+  }
   const iso = ISO_DATE_PREFIX.exec(trimmed);
   if (iso) return iso[1] > today;
   const parsed = Date.parse(trimmed);
   return Number.isFinite(parsed) && parsed > Date.parse(`${today}T23:59:59.999Z`);
 }
 
-function hasValidAirDate(released: string | null | undefined, today: string): boolean {
+function hasValidAirDate(released: string | null | undefined, today: string, now: number): boolean {
   if (typeof released !== "string") return false;
   const trimmed = released.trim();
   if (!trimmed) return false;
-  if (ISO_DATE_PREFIX.test(trimmed)) return !isFutureReleaseDate(trimmed, today);
+  if (ISO_DATE_PREFIX.test(trimmed)) return !isFutureReleaseDate(trimmed, today, now);
   const parsed = Date.parse(trimmed);
-  return Number.isFinite(parsed) && !isFutureReleaseDate(trimmed, today);
+  return Number.isFinite(parsed) && !isFutureReleaseDate(trimmed, today, now);
 }
 
 function isUnannouncedEpisodeTitle(title: string | undefined): boolean {
@@ -155,10 +172,11 @@ function isUnannouncedEpisodeTitle(title: string | undefined): boolean {
 export function filterAiredEpisodeEntries<T extends { season: number; episode: number; title?: string; released?: string | null }>(
   episodes: readonly T[],
   today = currentLocalDate(),
+  now = Date.now(),
 ): Array<T & { unavailable?: boolean }> {
   let latestAired: { season: number; episode: number } | null = null;
   for (const ep of episodes) {
-    if (ep.season < 1 || !hasValidAirDate(ep.released, today)) continue;
+    if (ep.season < 1 || !hasValidAirDate(ep.released, today, now)) continue;
     if (!latestAired || ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode)) {
       latestAired = { season: ep.season, episode: ep.episode };
     }
@@ -172,12 +190,14 @@ export function filterAiredEpisodeEntries<T extends { season: number; episode: n
       ep.season >= 1 &&
       (ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode)),
     );
+    const futureDated = isFutureReleaseDate(ep.released, today, now);
     const isWithheld =
-      isFutureReleaseDate(ep.released, today) ||
-      (!hasValidAirDate(ep.released, today) && (TBA_EPISODE_TITLE.test(trimmedTitle) || (afterLatest && isUnannouncedEpisodeTitle(trimmedTitle))));
+      futureDated ||
+      (!hasValidAirDate(ep.released, today, now) && (TBA_EPISODE_TITLE.test(trimmedTitle) || (afterLatest && isUnannouncedEpisodeTitle(trimmedTitle))));
 
     if (isWithheld) {
-      if (afterLatest && !upcomingSlotTaken) {
+      const canShowUpcomingSlot = ep.season >= 1 && (afterLatest || (latestAired === null && futureDated));
+      if (canShowUpcomingSlot && !upcomingSlotTaken) {
         upcomingSlotTaken = true;
         result.push({ ...ep, unavailable: true });
       }
@@ -186,6 +206,35 @@ export function filterAiredEpisodeEntries<T extends { season: number; episode: n
     result.push(ep);
   }
   return result;
+}
+
+export interface TmdbSeasonOption {
+  season_number: number;
+  episode_count?: number;
+  air_date?: string | null;
+}
+
+/**
+ * Append TMDB seasons beyond the add-on's highest season when Season 1 aligns cleanly
+ * (e.g. add-on stopped at Season 6 while TMDB has aired Seasons 7-8 or announced Season 2).
+ */
+export function appendMissingTmdbSeasons(
+  addonSeasonNumbers: readonly number[],
+  tmdbSeasons: readonly TmdbSeasonOption[] | undefined,
+  allowExtraSeasons: boolean,
+): number[] {
+  if (!allowExtraSeasons || !tmdbSeasons?.length) return [];
+  const maxAddonRegular = Math.max(0, ...addonSeasonNumbers.filter((s) => s > 0));
+  if (maxAddonRegular === 0) return [];
+  const existing = new Set(addonSeasonNumbers);
+  return tmdbSeasons
+    .filter((s) =>
+      s.season_number > maxAddonRegular &&
+      !existing.has(s.season_number) &&
+      ((s.episode_count ?? 0) > 0 || Boolean(s.air_date)),
+    )
+    .map((s) => s.season_number)
+    .sort((a, b) => a - b);
 }
 
 export function normalizeAddonEpisodes(videos: unknown, today = currentLocalDate()): AddonEpisode[] {

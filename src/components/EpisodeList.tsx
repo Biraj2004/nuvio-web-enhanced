@@ -1,22 +1,31 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ImageOff, Play, Search, X } from "lucide-react";
 import { createEpisodeSearchIndex, EPISODE_SEARCH_LIMIT, parseEpisodeNumberQuery, searchEpisodes } from "@/lib/episodeSearch";
+import { isTimezoneTimestamp } from "@/lib/addonEpisodeState";
 import { metadataImage } from "@/lib/addonMetadata";
 
 const EPISODES_PER_BATCH = 16;
 const EPISODES_BEFORE_JUMP = 2;
 const initialRange = { start: 0, end: EPISODES_PER_BATCH };
-const releaseDateFormat = new Intl.DateTimeFormat("en-US", {
+const utcReleaseDateFormat = new Intl.DateTimeFormat("en-US", {
   month: "long",
   day: "numeric",
   year: "numeric",
   timeZone: "UTC",
 });
+const localReleaseDateFormat = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
 
 function formatEpisodeAirDate(value?: string | null): string | null {
   if (!value) return null;
   const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? releaseDateFormat.format(parsed) : value;
+  if (!Number.isFinite(parsed)) return value;
+  return isTimezoneTimestamp(value)
+    ? localReleaseDateFormat.format(parsed)
+    : utcReleaseDateFormat.format(parsed);
 }
 
 export interface EpisodeListItem {

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  appendMissingTmdbSeasons,
   buildAddonArcOptions,
   buildAlignedTmdbEpisodeMap,
+  filterAiredEpisodeEntries,
   formatOverviewForDisplay,
   isAddonDetailUnavailable,
+  isFutureReleaseDate,
   isGenericEpisodeTitle,
   metadataImage,
   nextAddonEpisode,
@@ -382,4 +385,40 @@ test("sanitizeEpisodeThumbnail strips placeholder thumbnails and buildAlignedTmd
     { episode_number: 1, name: "Original Ep 1", still_path: "/s1e1.jpg", air_date: "2019-04-06" },
   ]);
   assert.equal(rejected.size, 0);
+});
+
+test("timezone-shifted timestamps and unreleased Season 2 keep strictly +1 TBA slot and append aligned newer TMDB seasons", () => {
+  // UTC timestamp 2026-12-16T18:30:00Z represents 2026-12-17 00:00 IST -> before 18:30Z it stays upcoming,
+  // collapsing Ep 13..16 to only 1 Unavailable slot (Ep 13).
+  const middayUtcNow = Date.parse("2026-12-16T12:00:00.000Z");
+  assert.equal(isFutureReleaseDate("2026-12-16T18:30:00.000Z", "2026-12-16", middayUtcNow), true);
+  assert.equal(isFutureReleaseDate("2026-12-16T00:00:00.000Z", "2026-12-16", middayUtcNow), false);
+
+  const dhaiChaal = filterAiredEpisodeEntries([
+    { id: "tt41496092:1:12", season: 1, episode: 12, title: "Saam Daam Dand Bhed!", released: "2026-12-09T18:30:00.000Z" },
+    { id: "tt41496092:1:13", season: 1, episode: 13, title: "Episode 13", released: "2026-12-16T18:30:00.000Z" },
+    { id: "tt41496092:1:14", season: 1, episode: 14, title: "Episode 14", released: "2026-12-16T18:30:00.000Z" },
+    { id: "tt41496092:1:15", season: 1, episode: 15, title: "Episode 15", released: "2026-12-16T18:30:00.000Z" },
+  ], "2026-12-16", middayUtcNow);
+  assert.deepEqual(dhaiChaal.map((e) => `${e.episode}:${Boolean(e.unavailable)}`), ["12:false", "13:true"]);
+
+  // An all-future Season 2 (e.g. Police Police S2) shows only 1 upcoming TBA slot instead of 0 or 4
+  const futureS2 = filterAiredEpisodeEntries([
+    { id: "s2e1", season: 2, episode: 1, title: "Episode 1", released: "2026-12-22" },
+    { id: "s2e2", season: 2, episode: 2, title: "Episode 2", released: "2026-12-22" },
+    { id: "s2e3", season: 2, episode: 3, title: "Episode 3", released: "2026-12-22" },
+  ], "2026-12-16", middayUtcNow);
+  assert.deepEqual(futureS2.map((e) => `${e.episode}:${Boolean(e.unavailable)}`), ["1:true"]);
+
+  // Extra aired/upcoming TMDB seasons beyond add-on max season (e.g. Campus Beats S7-S8) are appended only when allowed
+  assert.deepEqual(
+    appendMissingTmdbSeasons([1, 2, 3, 4, 5, 6], [
+      { season_number: 0, episode_count: 2 },
+      { season_number: 6, episode_count: 15 },
+      { season_number: 7, episode_count: 15, air_date: "2026-07-24" },
+      { season_number: 8, episode_count: 15, air_date: "2026-12-09" },
+    ], true),
+    [7, 8],
+  );
+  assert.deepEqual(appendMissingTmdbSeasons([1], [{ season_number: 2, episode_count: 15 }], false), []);
 });
