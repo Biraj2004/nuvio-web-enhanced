@@ -174,13 +174,36 @@ export function filterAiredEpisodeEntries<T extends { season: number; episode: n
   today = currentLocalDate(),
   now = Date.now(),
 ): Array<T & { unavailable?: boolean }> {
-  let latestAired: { season: number; episode: number } | null = null;
+  let latestAired: { season: number; episode: number; releasedMs: number | null } | null = null;
   for (const ep of episodes) {
     if (ep.season < 1 || !hasValidAirDate(ep.released, today, now)) continue;
     if (!latestAired || ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode)) {
-      latestAired = { season: ep.season, episode: ep.episode };
+      const parsedMs = typeof ep.released === "string" ? Date.parse(ep.released.trim()) : NaN;
+      latestAired = { season: ep.season, episode: ep.episode, releasedMs: Number.isFinite(parsedMs) ? parsedMs : null };
     }
   }
+  const todayEndMs = /^\d{4}-\d{2}-\d{2}$/.test(today) ? Date.parse(`${today}T23:59:59Z`) : now;
+  const referenceNowMs = Number.isFinite(todayEndMs) ? todayEndMs : now;
+  const latestIsRecent = latestAired?.releasedMs != null && latestAired.releasedMs >= referenceNowMs - 365 * 86_400_000;
+  let trailingUndatedGenericCount = 0;
+  if (latestAired) {
+    for (const ep of episodes) {
+      const afterLatest =
+        ep.season >= 1 &&
+        (ep.season > latestAired.season || (ep.season === latestAired.season && ep.episode > latestAired.episode));
+      if (!afterLatest) continue;
+      if (isFutureReleaseDate(ep.released, today, now) || TBA_EPISODE_TITLE.test((ep.title ?? "").trim())) {
+        trailingUndatedGenericCount = 2;
+        break;
+      }
+      if (!hasValidAirDate(ep.released, today, now) && isUnannouncedEpisodeTitle(ep.title)) {
+        trailingUndatedGenericCount++;
+        if (trailingUndatedGenericCount >= 2) break;
+      }
+    }
+  }
+  const allowUndatedGenericAfterLatest = latestIsRecent || trailingUndatedGenericCount >= 2;
+
   let upcomingSlotTaken = false;
   const result: Array<T & { unavailable?: boolean }> = [];
   for (const ep of episodes) {
@@ -193,7 +216,9 @@ export function filterAiredEpisodeEntries<T extends { season: number; episode: n
     const futureDated = isFutureReleaseDate(ep.released, today, now);
     const isWithheld =
       futureDated ||
-      (!hasValidAirDate(ep.released, today, now) && (TBA_EPISODE_TITLE.test(trimmedTitle) || (afterLatest && isUnannouncedEpisodeTitle(trimmedTitle))));
+      (!hasValidAirDate(ep.released, today, now) &&
+        (TBA_EPISODE_TITLE.test(trimmedTitle) ||
+          (allowUndatedGenericAfterLatest && afterLatest && isUnannouncedEpisodeTitle(trimmedTitle))));
 
     if (isWithheld) {
       const canShowUpcomingSlot = ep.season >= 1 && (afterLatest || (latestAired === null && futureDated));

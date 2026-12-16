@@ -421,4 +421,11 @@ test("timezone-shifted timestamps and unreleased Season 2 keep strictly +1 TBA s
     [7, 8],
   );
   assert.deepEqual(appendMissingTmdbSeasons([1], [{ season_number: 2, episode_count: 15 }], false), []);
+
+  // Old completed series (>365 days old) with a single undated generic finale stays playable and does not invent a TBA slot
+  const completedOld = filterAiredEpisodeEntries([
+    { id: "old:1:1", season: 1, episode: 1, title: "Pilot", released: "2020-05-01" },
+    { id: "old:1:2", season: 1, episode: 2, title: "Episode 2" },
+  ], "2026-12-16", middayUtcNow);
+  assert.deepEqual(completedOld.map((e) => `${e.episode}:${Boolean(e.unavailable)}`), ["1:false", "2:false"]);
 });
