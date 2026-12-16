@@ -170,9 +170,10 @@ export default function LibraryView() {
       ? Number(item.id)
       : 0;
 
-    const movieObj: TMDBMovie = {
+    const movieObj: TMDBMovie & { tmdbId?: number | string } = {
       id: numericId || item.id,
       imdb_id: item.imdbId || (String(item.id).startsWith("tt") ? String(item.id) : undefined),
+      tmdbId: numericId || item.tmdbId || undefined,
       title: item.title,
       name: item.title,
       overview: item.overview || "",

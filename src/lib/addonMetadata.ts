@@ -13,10 +13,13 @@ import {
 } from "./addonEpisodeState";
 export {
   buildAddonArcOptions,
+  buildAlignedAddonEpisodeMap,
   filterAiredEpisodeEntries,
+  findReplaceableAddonThumbnailSet,
   formatOverviewForDisplay,
   metadataImage,
   nextAddonEpisode,
+  parseDirectTmdbId,
   selectPreferredEpisodeGroup,
   selectVerifiedArcTmdbCandidate,
   shouldUseAddonEpisodes,
@@ -214,4 +217,55 @@ async function buildAddonTitle(
     titleDetails: mergeTitleDetails(readAddonTitleDetails(details), preview.titleDetails),
     addon: { source, tmdbId, imdbId: imdb, metaSupported, episodes: normalizeAddonEpisodes(details?.videos), seasonPosters, seasonNames, detailUnavailable },
   };
+}
+
+/**
+ * Fetch normalized episodes from enabled installed meta-capable add-ons when a title
+ * was opened from TMDB Search or Library without an attached add-on payload (e.g. TVDB stills
+ * missing on TMDB, or TMDB lookup unavailable).
+ */
+export async function fetchInstalledAddonEpisodes(
+  candidateIds: ReadonlyArray<string | number | null | undefined>,
+  mediaType: "movie" | "tv",
+  signal?: AbortSignal,
+): Promise<AddonEpisode[]> {
+  const normalizedIds = [...new Set(
+    candidateIds
+      .map((value) => (value == null ? "" : String(value).trim()))
+      .filter((value) => /^(?:tt\d+|(?:tmdb|tvdb|kitsu):\d+)$/i.test(value)),
+  )];
+  if (!normalizedIds.length) return [];
+  const controller = new AbortController();
+  const requestSignal = AbortSignal.any([...(signal ? [signal] : []), controller.signal, AbortSignal.timeout(5000)]);
+  try {
+    const addons = await awaitWithSignal(fetchAddons(undefined, { installedOnly: true }), requestSignal);
+    const addonType = mediaType === "tv" ? "series" : "movie";
+    for (const addon of addons) {
+      if (!addon.enabled) continue;
+      try {
+        const url = new URL(addon.url);
+        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) continue;
+        const manifest = await awaitWithSignal(fetchAddonManifest(url.toString()), requestSignal).catch(() => null);
+        for (const candidateId of normalizedIds) {
+          if (!supportsAddonMeta(manifest, addonType, candidateId)) continue;
+          const response = await fetchWith503Retry(addonMetaUrl(url, addonType, candidateId), {
+            signal: requestSignal,
+            credentials: "omit",
+          });
+          if (!response.ok) continue;
+          const payload: unknown = (await response.json())?.meta;
+          const details = readAddonMetaPayload<AddonDetails>(payload, candidateId);
+          const episodes = normalizeAddonEpisodes(details?.videos);
+          if (episodes.length > 0) return episodes;
+        }
+      } catch {
+        /* Try next enabled meta-capable add-on. */
+      }
+    }
+    return [];
+  } catch {
+    return [];
+  } finally {
+    controller.abort();
+  }
 }

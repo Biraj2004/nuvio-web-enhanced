@@ -115,6 +115,100 @@ export function buildAlignedTmdbEpisodeMap(
   return byEpisode;
 }
 
+/** Parse a positive numeric TMDB ID from raw numbers or prefixed Stremio IDs (e.g. tmdb:300523). */
+export function parseDirectTmdbId(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  }
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  const match = /^(?:(?:tmdb|tv|series|movie):)?([1-9]\d*)$/i.exec(trimmed);
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function normalizeArtworkFingerprint(value: string | null | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  let path = trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      path = new URL(trimmed).pathname;
+    } catch {
+      return trimmed;
+    }
+  }
+  const tmdbFile = /^\/t\/p\/[^/]+(\/[^?#]+)$/i.exec(path);
+  return (tmdbFile ? tmdbFile[1] : path).toLowerCase();
+}
+
+/**
+ * Identify season thumbnails that are repeated show backdrops/posters (common on AIOMetadata
+ * Indian OTT catalogs) so aligned TMDB per-episode stills can replace them automatically.
+ */
+export function findReplaceableAddonThumbnailSet(
+  episodes: readonly AddonEpisode[],
+  artworkHints: readonly (string | null | undefined)[] = [],
+): Set<string> {
+  const hintFingerprints = new Set(
+    artworkHints.map(normalizeArtworkFingerprint).filter((entry): entry is string => Boolean(entry)),
+  );
+  const urlCounts = new Map<string, number>();
+  for (const ep of episodes) {
+    if (!ep.thumbnail) continue;
+    urlCounts.set(ep.thumbnail, (urlCounts.get(ep.thumbnail) ?? 0) + 1);
+  }
+  const replaceable = new Set<string>();
+  for (const ep of episodes) {
+    if (!ep.thumbnail) continue;
+    const count = urlCounts.get(ep.thumbnail) ?? 0;
+    const fingerprint = normalizeArtworkFingerprint(ep.thumbnail);
+    const matchesShowArt = Boolean(fingerprint && hintFingerprints.has(fingerprint) && count >= 2);
+    if (count >= 3 || matchesShowArt) {
+      replaceable.add(ep.thumbnail);
+    }
+  }
+  return replaceable;
+}
+
+/** Verify installed add-on episodes align with a TMDB season before filling missing stills/overviews. */
+export function buildAlignedAddonEpisodeMap(
+  tmdbEpisodes: readonly TmdbSeasonEpisodeSupplement[],
+  addonEpisodes: readonly AddonEpisode[],
+): Map<number, AddonEpisode> {
+  const byEpisode = new Map<number, AddonEpisode>();
+  for (const ep of addonEpisodes) {
+    if (typeof ep?.episode === "number" && ep.episode >= 1) {
+      byEpisode.set(ep.episode, ep);
+    }
+  }
+  if (byEpisode.size === 0 || tmdbEpisodes.length === 0) return new Map();
+
+  let overlapCount = 0;
+  let datedComparisons = 0;
+  let datedMatches = 0;
+  for (const tmdbEp of tmdbEpisodes) {
+    const addonEp = byEpisode.get(tmdbEp.episode_number);
+    if (!addonEp) continue;
+    overlapCount += 1;
+    const tmdbDay = tmdbEp.air_date && ISO_DATE_PREFIX.exec(tmdbEp.air_date.trim())?.[1];
+    const addonDay = addonEp.released && ISO_DATE_PREFIX.exec(addonEp.released.trim())?.[1];
+    if (tmdbDay && addonDay) {
+      datedComparisons += 1;
+      const diff = Math.abs(Date.parse(`${tmdbDay}T00:00:00Z`) - Date.parse(`${addonDay}T00:00:00Z`));
+      if (Number.isFinite(diff) && diff <= 7 * 24 * 3600_000) {
+        datedMatches += 1;
+      }
+    }
+  }
+
+  if (overlapCount === 0) return new Map();
+  if (datedComparisons > 0 && datedMatches === 0) return new Map();
+  return byEpisode;
+}
+
 /** Return true when an add-on episode title is only a generic placeholder (e.g. "Episode 2"). */
 export function isGenericEpisodeTitle(title: string | undefined): boolean {
   return !title?.trim() || GENERIC_EPISODE_TITLE.test(title.trim());

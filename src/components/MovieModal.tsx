@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { TMDB_IMAGE_W1280, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds, searchTmdbTvCandidates } from "@/lib/tmdb";
+import { TMDB_IMAGE_W1280, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds, resolveStremioIdToMovie, searchTmdbTvCandidates } from "@/lib/tmdb";
 import StreamPickerModal from "./StreamPickerModal";
 import EpisodeList, { type EpisodeListItem } from "./EpisodeList";
 import DetailsScrollTop from "./DetailsScrollTop";
@@ -12,13 +12,18 @@ import { config } from "@/lib/config";
 import { clearManifestCache } from "@/lib/addons";
 import {
   appendMissingTmdbSeasons,
+  buildAlignedAddonEpisodeMap,
   buildAlignedTmdbEpisodeMap,
+  findReplaceableAddonThumbnailSet,
   isGenericEpisodeTitle,
+  parseDirectTmdbId,
+  type AddonEpisode,
   type TmdbEpisodeGroupDetail,
   type TmdbSeasonEpisodeSupplement,
 } from "@/lib/addonEpisodeState";
 import {
   buildAddonArcOptions,
+  fetchInstalledAddonEpisodes,
   filterAiredEpisodeEntries,
   formatOverviewForDisplay,
   metadataImage,
@@ -112,7 +117,20 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   const [retryingDetails, setRetryingDetails] = useState(false);
   const movie = updatedMovie?.id === inputMovie.id ? updatedMovie : inputMovie;
   const addon = movie.addon;
-  const tmdbId = addon ? addon.tmdbId : /^\d+$/.test(String(movie.id)) ? movie.id : undefined;
+  const directTmdbId = addon
+    ? addon.tmdbId
+    : parseDirectTmdbId((movie as TMDBMovie & { tmdbId?: unknown }).tmdbId) ?? parseDirectTmdbId(movie.id);
+  const [resolvedTmdbEntry, setResolvedTmdbEntry] = useState<{
+    movieId: number | string;
+    tmdbId: number | null;
+    imdbId?: string;
+  }>();
+  const resolvedTmdbId = resolvedTmdbEntry?.movieId === movie.id ? (resolvedTmdbEntry.tmdbId ?? undefined) : undefined;
+  const tmdbId = directTmdbId ?? resolvedTmdbId;
+  const [installedAddonMeta, setInstalledAddonMeta] = useState<{
+    key: string;
+    episodes: AddonEpisode[];
+  }>();
   const preferAddonEpisodes = shouldUseAddonEpisodes(addon, config.addonEpisodeEnrichment);
   const rawAddonEpisodes = useMemo(() => preferAddonEpisodes ? addon?.episodes ?? [] : undefined, [addon, preferAddonEpisodes]);
   const useAddonEpisodes = preferAddonEpisodes && ((rawAddonEpisodes?.length ?? 0) > 0 || tmdbId == null);
@@ -176,6 +194,9 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   const libraryRemovalScope = useRef<string | null>(null);
   const [externalIdentity, setExternalIdentity] = useState<{ movieId: number | string; imdbId: string }>();
   const isSeries = movie.media_type === "tv" || movie.media_type === "series" || (!movie.media_type && !movie.title && !!movie.name);
+  const resolvingSeriesIdentity = Boolean(
+    isSeries && !addon && directTmdbId == null && resolvedTmdbEntry?.movieId !== movie.id,
+  );
   const libraryMatchId = (externalIdentity?.movieId === movie.id ? externalIdentity.imdbId : movie.imdb_id) || movie.id;
   const libraryControls = useRef<HTMLDivElement>(null);
   const categoryTrigger = useRef<HTMLButtonElement>(null);
@@ -249,7 +270,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
           typeof libraryMatchId === "string" && libraryMatchId.startsWith("tt")
             ? libraryMatchId
             : movie.imdb_id;
-        await addToLibrary({ ...movie, imdb_id: resolvedImdb, tmdbId: addon?.tmdbId }, targetCat);
+        await addToLibrary({ ...movie, imdb_id: resolvedImdb, tmdbId: addon?.tmdbId ?? resolvedTmdbId ?? directTmdbId }, targetCat);
         rememberAddonTitle(movie);
       }
     } catch (error) {
@@ -286,7 +307,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     details,
     nextAiring: overviewDisplay?.nextAiring,
     episodes: addon?.episodes,
-    awaitingTmdbDetails: tmdbId != null && tmdbDetails?.key !== titleKey,
+    awaitingTmdbDetails: (tmdbId != null && tmdbDetails?.key !== titleKey) || resolvingSeriesIdentity,
   });
   const runtime = formatTitleRuntime(details.runtime);
   const runtimeLabel = details.latestEpisodeRuntime ? "Latest episode runtime" : isSeries ? "Episode runtime" : "Runtime";
@@ -296,6 +317,34 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     .filter((genre) => genre.toLowerCase() !== certification?.toLowerCase()))];
   const cast = details.cast.slice(0, 7);
   const castHeadingId = useId();
+
+  useEffect(() => {
+    if (addon || directTmdbId != null) return;
+    let cancelled = false;
+    const rawLookup = [movie.imdb_id, String(movie.id)]
+      .find((value) => typeof value === "string" && /^(?:tt\d+|(?:tmdb|tv|movie|series|tvdb|kitsu):\d+)$/i.test(value.trim()));
+    if (!rawLookup && !title) {
+      return;
+    }
+    const lookupKey = rawLookup ?? title;
+    resolveStremioIdToMovie(lookupKey, mediaType, {
+      name: title || undefined,
+      year: date ? date.slice(0, 4) : undefined,
+    })
+      .then((resolved) => {
+        if (cancelled) return;
+        const matchedTmdb = resolved?.media_type === mediaType ? parseDirectTmdbId(resolved.id) ?? null : null;
+        setResolvedTmdbEntry({
+          movieId: movie.id,
+          tmdbId: matchedTmdb,
+          imdbId: resolved?.imdb_id ?? undefined,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedTmdbEntry({ movieId: movie.id, tmdbId: null });
+      });
+    return () => { cancelled = true; };
+  }, [addon, date, directTmdbId, mediaType, movie.id, movie.imdb_id, title]);
 
   useEffect(() => {
     let cancelled = false;
@@ -440,7 +489,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     season_number: season,
   })) : tvDetails?.seasons;
   const seasonPoster = metadataImage(
-    (config.addonSeasonPosters || usingTmdbOnlySeason ? tvDetails?.seasons?.find((season) => season.season_number === displayedSeason)?.poster_path : undefined) ||
+    (config.addonSeasonPosters ? tvDetails?.seasons?.find((season) => season.season_number === displayedSeason)?.poster_path : undefined) ||
       addon?.seasonPosters[displayedSeason], TMDB_IMAGE_W500,
   );
   const seasonKey = `${movie.id}:${displayedSeason}`;
@@ -449,6 +498,10 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     () => (useAddonEpisodes && !activeArc && !usingTmdbOnlySeason ? (addonEpisodes ?? []).filter((episode) => episode.season === displayedSeason) : []),
     [activeArc, addonEpisodes, displayedSeason, useAddonEpisodes, usingTmdbOnlySeason],
   );
+  const replaceableAddonThumbs = useMemo(
+    () => findReplaceableAddonThumbnailSet(displayedAddonEpisodes, [movie.backdrop_path, movie.poster_path]),
+    [displayedAddonEpisodes, movie.backdrop_path, movie.poster_path],
+  );
   const needsTmdbSeasonSupplement = Boolean(
     isSeries
     && useAddonEpisodes
@@ -456,8 +509,22 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     && !activeArc
     && tmdbId != null
     && displayedAddonEpisodes.length > 0
-    && (forceSeasonSupplementKey === addonSeasonSupplementKey || displayedAddonEpisodes.some((episode) => !episode.thumbnail)),
+    && (
+      forceSeasonSupplementKey === addonSeasonSupplementKey
+      || displayedAddonEpisodes.some((episode) =>
+        !episode.thumbnail
+        || replaceableAddonThumbs.has(episode.thumbnail)
+        || isGenericEpisodeTitle(episode.title)
+        || !episode.overview)
+    ),
   );
+  const addonFallbackEpisodes = useMemo(() => {
+    const fallbackEpisodes = installedAddonMeta?.key === titleKey ? installedAddonMeta.episodes : [];
+    if (!fallbackEpisodes.length) return [];
+    return fallbackEpisodes.filter((ep) => ep.season === displayedSeason);
+  }, [displayedSeason, installedAddonMeta, titleKey]);
+  const episodesError = (!useAddonEpisodes || usingTmdbOnlySeason) && episodeState.key === seasonKey && episodeState.error && addonFallbackEpisodes.length === 0;
+  const loadingEpisodes = isSeries && (!useAddonEpisodes || usingTmdbOnlySeason) && displayedSeason !== undefined && (resolvingSeriesIdentity || (tmdbId != null && episodeState.key !== seasonKey && !episodesError));
   const episodes = useMemo<EpisodeListItem[]>(() => {
     if (useAddonEpisodes && !usingTmdbOnlySeason) {
       const sourceList = activeArc ? activeArc.episodes : displayedAddonEpisodes;
@@ -467,6 +534,12 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       return sourceList.map((episode) => {
         const tmdbMatch = alignedTmdb?.get(episode.episode);
         const tmdbStill = tmdbMatch?.still_path ? metadataImage(tmdbMatch.still_path, TMDB_IMAGE_W500) : undefined;
+        const isReplaceable = Boolean(episode.thumbnail && replaceableAddonThumbs.has(episode.thumbnail));
+        const preferTmdbStill = Boolean(tmdbStill && (!episode.thumbnail || isReplaceable));
+        const primaryStill = preferTmdbStill ? tmdbStill : (episode.thumbnail ?? tmdbStill);
+        const backupStill = preferTmdbStill
+          ? (isReplaceable ? undefined : episode.thumbnail)
+          : (episode.thumbnail && tmdbStill && episode.thumbnail !== tmdbStill ? tmdbStill : undefined);
         return {
           id: episode.id,
           name: isGenericEpisodeTitle(episode.title) && tmdbMatch?.name?.trim() ? tmdbMatch.name.trim() : episode.title,
@@ -474,18 +547,47 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
           season_number: episode.season,
           air_date: episode.released,
           runtime: episode.runtime,
-          still_path: episode.thumbnail ?? tmdbStill,
-          fallback_still_path: episode.thumbnail && tmdbStill && episode.thumbnail !== tmdbStill ? tmdbStill : undefined,
+          still_path: primaryStill,
+          fallback_still_path: backupStill,
           overview: episode.overview || tmdbMatch?.overview || undefined,
           unavailable: episode.unavailable,
         };
       });
     }
-    return episodeState.key === seasonKey ? episodeState.episodes : [];
-  }, [activeArc, addonSeasonSupplementKey, displayedAddonEpisodes, episodeState, seasonKey, tmdbSeasonSupplement, useAddonEpisodes, usingTmdbOnlySeason]);
+    const baseTmdbEpisodes = episodeState.key === seasonKey ? episodeState.episodes : [];
+    if (baseTmdbEpisodes.length > 0 && addonFallbackEpisodes.length > 0) {
+      const alignedAddon = buildAlignedAddonEpisodeMap(baseTmdbEpisodes, addonFallbackEpisodes);
+      const replaceableFallback = findReplaceableAddonThumbnailSet(addonFallbackEpisodes, [movie.backdrop_path, movie.poster_path]);
+      return baseTmdbEpisodes.map((ep) => {
+        if (ep.still_path && ep.overview) return ep;
+        const addonMatch = alignedAddon.get(ep.episode_number);
+        if (!addonMatch) return ep;
+        const addonStill = addonMatch.thumbnail && !replaceableFallback.has(addonMatch.thumbnail)
+          ? addonMatch.thumbnail
+          : undefined;
+        return {
+          ...ep,
+          still_path: ep.still_path || addonStill,
+          overview: ep.overview || addonMatch.overview,
+        };
+      });
+    }
+    if (baseTmdbEpisodes.length === 0 && !loadingEpisodes && addonFallbackEpisodes.length > 0) {
+      return addonFallbackEpisodes.map((episode) => ({
+        id: episode.id,
+        name: episode.title,
+        episode_number: episode.episode,
+        season_number: episode.season,
+        air_date: episode.released,
+        runtime: episode.runtime,
+        still_path: episode.thumbnail,
+        overview: episode.overview,
+        unavailable: episode.unavailable,
+      }));
+    }
+    return baseTmdbEpisodes;
+  }, [activeArc, addonFallbackEpisodes, addonSeasonSupplementKey, displayedAddonEpisodes, episodeState, loadingEpisodes, movie.backdrop_path, movie.poster_path, replaceableAddonThumbs, seasonKey, tmdbSeasonSupplement, useAddonEpisodes, usingTmdbOnlySeason]);
   const firstPlayableEpisode = useMemo(() => episodes.find((episode) => !episode.unavailable), [episodes]);
-  const episodesError = (!useAddonEpisodes || usingTmdbOnlySeason) && episodeState.key === seasonKey ? episodeState.error : false;
-  const loadingEpisodes = isSeries && (!useAddonEpisodes || usingTmdbOnlySeason) && displayedSeason !== undefined && episodeState.key !== seasonKey;
 
   const loadSeason = useCallback((seasonNum: number) => {
     if (tmdbId == null) return;
@@ -515,6 +617,55 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       .catch(() => { /* Keep add-on episodes when TMDB season supplement fails. */ });
     return () => { active = false; };
   }, [addonSeasonSupplementKey, displayedSeason, needsTmdbSeasonSupplement, tmdbId, tmdbSeasonSupplement?.key]);
+
+  useEffect(() => {
+    if (!isSeries || (useAddonEpisodes && !usingTmdbOnlySeason) || displayedSeason === undefined) return;
+    if (installedAddonMeta?.key === titleKey) return;
+    const tmdbSettledWithGap = tmdbId != null
+      && episodeState.key === seasonKey
+      && (episodeState.episodes.length === 0 || episodeState.episodes.some((ep) => !ep.still_path));
+    const noTmdbResolved = !resolvingSeriesIdentity && tmdbId == null;
+    if (!tmdbSettledWithGap && !noTmdbResolved) return;
+    const lookupIds = [
+      externalIdentity?.movieId === movie.id ? externalIdentity.imdbId : undefined,
+      movie.imdb_id,
+      resolvedTmdbEntry?.movieId === movie.id ? resolvedTmdbEntry.imdbId : undefined,
+      tmdbId != null ? `tmdb:${tmdbId}` : undefined,
+      typeof movie.id === "string" ? movie.id : undefined,
+    ];
+    let active = true;
+    const controller = new AbortController();
+    void fetchInstalledAddonEpisodes(lookupIds, mediaType, controller.signal)
+      .then((fetched) => {
+        if (active) setInstalledAddonMeta({ key: titleKey, episodes: fetched });
+      })
+      .catch(() => {
+        if (active) setInstalledAddonMeta({ key: titleKey, episodes: [] });
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    displayedSeason,
+    episodeState.episodes,
+    episodeState.key,
+    externalIdentity?.imdbId,
+    externalIdentity?.movieId,
+    installedAddonMeta?.key,
+    isSeries,
+    mediaType,
+    movie.id,
+    movie.imdb_id,
+    resolvedTmdbEntry?.imdbId,
+    resolvedTmdbEntry?.movieId,
+    resolvingSeriesIdentity,
+    seasonKey,
+    titleKey,
+    tmdbId,
+    useAddonEpisodes,
+    usingTmdbOnlySeason,
+  ]);
 
   useEffect(() => {
     if (!isSeries || (useAddonEpisodes && !usingTmdbOnlySeason) || tmdbId == null || displayedSeason === undefined) return;
@@ -831,7 +982,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
             // eslint-disable-next-line @next/next/no-img-element
             <img src={logo} alt="" className="mb-4 max-h-16 max-w-48 object-contain" referrerPolicy="no-referrer" />
           )}
-          {addon?.detailUnavailable && (
+          {addon?.detailUnavailable && (!isSeries ? tmdbId == null : (!loadingEpisodes && !resolvingSeriesIdentity && episodes.length === 0)) && (
             <p role="status" className="mb-4 text-sm text-(--nuvio-text-muted)">
               Add-on details are unavailable. <button type="button" onClick={retryMetadata} disabled={retryingDetails}
                 className="text-(--nuvio-text) underline">{retryingDetails ? "Retrying…" : "Retry"}</button>
@@ -880,7 +1031,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
           )}
 
           {/* Series Episode Selector */}
-          {isSeries && (tvDetails || addon) && (
+          {isSeries && (tvDetails || addon || resolvingSeriesIdentity || tmdbId != null || episodes.length > 0) && (
             <div className="mt-8 border-t border-white/10 pt-6">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xl font-bold text-white">Episodes</h3>
@@ -934,6 +1085,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
                   episodes={episodes}
                   season={displayedSeason}
                   imageBase={useAddonEpisodes && !usingTmdbOnlySeason ? "" : TMDB_IMAGE_W500}
+                  placeholderBackdrop={backdrop}
                   scrollRoot={detailsPanel}
                   onThumbnailError={useAddonEpisodes && !usingTmdbOnlySeason && !activeArc && tmdbId != null
                     ? () => setForceSeasonSupplementKey(addonSeasonSupplementKey)

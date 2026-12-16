@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ImageOff, Play, Search, X } from "lucide-react";
+import { Film, Play, Search, X } from "lucide-react";
 import { createEpisodeSearchIndex, EPISODE_SEARCH_LIMIT, parseEpisodeNumberQuery, searchEpisodes } from "@/lib/episodeSearch";
 import { isTimezoneTimestamp } from "@/lib/addonEpisodeState";
 import { metadataImage } from "@/lib/addonMetadata";
@@ -45,12 +45,13 @@ interface EpisodeListProps {
   episodes: readonly EpisodeListItem[];
   season: number;
   imageBase: string;
+  placeholderBackdrop?: string;
   scrollRoot: RefObject<HTMLDivElement | null>;
   onPlay: (episodeNumber: number, seasonNumber?: number) => void;
   onThumbnailError?: () => void;
 }
 
-export default function EpisodeList({ episodes, season, imageBase, scrollRoot, onPlay, onThumbnailError }: EpisodeListProps) {
+export default function EpisodeList({ episodes, season, imageBase, placeholderBackdrop, scrollRoot, onPlay, onThumbnailError }: EpisodeListProps) {
   const [query, setQuery] = useState("");
   const [range, setRange] = useState(initialRange);
   const [jump, setJump] = useState<{ id: EpisodeListItem["id"]; number: number } | null>(null);
@@ -314,8 +315,33 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
                         }}
                         className="size-full object-cover"
                       />
+                    ) : placeholderBackdrop && !failedThumbUrls.has(placeholderBackdrop) ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={placeholderBackdrop}
+                          alt=""
+                          width={128}
+                          height={72}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={() => {
+                            setFailedThumbUrls((prev) => {
+                              if (prev.has(placeholderBackdrop)) return prev;
+                              const next = new Set(prev);
+                              next.add(placeholderBackdrop);
+                              return next;
+                            });
+                          }}
+                          className="size-full object-cover opacity-35"
+                        />
+                        <span aria-hidden="true" className="absolute rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-white/80">
+                          S{episode.season_number ?? season} E{episode.episode_number}
+                        </span>
+                      </>
                     ) : (
-                      <ImageOff aria-hidden="true" className="size-4 text-(--nuvio-text-muted)" />
+                      <Film aria-hidden="true" className="size-4 text-(--nuvio-text-muted)" />
                     )}
                     {!episode.unavailable && (
                       <span className="absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none">

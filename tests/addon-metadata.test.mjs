@@ -3,8 +3,10 @@ import { test } from "node:test";
 import {
   appendMissingTmdbSeasons,
   buildAddonArcOptions,
+  buildAlignedAddonEpisodeMap,
   buildAlignedTmdbEpisodeMap,
   filterAiredEpisodeEntries,
+  findReplaceableAddonThumbnailSet,
   formatOverviewForDisplay,
   isAddonDetailUnavailable,
   isFutureReleaseDate,
@@ -12,6 +14,7 @@ import {
   metadataImage,
   nextAddonEpisode,
   normalizeAddonEpisodes,
+  parseDirectTmdbId,
   readKitsuResumeMetadata,
   sanitizeEpisodeThumbnail,
   selectKitsuResumeEpisode,
@@ -428,4 +431,52 @@ test("timezone-shifted timestamps and unreleased Season 2 keep strictly +1 TBA s
     { id: "old:1:2", season: 1, episode: 2, title: "Episode 2" },
   ], "2026-12-16", middayUtcNow);
   assert.deepEqual(completedOld.map((e) => `${e.episode}:${Boolean(e.unavailable)}`), ["1:false", "2:false"]);
+});
+
+test("parseDirectTmdbId, repeated-backdrop replacement, and TMDB->addon still backfill maintain parity", () => {
+  assert.equal(parseDirectTmdbId(300523), 300523);
+  assert.equal(parseDirectTmdbId("tmdb:300523"), 300523);
+  assert.equal(parseDirectTmdbId("series:130622"), 130622);
+  assert.equal(parseDirectTmdbId("tt38336631"), undefined);
+
+  // Repeated series backdrop across Indian OTT episodes (e.g. Campus Beats / Police Police / Dhindora) is flagged replaceable
+  const backdropUrl = "https://image.tmdb.org/t/p/original/d7PdOq58bf4EdzT2RHs2g3EOrMF.jpg";
+  const repeatedSeason = [
+    { id: "cb:1:1", season: 1, episode: 1, title: "Ep 1", thumbnail: backdropUrl },
+    { id: "cb:1:2", season: 1, episode: 2, title: "Ep 2", thumbnail: backdropUrl },
+    { id: "cb:1:3", season: 1, episode: 3, title: "Ep 3", thumbnail: backdropUrl },
+    { id: "cb:2:1", season: 2, episode: 1, title: "Ep 1", thumbnail: "https://artworks.thetvdb.com/ep1.jpg" },
+  ];
+  const replaceable = findReplaceableAddonThumbnailSet(repeatedSeason, ["/d7PdOq58bf4EdzT2RHs2g3EOrMF.jpg"]);
+  assert.equal(replaceable.has(backdropUrl), true);
+  assert.equal(replaceable.has("https://artworks.thetvdb.com/ep1.jpg"), false);
+  // Unique per-episode still that also happens to be used as show backdrop must not be flagged (e.g. O Saathi Re)
+  const uniqueBackdropMatch = findReplaceableAddonThumbnailSet(
+    [
+      { id: "osr:1:1", season: 1, episode: 1, title: "Ep 1", thumbnail: "https://artworks.thetvdb.com/ep1.jpg" },
+      { id: "osr:1:2", season: 1, episode: 2, title: "Ep 2", thumbnail: "https://artworks.thetvdb.com/ep2.jpg" },
+    ],
+    ["https://artworks.thetvdb.com/ep1.jpg"],
+  );
+  assert.equal(uniqueBackdropMatch.size, 0);
+
+  // Reverse supplement: TMDB episodes lacking still_path (e.g. In Search of The Frog Boys) accept aligned TVDB stills
+  const tmdbMissingStills = [
+    { episode_number: 1, name: "Without a Trace", still_path: null, air_date: "2019-11-11" },
+    { episode_number: 2, name: "Bones and Bullets", still_path: null, air_date: "2019-11-18" },
+  ];
+  const addonWithTvdbStills = [
+    { id: "tt15303308:1:1", season: 1, episode: 1, title: "Without a Trace", released: "2019-11-11T12:00:00.000Z", thumbnail: "https://artworks.thetvdb.com/banners/v4/episode/8842185/screencap/6194e0e8c25e5.jpg" },
+    { id: "tt15303308:1:2", season: 1, episode: 2, title: "Bones and Bullets", released: "2019-11-18T12:00:00.000Z", thumbnail: "https://artworks.thetvdb.com/banners/v4/episode/8842186/screencap/6193d58294b3a.jpg" },
+  ];
+  const filled = buildAlignedAddonEpisodeMap(tmdbMissingStills, addonWithTvdbStills);
+  assert.equal(filled.get(1)?.thumbnail, "https://artworks.thetvdb.com/banners/v4/episode/8842185/screencap/6194e0e8c25e5.jpg");
+  assert.equal(filled.get(2)?.thumbnail, "https://artworks.thetvdb.com/banners/v4/episode/8842186/screencap/6193d58294b3a.jpg");
+
+  // Divergent release dates reject cross-series episode still injection
+  const mismatch = buildAlignedAddonEpisodeMap(
+    [{ episode_number: 1, name: "Other Show", still_path: null, air_date: "2025-01-01" }],
+    addonWithTvdbStills,
+  );
+  assert.equal(mismatch.size, 0);
 });
