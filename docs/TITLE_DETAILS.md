@@ -30,7 +30,7 @@ After scrolling roughly one dialog height, an up arrow appears beside **Close**.
 
 ## Rendering and privacy
 
-The episode finder uses the existing title metadata. A series from a metadata-capable add-on uses its episode roster by default, including its original episode IDs for playback. TMDB-native titles and catalog-only add-on titles with a resolved TMDB match can use TMDB seasons through the metadata route. A catalog and its metadata source can use different identifiers, such as IMDb and Kitsu. See [deployment configuration](DEPLOYMENT.md#configure-services).
+The episode finder uses the existing title metadata. A series from a metadata-capable add-on uses its episode roster by default, including its original episode IDs for playback. When an add-on omits episode thumbnails, supplies a known placeholder thumbnail, returns failed CDN stills, or provides an empty episode list, Nuvio safely falls back to verified TMDB season metadata and stills when aligned by episode number and air date. TMDB-native titles and catalog-only add-on titles with a resolved TMDB match can use TMDB seasons through the metadata route directly. A catalog and its metadata source can use different identifiers, such as IMDb and Kitsu. See [deployment configuration](DEPLOYMENT.md#configure-services).
 
 The app indexes titles once per loaded season. It initially renders up to 16 rows, then adds more as you scroll. A number jump brings in nearby rows on both sides of the target. **Load earlier episodes** and **Load more episodes** are available for keyboard access and browsers without automatic loading. Thumbnails use native lazy loading, fixed dimensions, and a no-referrer policy.
 

@@ -27,6 +27,7 @@ export interface EpisodeListItem {
   air_date?: string | null;
   runtime?: number;
   still_path?: string | null;
+  fallback_still_path?: string | null;
   overview?: string;
   unavailable?: boolean;
 }
@@ -37,13 +38,15 @@ interface EpisodeListProps {
   imageBase: string;
   scrollRoot: RefObject<HTMLDivElement | null>;
   onPlay: (episodeNumber: number, seasonNumber?: number) => void;
+  onThumbnailError?: () => void;
 }
 
-export default function EpisodeList({ episodes, season, imageBase, scrollRoot, onPlay }: EpisodeListProps) {
+export default function EpisodeList({ episodes, season, imageBase, scrollRoot, onPlay, onThumbnailError }: EpisodeListProps) {
   const [query, setQuery] = useState("");
   const [range, setRange] = useState(initialRange);
   const [jump, setJump] = useState<{ id: EpisodeListItem["id"]; number: number } | null>(null);
   const [finderPinned, setFinderPinned] = useState(false);
+  const [failedThumbUrls, setFailedThumbUrls] = useState<Set<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
   const finder = useRef<HTMLDivElement>(null);
   const finderStart = useRef<HTMLDivElement>(null);
@@ -247,7 +250,13 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
       {matches.length > 0 && (
         <ul ref={list} className="flex flex-col gap-1.5">
           {matches.slice(range.start, end).map((episode) => {
-            const thumbnail = metadataImage(episode.still_path, imageBase);
+            const primaryThumbnail = metadataImage(episode.still_path, imageBase);
+            const fallbackThumbnail = metadataImage(episode.fallback_still_path, "");
+            const thumbnail = primaryThumbnail && !failedThumbUrls.has(primaryThumbnail)
+              ? primaryThumbnail
+              : fallbackThumbnail && !failedThumbUrls.has(fallbackThumbnail)
+                ? fallbackThumbnail
+                : undefined;
             const highlighted = episode.id === jump?.id;
             const releaseDate = episode.unavailable ? formatEpisodeAirDate(episode.air_date) : null;
             return (
@@ -276,7 +285,26 @@ export default function EpisodeList({ episodes, season, imageBase, scrollRoot, o
                   <span className="relative grid aspect-video w-20 shrink-0 place-items-center overflow-hidden rounded-lg bg-(--nuvio-bg-elevated) sm:w-32">
                     {thumbnail ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={thumbnail} alt="" width={128} height={72} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="size-full object-cover" />
+                      <img
+                        key={thumbnail}
+                        src={thumbnail}
+                        alt=""
+                        width={128}
+                        height={72}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          setFailedThumbUrls((prev) => {
+                            if (prev.has(thumbnail)) return prev;
+                            const next = new Set(prev);
+                            next.add(thumbnail);
+                            return next;
+                          });
+                          onThumbnailError?.();
+                        }}
+                        className="size-full object-cover"
+                      />
                     ) : (
                       <ImageOff aria-hidden="true" className="size-4 text-(--nuvio-text-muted)" />
                     )}

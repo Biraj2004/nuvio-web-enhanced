@@ -52,6 +52,72 @@ export function runtimeMinutes(value: unknown) {
 const ISO_DATE_PREFIX = /^(\d{4}-\d{2}-\d{2})/;
 const GENERIC_EPISODE_TITLE = /^(?:episode|ep\.?)\s*#?\s*\d+$/i;
 const TBA_EPISODE_TITLE = /^(?:tba|tbd|to be announced|unannounced|untitled)$/i;
+const PLACEHOLDER_EPISODE_THUMBNAIL = /(?:^|\/)(?:missing[-_]?thumbnail|no[-_]?thumbnail|default[-_]?thumbnail|empty[-_]?thumbnail|placeholder[-_]?thumbnail|episode[-_]?placeholder)\.(?:png|jpe?g|webp|svg)$/i;
+
+/** Reject empty or known add-on placeholder episode thumbnail URLs (e.g. AIOMetadata's missing_thumbnail.png). */
+export function sanitizeEpisodeThumbnail(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return PLACEHOLDER_EPISODE_THUMBNAIL.test(parsed.pathname) ? undefined : trimmed;
+    } catch {
+      return undefined;
+    }
+  }
+  return /^\/(?!\/)/.test(trimmed) && !PLACEHOLDER_EPISODE_THUMBNAIL.test(trimmed) ? trimmed : undefined;
+}
+
+export interface TmdbSeasonEpisodeSupplement {
+  episode_number: number;
+  name?: string;
+  still_path?: string | null;
+  overview?: string | null;
+  air_date?: string | null;
+}
+
+/** Verify add-on episodes align with a TMDB season before filling missing stills, titles, or overviews. */
+export function buildAlignedTmdbEpisodeMap(
+  addonEpisodes: readonly AddonEpisode[],
+  tmdbEpisodes: readonly TmdbSeasonEpisodeSupplement[],
+): Map<number, TmdbSeasonEpisodeSupplement> {
+  const byEpisode = new Map<number, TmdbSeasonEpisodeSupplement>();
+  for (const ep of tmdbEpisodes) {
+    if (typeof ep?.episode_number === "number" && ep.episode_number >= 1) {
+      byEpisode.set(ep.episode_number, ep);
+    }
+  }
+  if (byEpisode.size === 0 || addonEpisodes.length === 0) return new Map();
+
+  let overlapCount = 0;
+  let datedComparisons = 0;
+  let datedMatches = 0;
+  for (const ep of addonEpisodes) {
+    const tmdbEp = byEpisode.get(ep.episode);
+    if (!tmdbEp) continue;
+    overlapCount += 1;
+    const addonDay = ep.released && ISO_DATE_PREFIX.exec(ep.released.trim())?.[1];
+    const tmdbDay = tmdbEp.air_date && ISO_DATE_PREFIX.exec(tmdbEp.air_date.trim())?.[1];
+    if (addonDay && tmdbDay) {
+      datedComparisons += 1;
+      const diff = Math.abs(Date.parse(`${addonDay}T00:00:00Z`) - Date.parse(`${tmdbDay}T00:00:00Z`));
+      if (Number.isFinite(diff) && diff <= 7 * 24 * 3600_000) {
+        datedMatches += 1;
+      }
+    }
+  }
+
+  if (overlapCount === 0) return new Map();
+  if (datedComparisons > 0 && datedMatches === 0) return new Map();
+  return byEpisode;
+}
+
+/** Return true when an add-on episode title is only a generic placeholder (e.g. "Episode 2"). */
+export function isGenericEpisodeTitle(title: string | undefined): boolean {
+  return !title?.trim() || GENERIC_EPISODE_TITLE.test(title.trim());
+}
 
 export function currentLocalDate(now = new Date()): string {
   return new Intl.DateTimeFormat("sv-SE").format(now);
@@ -139,7 +205,7 @@ export function normalizeAddonEpisodes(videos: unknown, today = currentLocalDate
         title: typeof video.title === "string" && video.title ? video.title : `Episode ${episode}`,
         overview: typeof video.overview === "string" ? video.overview : undefined,
         runtime: runtimeMinutes(video.runtime),
-        thumbnail: typeof video.thumbnail === "string" ? video.thumbnail : undefined,
+        thumbnail: sanitizeEpisodeThumbnail(video.thumbnail),
         released: typeof video.released === "string" ? video.released : undefined,
       });
     }

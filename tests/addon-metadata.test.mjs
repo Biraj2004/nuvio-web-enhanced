@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildAddonArcOptions,
+  buildAlignedTmdbEpisodeMap,
   formatOverviewForDisplay,
   isAddonDetailUnavailable,
+  isGenericEpisodeTitle,
   metadataImage,
   nextAddonEpisode,
   normalizeAddonEpisodes,
   readKitsuResumeMetadata,
+  sanitizeEpisodeThumbnail,
   selectKitsuResumeEpisode,
   readAddonMetaPayload,
   selectPreferredEpisodeGroup,
@@ -329,4 +332,54 @@ test("formatOverviewForDisplay removes duplicate bold or bracketed Title lines a
       body: "As tyranny engulfs...",
     },
   );
+});
+
+test("sanitizeEpisodeThumbnail strips placeholder thumbnails and buildAlignedTmdbEpisodeMap safely supplements aligned TMDB stills", () => {
+  assert.equal(sanitizeEpisodeThumbnail("https://aiometadata.stremio.ru/missing_thumbnail.png"), undefined);
+  assert.equal(sanitizeEpisodeThumbnail("https://cdn.example/no-thumbnail.jpg"), undefined);
+  assert.equal(
+    sanitizeEpisodeThumbnail("https://aiometadata.stremio.ru/poster-cache/thumbnail/https://image.tmdb.org/t/p/w500/still.jpg"),
+    "https://aiometadata.stremio.ru/poster-cache/thumbnail/https://image.tmdb.org/t/p/w500/still.jpg",
+  );
+
+  const addonEps = normalizeAddonEpisodes([
+    {
+      id: "tt37803840:1:1",
+      season: 1,
+      episode: 1,
+      title: "The Clash of Paths",
+      released: "2025-09-19",
+      thumbnail: "https://aiometadata.stremio.ru/missing_thumbnail.png",
+    },
+    {
+      id: "tt37803840:1:2",
+      season: 1,
+      episode: 2,
+      title: "Episode 2",
+      released: "2025-09-19",
+      thumbnail: "https://aiometadata.stremio.ru/missing_thumbnail.png",
+    },
+  ], "2026-12-16");
+  assert.equal(addonEps[0].thumbnail, undefined);
+  assert.equal(addonEps[1].thumbnail, undefined);
+  assert.equal(isGenericEpisodeTitle(addonEps[0].title), false);
+  assert.equal(isGenericEpisodeTitle(addonEps[1].title), true);
+
+  const tmdbSeason1 = [
+    { episode_number: 1, name: "The Clash of Paths", still_path: "/ep1.jpg", air_date: "2025-09-19" },
+    { episode_number: 2, name: "A Chance at Redemption", still_path: "/ep2.jpg", air_date: "2025-09-19" },
+  ];
+  const aligned = buildAlignedTmdbEpisodeMap(addonEps, tmdbSeason1);
+  assert.equal(aligned.get(1)?.still_path, "/ep1.jpg");
+  assert.equal(aligned.get(2)?.name, "A Chance at Redemption");
+  assert.equal(aligned.get(2)?.still_path, "/ep2.jpg");
+
+  // Standalone sequel season whose dates diverge from TMDB Season 1 must not misalign stills
+  const sequelMismatch = normalizeAddonEpisodes([
+    { id: "kitsu:999:1", season: 1, episode: 1, title: "Arc Premiere", released: "2023-04-09" },
+  ], "2026-12-16");
+  const rejected = buildAlignedTmdbEpisodeMap(sequelMismatch, [
+    { episode_number: 1, name: "Original Ep 1", still_path: "/s1e1.jpg", air_date: "2019-04-06" },
+  ]);
+  assert.equal(rejected.size, 0);
 });
