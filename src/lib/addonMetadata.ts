@@ -18,6 +18,8 @@ export {
   filterAiredEpisodeEntries,
   findReplaceableAddonThumbnailSet,
   formatOverviewForDisplay,
+  getAddonPlayerTmdbLookupId,
+  getPlayerNextEpisodeKey,
   metadataImage,
   nextAddonEpisode,
   parseDirectTmdbId,

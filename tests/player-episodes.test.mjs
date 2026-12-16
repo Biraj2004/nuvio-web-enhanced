@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   collectTrailingTmdbSeasonEpisodes,
+  getAddonPlayerTmdbLookupId,
   getExtraPlayerTmdbSeasons,
+  getPlayerNextEpisodeKey,
   resolvePlayerNextEpisode,
   resolvePlayerSeasonEpisodes,
   resolvePlayerSeasons,
@@ -189,4 +191,31 @@ test("intra-season trailing TMDB episodes supplement lagging active seasons and 
     fetchTvSeason: async () => ({ episodes: tmdbSeason6 }),
   });
   assert.deepEqual(drawerEpisodes.episodes.map((e) => e.episode_number), [1, 2, 3]);
+});
+
+test("player next-episode key transitions when async TMDB ID resolves and add-on lookup skips anime", () => {
+  const keyBeforeTmdb = getPlayerNextEpisodeKey({
+    movieId: "tt29261323",
+    hasAddonEpisodes: true,
+    resolvedTmdbId: null,
+    mediaType: "series",
+    season: "6",
+    episode: "15",
+  });
+  const keyAfterTmdb = getPlayerNextEpisodeKey({
+    movieId: "tt29261323",
+    hasAddonEpisodes: true,
+    resolvedTmdbId: 236445,
+    mediaType: "series",
+    season: "6",
+    episode: "15",
+  });
+  assert.notEqual(keyBeforeTmdb, "");
+  assert.notEqual(keyAfterTmdb, "");
+  assert.notEqual(keyBeforeTmdb, keyAfterTmdb);
+
+  assert.equal(getAddonPlayerTmdbLookupId({ id: "tt29261323", genre_names: ["Drama"] }, "tt29261323"), "tt29261323");
+  assert.equal(getAddonPlayerTmdbLookupId({ id: "tvdb:443634", imdb_id: "tt29261323" }, "tvdb:443634"), "tt29261323");
+  assert.equal(getAddonPlayerTmdbLookupId({ id: "tvdb:443634" }, "tvdb:443634"), "tvdb:443634");
+  assert.equal(getAddonPlayerTmdbLookupId({ id: "kitsu:244", genre_names: ["Anime"] }, "kitsu:244"), null);
 });

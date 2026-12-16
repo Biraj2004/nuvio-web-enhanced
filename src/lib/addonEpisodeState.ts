@@ -1008,3 +1008,40 @@ export async function resolvePlayerSeasonEpisodes(options: {
   );
   return { episodes: filtered.filter((ep) => !ep.unavailable) };
 }
+
+/**
+ * Compute the effect key for player Next-Episode lookups so settling an async
+ * TMDB ID re-evaluates boundary episodes instead of being skipped as a duplicate fetch.
+ */
+export function getPlayerNextEpisodeKey(options: {
+  movieId?: string | null;
+  hasAddonEpisodes: boolean;
+  resolvedTmdbId: number | null;
+  mediaType?: string | null;
+  season?: string | null;
+  episode?: string | null;
+}): string {
+  const { movieId, hasAddonEpisodes, resolvedTmdbId, mediaType, season, episode } = options;
+  const hasIdentity = resolvedTmdbId !== null || hasAddonEpisodes;
+  const isSeries = mediaType === "series" || mediaType === "tv" || Boolean(season);
+  if (!movieId || !hasIdentity || !isSeries || !season || !episode) return "";
+  const scope = hasAddonEpisodes ? `addon:${resolvedTmdbId ?? "pending"}` : String(resolvedTmdbId);
+  return `${movieId}:${scope}:${season}:${episode}`;
+}
+
+/**
+ * Resolve a safe non-anime external ID for in-player TMDB lookup when an add-on
+ * title payload opened without a pre-attached `addon.tmdbId`.
+ */
+export function getAddonPlayerTmdbLookupId(
+  metadata: Partial<TMDBMovie> | null | undefined,
+  movieId: string | null | undefined,
+): string | null {
+  if (!metadata || isAnimeSeriesMeta(metadata)) return null;
+  if (typeof metadata.imdb_id === "string" && /^tt\d+$/i.test(metadata.imdb_id.trim())) {
+    return metadata.imdb_id.trim();
+  }
+  const raw = movieId?.trim() ?? "";
+  if (/^(?:tt\d+|(?:tmdb|movie|series|tvdb):\d+)$/i.test(raw)) return raw;
+  return /^\d+$/.test(raw) ? `tmdb:${raw}` : null;
+}

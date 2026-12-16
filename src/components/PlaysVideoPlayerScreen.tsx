@@ -3,6 +3,8 @@
 import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
 import { config } from "@/lib/config";
 import {
+  getAddonPlayerTmdbLookupId,
+  getPlayerNextEpisodeKey,
   metadataImage,
   resolvePlayerNextEpisode,
   resolvePlayerSeasonEpisodes,
@@ -460,10 +462,14 @@ export default function PlaysVideoPlayerScreen() {
   // Cached TMDB metadata for watch-progress heartbeat (title, backdrop, IMDb ID)
   const tmdbMetaRef = useRef<TmdbPlaybackMeta | null>(null);
 
-  const nextEpisodeKey =
-    movieId && (hasValidTmdbId || addonEpisodes) && (mediaType === "series" || mediaType === "tv" || season) && season && episode
-      ? `${movieId}:${addonEpisodes ? "addon" : resolvedTmdbId}:${season}:${episode}`
-      : "";
+  const nextEpisodeKey = getPlayerNextEpisodeKey({
+    movieId,
+    hasAddonEpisodes: Boolean(addonEpisodes),
+    resolvedTmdbId,
+    mediaType,
+    season,
+    episode,
+  });
   const [nextEpisodeState, setNextEpisodeState] = useState<{ key: string; next: NextEpisodeMeta | null }>({ key: "", next: null });
   const nextEpisode = nextEpisodeKey && nextEpisodeState.key === nextEpisodeKey ? nextEpisodeState.next : null;
 
@@ -481,10 +487,25 @@ export default function PlaysVideoPlayerScreen() {
         imdbId: playbackMetadata.imdb_id || "",
       };
       tmdbMetaRef.current = meta;
+      const lookupId = addon.tmdbId == null ? getAddonPlayerTmdbLookupId(playbackMetadata, movieId) : null;
+      const resolvedType = mediaType === "series" || mediaType === "tv" ? "tv" : "movie";
       let active = true;
-      void Promise.resolve().then(() => {
-        if (active) setTmdbResolution({ key: tmdbKey, id: addon.tmdbId ?? null, meta });
-      });
+      if (lookupId) {
+        import("@/lib/tmdb").then(({ resolveStremioIdToMovie }) =>
+          resolveStremioIdToMovie(lookupId, resolvedType)
+            .then((resolved) => {
+              const id = resolved?.media_type === resolvedType ? (Number(resolved.id) || null) : null;
+              if (active) setTmdbResolution({ key: tmdbKey, id, meta });
+            })
+            .catch(() => {
+              if (active) setTmdbResolution({ key: tmdbKey, id: null, meta });
+            }),
+        );
+      } else {
+        void Promise.resolve().then(() => {
+          if (active) setTmdbResolution({ key: tmdbKey, id: addon.tmdbId ?? null, meta });
+        });
+      }
       return () => { active = false; };
     }
 

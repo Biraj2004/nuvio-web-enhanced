@@ -2,6 +2,8 @@
 
 import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
 import {
+  getAddonPlayerTmdbLookupId,
+  getPlayerNextEpisodeKey,
   metadataImage,
   resolvePlayerNextEpisode,
   resolvePlayerSeasonEpisodes,
@@ -932,7 +934,14 @@ export default function LocalPlayerScreen() {
   const showTotalSeasonCount = !playerSeasonOptions;
 
   const isSeriesEpisode = Boolean(movieId && (hasValidTmdbId || addonEpisodes) && (mediaType === "series" || mediaType === "tv" || season) && season && episode);
-  const currentEpisodeFetchId = isSeriesEpisode ? `${movieId}:${addonEpisodes ? "addon" : "tmdb"}:${season}:${episode}` : "";
+  const currentEpisodeFetchId = getPlayerNextEpisodeKey({
+    movieId,
+    hasAddonEpisodes: Boolean(addonEpisodes),
+    resolvedTmdbId,
+    mediaType,
+    season,
+    episode,
+  });
   const nextEpisode = isSeriesEpisode && nextEpisodeState.key === currentEpisodeFetchId ? nextEpisodeState.meta : null;
 
   const currentEpisodesKey = (hasValidTmdbId || addonEpisodes) && movieId ? `${movieId}:${episodesSeasonNum}` : "";
@@ -953,10 +962,25 @@ export default function LocalPlayerScreen() {
         imdbId: playbackMetadata.imdb_id || "",
       };
       tmdbMetaRef.current = meta;
+      const lookupId = addon.tmdbId == null ? getAddonPlayerTmdbLookupId(playbackMetadata, movieId) : null;
+      const resolvedType = mediaType === "series" || mediaType === "tv" ? "tv" : "movie";
       let active = true;
-      void Promise.resolve().then(() => {
-        if (active) setTmdbResolution({ movieId, id: addon.tmdbId ?? null });
-      });
+      if (lookupId) {
+        import("@/lib/tmdb").then(({ resolveStremioIdToMovie }) =>
+          resolveStremioIdToMovie(lookupId, resolvedType)
+            .then((resolved) => {
+              const id = resolved?.media_type === resolvedType ? (Number(resolved.id) || null) : null;
+              if (active) setTmdbResolution({ movieId, id });
+            })
+            .catch(() => {
+              if (active) setTmdbResolution({ movieId, id: null });
+            }),
+        );
+      } else {
+        void Promise.resolve().then(() => {
+          if (active) setTmdbResolution({ movieId, id: addon.tmdbId ?? null });
+        });
+      }
       return () => { active = false; };
     }
 
