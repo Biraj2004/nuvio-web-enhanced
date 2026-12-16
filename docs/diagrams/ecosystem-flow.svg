@@ -1,0 +1,66 @@
+<svg role="img" aria-labelledby="nwe-eco-title nwe-eco-desc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 450" width="960" height="450">
+  <title id="nwe-eco-title">Nuvio Web Enhanced Ecosystem Architecture</title>
+  <desc id="nwe-eco-desc">How browser extensions, Nuvio Web Enhanced, UnifiedMeta, UnifiedPoster, stream add-ons, and MPV playback interact seamlessly.</desc>
+  <defs>
+    <marker id="nwe-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#17373a"/>
+    </marker>
+    <marker id="nwe-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#176357"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="450" rx="16" fill="#f4f8f6"/>
+  <rect x="16" y="16" width="928" height="418" rx="14" fill="#fbfdfb" stroke="#cbd9d3" stroke-width="1.5"/>
+
+  <text x="480" y="50" text-anchor="middle" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="#17373a">Nuvio Web Enhanced: Connected Ecosystem</text>
+  <text x="480" y="72" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" fill="#4b6461">Fast web discovery, verified metadata and posters, multi-engine web player, and optional desktop MPV handoff</text>
+
+  <!-- Search Extension -->
+  <rect x="44" y="108" width="240" height="104" rx="10" fill="#eef5f2" stroke="#176357" stroke-width="1.5"/>
+  <text x="164" y="135" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#17373a">Nuvio for Google Search</text>
+  <text x="164" y="155" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">Google · DuckDuckGo · Brave Search</text>
+  <text x="164" y="176" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">Exact IMDb / TMDB / AniZip match</text>
+  <text x="164" y="196" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">v1.2.2 · Live /extensions ping</text>
+
+  <line x1="284" y1="160" x2="340" y2="160" stroke="#17373a" stroke-width="1.8" marker-end="url(#nwe-arrow)"/>
+
+  <!-- Core Web Client -->
+  <rect x="344" y="98" width="276" height="124" rx="12" fill="#152c2e"/>
+  <text x="482" y="128" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#ffffff">Nuvio Web Enhanced</text>
+  <text x="482" y="149" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#b7ded3">Next.js 16.4 · IndexedDB + Supabase Sync</text>
+  <text x="482" y="172" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#8fd3c2">SWR manifests/catalogs · Movie &amp; Series status</text>
+  <text x="482" y="192" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#8fd3c2">TMDB still/season backfill · UTC +1 TBA guard</text>
+  <text x="482" y="210" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#b7ded3">movi-player · shaka · hls.js · Same-origin relay</text>
+
+  <line x1="620" y1="160" x2="676" y2="160" stroke="#17373a" stroke-width="1.8" marker-end="url(#nwe-arrow)"/>
+
+  <!-- Playback Helpers -->
+  <rect x="680" y="108" width="236" height="104" rx="10" fill="#eef5f2" stroke="#176357" stroke-width="1.5"/>
+  <text x="798" y="135" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#17373a">Playback &amp; CORS Helpers</text>
+  <text x="798" y="156" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">Nuvio CORS Unlocker (Chromium MV3)</text>
+  <text x="798" y="177" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">Play in MPV (Windows desktop bridge)</text>
+  <text x="798" y="197" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">Mobile fallback: Same-origin relay</text>
+
+  <!-- Vertical Connectors to Addon Services -->
+  <line x1="416" y1="222" x2="290" y2="270" stroke="#176357" stroke-width="1.8" marker-end="url(#nwe-teal)"/>
+  <line x1="548" y1="222" x2="674" y2="270" stroke="#176357" stroke-width="1.8" marker-end="url(#nwe-teal)"/>
+
+  <!-- Bottom Left: UnifiedMeta -->
+  <rect x="44" y="274" width="420" height="132" rx="12" fill="#ffffff" stroke="#17373a" stroke-width="2"/>
+  <text x="254" y="302" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="700" fill="#17373a">UNI-Metadata-Sync (UnifiedMeta)</text>
+  <text x="254" y="323" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">Cloudflare Workers Free · Combines AIOMetadata + AniSync</text>
+  <text x="254" y="346" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">Preserves native playback IDs, filler tags &amp; backup failover</text>
+  <text x="254" y="366" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">Trims UTC-shifted TBA spam &amp; strips fake missing thumbnails</text>
+  <text x="254" y="389" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">Can point /poster to UnifiedPoster with 4.5s safe fallback</text>
+
+  <line x1="464" y1="340" x2="496" y2="340" stroke="#176357" stroke-width="2" marker-end="url(#nwe-teal)"/>
+
+  <!-- Bottom Right: UnifiedPoster + Stream Addons -->
+  <rect x="500" y="274" width="416" height="132" rx="12" fill="#e7f5ef" stroke="#176357" stroke-width="2"/>
+  <text x="708" y="302" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="700" fill="#114f45">UnifiedPoster + Stream Add-ons</text>
+  <text x="708" y="323" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">UnifiedPoster: Textless posters, transparent logos &amp; stills</text>
+  <text x="708" y="346" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">Eliminates blank covers, IMAX promo hijacks &amp; season mix-ups</text>
+  <text x="708" y="366" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">Stream resolvers (TorBox / Stremio addons) run independently</text>
+  <text x="708" y="389" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#114f45">Parallel IMDb/TMDB/TVDB/AniList · 12-33 KB WebP edge cache</text>
+</svg>

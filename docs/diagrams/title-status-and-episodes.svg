@@ -1,0 +1,54 @@
+<svg role="img" aria-labelledby="nwe-det-title nwe-det-desc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470">
+  <title id="nwe-det-title">Release Status &amp; Episode Verification Pipeline</title>
+  <desc id="nwe-det-desc">How Nuvio Web Enhanced computes Movie and Series status pills, strips fake placeholder thumbnails, and keeps UTC-safe +1 TBA episode slots.</desc>
+  <defs>
+    <marker id="det-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#17373a"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="470" rx="16" fill="#f4f8f6"/>
+  <rect x="16" y="16" width="928" height="438" rx="14" fill="#fbfdfb" stroke="#cbd9d3" stroke-width="1.5"/>
+
+  <text x="480" y="50" text-anchor="middle" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="#17373a">Release Status &amp; Episode Roster Rules</text>
+  <text x="480" y="72" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" fill="#4b6461">Accurate completion tags, aligned episode stills, and zero unannounced TBA bloat</text>
+
+  <!-- Left Card: Movie vs Series Status -->
+  <rect x="44" y="98" width="424" height="332" rx="12" fill="#ffffff" stroke="#17373a" stroke-width="1.8"/>
+  <rect x="44" y="98" width="424" height="36" rx="12" fill="#17373a"/>
+  <rect x="44" y="122" width="424" height="12" fill="#17373a"/>
+  <text x="256" y="122" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">1. Movie vs Series Status Badges</text>
+
+  <rect x="64" y="152" width="384" height="106" rx="8" fill="#eef5f2" stroke="#b9cec6"/>
+  <text x="82" y="176" font-family="'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#17373a">Movies (2 States Only)</text>
+  <text x="82" y="198" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#176357">• Released — Digital/theatrical release date is in the past</text>
+  <text x="82" y="218" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#9a6408">• Not Released — Future date or bare current year pending TMDB</text>
+  <text x="82" y="242" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#4b6461">Guarded against parent-show year inheritance</text>
+
+  <rect x="64" y="274" width="384" height="136" rx="8" fill="#e7f5ef" stroke="#176357"/>
+  <text x="82" y="298" font-family="'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#114f45">Series &amp; Anime (3 States — Never "Released")</text>
+  <text x="82" y="320" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#114f45">• Completed — TMDB Ended/Canceled or finished past run</text>
+  <text x="82" y="340" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Ongoing — Returning Series, active run, or aired + upcoming</text>
+  <text x="82" y="360" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#9a6408">• Not Released — All episodes are pre-premiere / future dated</text>
+  <text x="82" y="392" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">resolveTitleStatusSummary() in src/lib/titleDetails.ts</text>
+
+  <!-- Right Card: Thumbnails & +1 TBA -->
+  <rect x="492" y="98" width="424" height="332" rx="12" fill="#ffffff" stroke="#176357" stroke-width="1.8"/>
+  <rect x="492" y="98" width="424" height="36" rx="12" fill="#176357"/>
+  <rect x="492" y="122" width="424" height="12" fill="#176357"/>
+  <text x="704" y="122" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">2. Episode Stills &amp; +1 TBA Guard</text>
+
+  <rect x="512" y="152" width="384" height="120" rx="8" fill="#eef5f2" stroke="#b9cec6"/>
+  <text x="530" y="176" font-family="'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#17373a">No Missing or Placeholder Episode Stills</text>
+  <text x="530" y="198" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">1. Strips upstream /missing_thumbnail.png URLs safely</text>
+  <text x="530" y="218" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">2. Checks Season 1 episode number + air-date alignment</text>
+  <text x="530" y="238" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#176357">3. Backfills real TMDB stills &amp; newer seasons on modal open</text>
+  <text x="530" y="259" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#4b6461">Zero impact on dashboard or catalog loading speed</text>
+
+  <rect x="512" y="288" width="384" height="122" rx="8" fill="#fef7e6" stroke="#d99b26"/>
+  <text x="530" y="312" font-family="'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#7a4f06">UTC-Safe +1 TBA Rule (Zero Global Inventing)</text>
+  <text x="530" y="334" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#7a4f06">• Completed season with no future data -&gt; 0 TBA slots shown</text>
+  <text x="530" y="354" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#7a4f06">• IST midnight 18:30:00Z timestamps compared against exact UTC ms</text>
+  <text x="530" y="374" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#7a4f06">• Announced future run / Season 2 shows only +1 Unavailable slot</text>
+  <text x="530" y="397" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#9a6408">Preserves single missing-date finales on old (&gt;365d) shows</text>
+</svg>

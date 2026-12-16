@@ -23,6 +23,8 @@
   &nbsp;&middot;&nbsp;
   <a href="#features">Features</a>
   &nbsp;&middot;&nbsp;
+  <a href="#paired-ecosystem">Ecosystem</a>
+  &nbsp;&middot;&nbsp;
   <a href="#extensions-and-mpv-setup">Extensions &amp; MPV Setup</a>
   &nbsp;&middot;&nbsp;
   <a href="#quick-start">Quick Start</a>
@@ -67,7 +69,7 @@
 ## Features
 
 - **Artwork-Led Discovery & Search:** Browse profile catalogs and collections with stale-while-revalidate (SWR) manifest and catalog warm reads backed by live upstream refreshes. Search queries each enabled add-on catalog in parallel as it responds, so slow or subtitle/sync-only add-ons never block visible results.
-- **Title Details & Episode Finder:** View color-coded release status badges (**Released** / **Not Released** for movies; **Completed** / **Ongoing** / **Not Released** for series), age ratings, runtimes, external ratings, and up to seven cast members. Jump to an exact episode number with surrounding episodes still visible, or filter by title. [Title details guide](docs/TITLE_DETAILS.md)
+- **Title Details & Episode Finder:** View color-coded release status badges (**Released** / **Not Released** for movies; **Completed** / **Ongoing** / **Not Released** for series), age ratings, runtimes, external ratings, and up to seven cast members. Strips fake `missing_thumbnail.png` URLs automatically and backfills aligned TMDB stills and newer seasons on demand, while keeping UTC-shifted upcoming schedules cleanly capped at **+1 TBA** (and `0` fake TBA slots on completed shows). [Title details guide](docs/TITLE_DETAILS.md)
 - **Continue Watching:** Resume at the saved position with prioritized visible thumbnails, open title details with the info button, or clear progress after confirmation. The web app can recover episode titles and thumbnails for synced Kitsu progress from compatible add-ons. [Profile and progress guide](docs/LIBRARY_SYNC.md#continue-watching)
 - **Progressive Add-on Stream Picker:** See stream results as providers respond, in the active profile’s saved add-on order. Use **Reload stream add-ons** to retry after the first load completes.
 - **Multi-Engine Web Player:** Supports in-browser playback via `movi-player` (local WASM/bundle or CDN), `shaka-player`, `hls.js`, and native HTML5 video with custom external subtitle styling, delay adjustment, IntroDB/AniSkip skip segments, and **Stats for nerds** (`I`).
@@ -90,6 +92,24 @@ Open **Extensions** in Nuvio for browser-specific downloads, setup instructions,
 | **Nuvio for Google Search** | Adds an optional **Watch on Nuvio** shortcut to supported movie and series results on Google, DuckDuckGo, and Brave Search. [Chromium and Firefox releases](https://github.com/Biraj2004/nuvio-google-search/releases) |
 
 The Extensions page shows the installed extension and version when **Nuvio CORS Unlocker** or **Nuvio for Google Search** responds, confirms when **Play in MPV**'s desktop bridge is active, marks confirmed-absent add-ons as **Not installed**, and shows **Unverified** when browser detection is unavailable (check your browser’s extensions manager). **Latest** refers to the published release version or the last known download if the release lookup is unavailable.
+
+---
+
+## Paired Ecosystem
+
+<p align="center">
+  <img src="docs/diagrams/ecosystem-flow.svg" alt="Nuvio Web Enhanced Connected Ecosystem Diagram" width="880" />
+</p>
+
+<p align="center">
+  <img src="docs/diagrams/title-status-and-episodes.svg" alt="Movie and Series Status Badges and Episode Still Pipeline" width="880" />
+</p>
+
+| Companion Project | Purpose | How it pairs with Nuvio Web Enhanced |
+| --- | --- | --- |
+| [**UNI-Metadata-Sync (`UnifiedMeta`)**](https://github.com/Biraj2004/UNI-Metadata-Sync) | Combined AIOMetadata + AniSync Cloudflare Worker | Add as your single metadata addon URL for unified catalogs, anime filler tags, cleaned placeholder thumbnails, and UTC-safe `+1 TBA` episode rosters. |
+| [**UnifiedPoster**](https://github.com/Biraj2004/Unified-Poster--Addon) | Free Cloudflare-native poster, transparent logo & still engine | Plug its `/up1.<token>/poster` URL into UnifiedMeta to fix blank covers and IMAX promo hijacks with fast `12–33 KB` edge-cached WebP posters. |
+| [**Nuvio for Google Search (`v1.2.2`)**](https://github.com/Biraj2004/nuvio-google-search) | Floating **Watch on Nuvio** search button | Launches verified IMDb/TMDB/AniZip matches straight into Nuvio `/search` and reports its live version to the `/extensions` status view. |
 
 ---
 

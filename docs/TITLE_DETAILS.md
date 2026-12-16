@@ -2,6 +2,10 @@
 
 Search cards and title details identify movies with an amber **Movie** badge and series, including anime series, with a lavender **Series** badge. A recap film such as *Solo Leveling -ReAwakening-* opens as a movie. Open the *Solo Leveling* series to find **Episodes** below the synopsis.
 
+<p align="center">
+  <img src="diagrams/title-status-and-episodes.svg" alt="Release Status and Episode Roster Pipeline" width="860" />
+</p>
+
 ## Metadata, release status, and cast
 
 The row below the title shows the media type, release year, language, age rating, runtime, and color-coded release status when available:
