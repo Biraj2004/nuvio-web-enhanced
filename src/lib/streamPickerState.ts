@@ -75,3 +75,37 @@ function isLikelyMetaAddon(addon: StreamAddonDescriptor): boolean {
 export function canRequestAddonStreams(addon: StreamAddonDescriptor): boolean {
   return !isLikelySubtitleAddon(addon) && !isLikelyMetaAddon(addon);
 }
+
+export interface StreamEpisodeEntry {
+  id: string;
+  season: number;
+  episode: number;
+  unavailable?: boolean;
+}
+
+/**
+ * Determine whether a series episode should be blocked from stream lookup.
+ * Only block episodes explicitly marked unavailable (e.g., future air dates);
+ * episodes absent from an incomplete add-on season list (such as TVDB-backed
+ * catalogs lagging behind TMDB) must still query stream add-ons.
+ */
+export function resolveStreamEpisodeState<T extends StreamEpisodeEntry>(options: {
+  isSeries: boolean;
+  season?: number;
+  episode?: number;
+  addonEpisodes?: readonly T[];
+  episodeUnavailable?: boolean;
+}): { addonEpisode?: T; unavailableEpisode: boolean } {
+  if (!options.isSeries) {
+    return { addonEpisode: undefined, unavailableEpisode: Boolean(options.episodeUnavailable) };
+  }
+  const safeSeason = options.season ?? 1;
+  const safeEpisode = options.episode ?? 1;
+  const addonEpisode = options.addonEpisodes?.find(
+    (item) => item.season === safeSeason && item.episode === safeEpisode,
+  );
+  return {
+    addonEpisode,
+    unavailableEpisode: Boolean(options.episodeUnavailable || addonEpisode?.unavailable),
+  };
+}

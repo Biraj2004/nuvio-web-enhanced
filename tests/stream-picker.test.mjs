@@ -5,6 +5,7 @@ import {
   getVisibleStreamSources,
   orderStreamAddons,
   replaceStreamAddonSources,
+  resolveStreamEpisodeState,
   settleStreamSource,
 } from "../src/lib/streamPickerState.ts";
 
@@ -74,4 +75,52 @@ test("metadata providers such as AIOMetadata are excluded from stream requests w
 
   assert.equal(canRequestAddonStreams({ url: "https://aiostreams.example/manifest.json", name: "AIOStreams", enabled: true, sort_order: 5 }), true);
   assert.equal(canRequestAddonStreams({ url: "https://duck.example/manifest.json", name: "DUCK - 4K (Eng)", enabled: true, sort_order: 6 }), true);
+});
+
+test("resolveStreamEpisodeState allows TMDB-appended seasons absent from incomplete add-on rosters", () => {
+  const addonEpisodes = [
+    { id: "tt29261323:6:1", season: 6, episode: 1 },
+    { id: "tt29261323:6:2", season: 6, episode: 2, unavailable: true },
+  ];
+
+  // Season 7 episode appended from TMDB when TVDB-backed add-on stops at Season 6
+  const tmdbSeason7 = resolveStreamEpisodeState({
+    isSeries: true,
+    season: 7,
+    episode: 1,
+    addonEpisodes,
+    episodeUnavailable: false,
+  });
+  assert.equal(tmdbSeason7.addonEpisode, undefined);
+  assert.equal(tmdbSeason7.unavailableEpisode, false);
+
+  // Episode explicitly marked unavailable in add-on metadata remains blocked
+  const unairedAddon = resolveStreamEpisodeState({
+    isSeries: true,
+    season: 6,
+    episode: 2,
+    addonEpisodes,
+  });
+  assert.equal(unairedAddon.addonEpisode?.id, "tt29261323:6:2");
+  assert.equal(unairedAddon.unavailableEpisode, true);
+
+  // Episode marked unavailable by TMDB fallback remains blocked
+  const unairedTmdb = resolveStreamEpisodeState({
+    isSeries: true,
+    season: 8,
+    episode: 15,
+    addonEpisodes,
+    episodeUnavailable: true,
+  });
+  assert.equal(unairedTmdb.unavailableEpisode, true);
+
+  // Regular aired add-on episode preserves exact add-on video ID
+  const airedAddon = resolveStreamEpisodeState({
+    isSeries: true,
+    season: 6,
+    episode: 1,
+    addonEpisodes,
+  });
+  assert.equal(airedAddon.addonEpisode?.id, "tt29261323:6:1");
+  assert.equal(airedAddon.unavailableEpisode, false);
 });

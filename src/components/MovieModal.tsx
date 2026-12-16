@@ -14,8 +14,10 @@ import {
   appendMissingTmdbSeasons,
   buildAlignedAddonEpisodeMap,
   buildAlignedTmdbEpisodeMap,
+  collectTrailingTmdbSeasonEpisodes,
   findReplaceableAddonThumbnailSet,
   isGenericEpisodeTitle,
+  isSeriesYearAligned,
   parseDirectTmdbId,
   type AddonEpisode,
   type TmdbEpisodeGroupDetail,
@@ -457,8 +459,8 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
         ?? (isAnime ? arcOptions[0] : arcOptions.find((option) => option.key.startsWith("arc:")) ?? arcOptions[0])
       : undefined
   ), [arcOptions, isAnime, selectedArcKey]);
-  const extraTmdbSeasons = useMemo(() => {
-    const canAppend = Boolean(
+  const tmdbSeriesAligned = useMemo(() => {
+    const canSupplement = Boolean(
       isSeries
       && useAddonEpisodes
       && !activeArc
@@ -466,14 +468,16 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       && tmdbId != null
       && !/^(?:kitsu|mal|anilist):/i.test(String(movie.id)),
     );
-    if (!canAppend) return [];
-    const tmdbS1 = tvDetails?.seasons?.find((season) => season.season_number === 1);
-    const addonS1Ep1 = regularAddonEpisodes.find((ep) => ep.season === 1 && ep.episode === 1);
-    const addonS1Year = /^\d{4}/.exec(addonS1Ep1?.released ?? date)?.[0];
-    const tmdbS1Year = /^\d{4}/.exec(tmdbS1?.air_date ?? "")?.[0];
-    const aligned = !addonS1Year || !tmdbS1Year || Math.abs(Number(addonS1Year) - Number(tmdbS1Year)) <= 1;
-    return appendMissingTmdbSeasons(addonSeasons, tvDetails?.seasons, aligned);
-  }, [activeArc, addonSeasons, date, isAnime, isSeries, movie.id, regularAddonEpisodes, tmdbId, tvDetails?.seasons, useAddonEpisodes]);
+    return canSupplement && isSeriesYearAligned(movie, regularAddonEpisodes, tvDetails?.seasons);
+  }, [activeArc, isAnime, isSeries, movie, regularAddonEpisodes, tmdbId, tvDetails?.seasons, useAddonEpisodes]);
+  const extraTmdbSeasons = useMemo(
+    () => appendMissingTmdbSeasons(addonSeasons, tvDetails?.seasons, tmdbSeriesAligned),
+    [addonSeasons, tmdbSeriesAligned, tvDetails?.seasons],
+  );
+  const maxAddonRegularSeason = useMemo(
+    () => Math.max(0, ...addonSeasons.filter((season) => season > 0)),
+    [addonSeasons],
+  );
   const combinedAddonSeasonNumbers = useMemo(
     () => [...addonSeasons, ...extraTmdbSeasons],
     [addonSeasons, extraTmdbSeasons],
@@ -502,6 +506,12 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     () => findReplaceableAddonThumbnailSet(displayedAddonEpisodes, [movie.backdrop_path, movie.poster_path]),
     [displayedAddonEpisodes, movie.backdrop_path, movie.poster_path],
   );
+  const hasTrailingTmdbEpisodesInSeason = Boolean(
+    tmdbSeriesAligned
+    && displayedSeason > 0
+    && displayedSeason === maxAddonRegularSeason
+    && (tvDetails?.seasons?.find((season) => season.season_number === displayedSeason)?.episode_count ?? 0) > displayedAddonEpisodes.length,
+  );
   const needsTmdbSeasonSupplement = Boolean(
     isSeries
     && useAddonEpisodes
@@ -511,6 +521,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     && displayedAddonEpisodes.length > 0
     && (
       forceSeasonSupplementKey === addonSeasonSupplementKey
+      || hasTrailingTmdbEpisodesInSeason
       || displayedAddonEpisodes.some((episode) =>
         !episode.thumbnail
         || replaceableAddonThumbs.has(episode.thumbnail)
@@ -531,7 +542,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       const alignedTmdb = !activeArc && tmdbSeasonSupplement?.key === addonSeasonSupplementKey
         ? buildAlignedTmdbEpisodeMap(sourceList, tmdbSeasonSupplement.episodes)
         : undefined;
-      return sourceList.map((episode) => {
+      const baseItems: EpisodeListItem[] = sourceList.map((episode) => {
         const tmdbMatch = alignedTmdb?.get(episode.episode);
         const tmdbStill = tmdbMatch?.still_path ? metadataImage(tmdbMatch.still_path, TMDB_IMAGE_W500) : undefined;
         const isReplaceable = Boolean(episode.thumbnail && replaceableAddonThumbs.has(episode.thumbnail));
@@ -553,6 +564,29 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
           unavailable: episode.unavailable,
         };
       });
+      if (!activeArc && tmdbSeasonSupplement?.key === addonSeasonSupplementKey) {
+        const trailingTmdb = collectTrailingTmdbSeasonEpisodes(
+          sourceList,
+          tmdbSeasonSupplement.episodes,
+          displayedSeason,
+          tmdbSeriesAligned,
+          displayedSeason === maxAddonRegularSeason,
+        );
+        for (const ep of trailingTmdb) {
+          baseItems.push({
+            id: `${movie.id}:${displayedSeason}:${ep.episode_number}`,
+            name: ep.title,
+            episode_number: ep.episode_number,
+            season_number: displayedSeason,
+            air_date: ep.air_date,
+            runtime: ep.runtime,
+            still_path: ep.still_path ? metadataImage(ep.still_path, TMDB_IMAGE_W500) : undefined,
+            overview: ep.overview || undefined,
+            unavailable: ep.unavailable,
+          });
+        }
+      }
+      return baseItems;
     }
     const baseTmdbEpisodes = episodeState.key === seasonKey ? episodeState.episodes : [];
     if (baseTmdbEpisodes.length > 0 && addonFallbackEpisodes.length > 0) {
@@ -586,7 +620,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       }));
     }
     return baseTmdbEpisodes;
-  }, [activeArc, addonFallbackEpisodes, addonSeasonSupplementKey, displayedAddonEpisodes, episodeState, loadingEpisodes, movie.backdrop_path, movie.poster_path, replaceableAddonThumbs, seasonKey, tmdbSeasonSupplement, useAddonEpisodes, usingTmdbOnlySeason]);
+  }, [activeArc, addonFallbackEpisodes, addonSeasonSupplementKey, displayedAddonEpisodes, displayedSeason, episodeState, loadingEpisodes, maxAddonRegularSeason, movie.backdrop_path, movie.id, movie.poster_path, replaceableAddonThumbs, seasonKey, tmdbSeasonSupplement, tmdbSeriesAligned, useAddonEpisodes, usingTmdbOnlySeason]);
   const firstPlayableEpisode = useMemo(() => episodes.find((episode) => !episode.unavailable), [episodes]);
 
   const loadSeason = useCallback((seasonNum: number) => {
@@ -711,6 +745,31 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     setShowStreamPicker(false);
     onPlay(movie, stream, targetSeason, targetEpisode);
   };
+
+  const resolvedImdbId =
+    (externalIdentity?.movieId === movie.id ? externalIdentity.imdbId : undefined)
+    ?? movie.imdb_id
+    ?? (resolvedTmdbEntry?.movieId === movie.id ? resolvedTmdbEntry.imdbId : undefined);
+  const streamMetadata = useMemo(() => {
+    if (!movie.addon) return undefined;
+    if (movie.imdb_id === resolvedImdbId && movie.addon.tmdbId === tmdbId && movie.addon.imdbId === resolvedImdbId) {
+      return movie;
+    }
+    return {
+      ...movie,
+      imdb_id: resolvedImdbId,
+      addon: {
+        ...movie.addon,
+        tmdbId: movie.addon.tmdbId ?? tmdbId,
+        imdbId: movie.addon.imdbId ?? resolvedImdbId,
+      },
+    };
+  }, [movie, resolvedImdbId, tmdbId]);
+  const targetEpisodeUnavailable = isSeries && targetSeason != null && targetEpisode != null
+    ? episodes.find((item) =>
+        (item.season_number ?? displayedSeason) === targetSeason && item.episode_number === targetEpisode,
+      )?.unavailable
+    : undefined;
 
   return (
     <div
@@ -1131,10 +1190,11 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       {showStreamPicker && (
         <StreamPickerModal
           tmdbId={movie.id}
-          metadata={movie.addon ? movie : undefined}
+          metadata={streamMetadata}
           type={movie.media_type || (movie.title ? "movie" : "tv")}
           season={targetSeason}
           episode={targetEpisode}
+          episodeUnavailable={targetEpisodeUnavailable}
           onClose={() => setShowStreamPicker(false)}
           onPlayStream={handleStreamSelected}
         />

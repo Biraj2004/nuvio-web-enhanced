@@ -1,4 +1,4 @@
-import type { NextEpisodeMeta } from "./tmdb";
+import type { NextEpisodeMeta, TMDBMovie } from "./tmdb";
 
 export interface AddonEpisode {
   id: string;
@@ -77,6 +77,7 @@ export interface TmdbSeasonEpisodeSupplement {
   still_path?: string | null;
   overview?: string | null;
   air_date?: string | null;
+  runtime?: number;
 }
 
 /** Verify add-on episodes align with a TMDB season before filling missing stills, titles, or overviews. */
@@ -778,4 +779,232 @@ export function formatOverviewForDisplay(overview: string, visibleTitle: string)
     ...(nextAiring ? { nextAiring } : {}),
     body: remaining,
   };
+}
+
+export interface PlayerSeasonEpisodeEntry {
+  episode_number: number;
+  name?: string;
+  still_path?: string | null;
+  overview?: string | null;
+  air_date?: string | null;
+}
+
+export interface PlayerTvDetailsSummary {
+  number_of_seasons?: number;
+  seasons?: readonly TmdbSeasonOption[];
+}
+
+export function isAnimeSeriesMeta(metadata?: Partial<TMDBMovie> | null): boolean {
+  if (!metadata) return false;
+  const rawId = metadata.id != null ? String(metadata.id) : "";
+  const isJapAnimation = Array.isArray(metadata.genre_ids) && metadata.genre_ids.includes(16) && metadata.original_language === "ja";
+  return Boolean(
+    /^(?:kitsu|mal|anilist):/i.test(rawId)
+    || isJapAnimation
+    || /^anime/i.test(metadata.addon?.source?.type ?? "")
+    || metadata.genre_names?.some((genre) => /^anime$/i.test(genre)),
+  );
+}
+
+export function isSeriesYearAligned(
+  metadata: Partial<TMDBMovie> | null | undefined,
+  addonEpisodes: readonly AddonEpisode[] | undefined,
+  tmdbSeasons: readonly TmdbSeasonOption[] | undefined,
+): boolean {
+  if (!addonEpisodes?.length || !tmdbSeasons?.length) return false;
+  const tmdbS1 = tmdbSeasons.find((season) => season.season_number === 1);
+  const addonS1Ep1 = addonEpisodes.find((ep) => ep.season === 1 && ep.episode === 1);
+  const seriesDate = metadata?.first_air_date || metadata?.release_date || "";
+  const addonS1Year = /^\d{4}/.exec(addonS1Ep1?.released ?? seriesDate)?.[0];
+  const tmdbS1Year = /^\d{4}/.exec(tmdbS1?.air_date ?? "")?.[0];
+  return !addonS1Year || !tmdbS1Year || Math.abs(Number(addonS1Year) - Number(tmdbS1Year)) <= 1;
+}
+
+/**
+ * Resolve TMDB seasons strictly beyond the add-on's known seasons when an ongoing
+ * non-anime series lags on TVDB/AIOMetadata (mirroring MovieModal alignment rules).
+ */
+export function getExtraPlayerTmdbSeasons(
+  metadata: Partial<TMDBMovie> | null | undefined,
+  addonEpisodes: readonly AddonEpisode[] | undefined,
+  tmdbSeasons: readonly TmdbSeasonOption[] | undefined,
+): number[] {
+  if (!addonEpisodes?.length || !tmdbSeasons?.length || isAnimeSeriesMeta(metadata)) {
+    return [];
+  }
+  const addonSeasons = [...new Set(addonEpisodes.map((item) => item.season))];
+  const aligned = isSeriesYearAligned(metadata, addonEpisodes, tmdbSeasons);
+  return appendMissingTmdbSeasons(addonSeasons, tmdbSeasons, aligned);
+}
+
+/**
+ * Append newly aired/upcoming TMDB episodes strictly beyond the add-on's highest
+ * episode in its final regular season when TVDB/add-on metadata lags mid-season.
+ */
+export function collectTrailingTmdbSeasonEpisodes<
+  T extends { episode_number: number; name?: string; still_path?: string | null; overview?: string | null; air_date?: string | null },
+>(
+  addonSeasonEpisodes: readonly AddonEpisode[],
+  tmdbSeasonEpisodes: readonly T[] | undefined,
+  seasonNumber: number,
+  aligned: boolean,
+  isMaxAddonRegularSeason: boolean,
+): Array<T & { season: number; episode: number; title: string; released?: string | null; unavailable?: boolean }> {
+  if (!aligned || !isMaxAddonRegularSeason || !addonSeasonEpisodes.length || !tmdbSeasonEpisodes?.length) {
+    return [];
+  }
+  if (tmdbSeasonEpisodes.length <= addonSeasonEpisodes.length) return [];
+  const alignedMap = buildAlignedTmdbEpisodeMap(addonSeasonEpisodes, tmdbSeasonEpisodes);
+  if (alignedMap.size === 0) return [];
+  const maxAddonEp = Math.max(0, ...addonSeasonEpisodes.map((ep) => ep.episode));
+  const trailing = tmdbSeasonEpisodes.filter((ep) => ep.episode_number > maxAddonEp);
+  if (!trailing.length) return [];
+  return filterAiredEpisodeEntries(
+    trailing.map((ep) => ({
+      ...ep,
+      season: seasonNumber,
+      episode: ep.episode_number,
+      title: ep.name?.trim() || `Episode ${ep.episode_number}`,
+      released: ep.air_date,
+    })),
+  );
+}
+
+/**
+ * Resolve the next episode for any video player, falling back cleanly to TMDB when
+ * an aligned non-anime series continues on TMDB past the add-on's last episode or season.
+ */
+export async function resolvePlayerNextEpisode(options: {
+  metadata?: Partial<TMDBMovie> | null;
+  addonEpisodes?: readonly AddonEpisode[];
+  resolvedTmdbId: number | null;
+  season: number;
+  episode: number;
+  fetchTvDetails: (tmdbId: number) => Promise<PlayerTvDetailsSummary | null | undefined>;
+  fetchNextEpisode: (tmdbId: number, season: number, episode: number) => Promise<NextEpisodeMeta | null>;
+}): Promise<NextEpisodeMeta | null> {
+  const { metadata, addonEpisodes, resolvedTmdbId, season, episode, fetchTvDetails, fetchNextEpisode } = options;
+  if (!addonEpisodes) {
+    return resolvedTmdbId != null ? await fetchNextEpisode(resolvedTmdbId, season, episode) : null;
+  }
+
+  const addonNext = nextAddonEpisode([...addonEpisodes], season, episode);
+  if (addonNext) return addonNext;
+  if (resolvedTmdbId == null || isAnimeSeriesMeta(metadata)) return null;
+
+  const tvDetails = await fetchTvDetails(resolvedTmdbId).catch(() => null);
+  const aligned = isSeriesYearAligned(metadata, addonEpisodes, tvDetails?.seasons);
+  if (!aligned) return null;
+
+  const extraSeasons = getExtraPlayerTmdbSeasons(metadata, addonEpisodes, tvDetails?.seasons);
+  const maxAddonRegular = Math.max(0, ...addonEpisodes.filter((ep) => ep.season > 0).map((ep) => ep.season));
+  const maxAddonEpInSeason = Math.max(0, ...addonEpisodes.filter((ep) => ep.season === season).map((ep) => ep.episode));
+  const tmdbSeasonCount = tvDetails?.seasons?.find((item) => item.season_number === season)?.episode_count ?? 0;
+  const hasTrailingInCurrentSeason =
+    season > 0 && season === maxAddonRegular && episode >= maxAddonEpInSeason && tmdbSeasonCount > maxAddonEpInSeason;
+
+  if (!extraSeasons.includes(season) && !extraSeasons.includes(season + 1) && !hasTrailingInCurrentSeason) {
+    return null;
+  }
+  return await fetchNextEpisode(resolvedTmdbId, season, episode);
+}
+
+/** Resolve total season count and any supplemental TMDB season numbers for the player drawer. */
+export async function resolvePlayerSeasons(options: {
+  metadata?: Partial<TMDBMovie> | null;
+  addonEpisodes?: readonly AddonEpisode[];
+  resolvedTmdbId: number | null;
+  fetchTvDetails: (tmdbId: number) => Promise<PlayerTvDetailsSummary | null | undefined>;
+}): Promise<{ totalSeasons: number | undefined; extraSeasons: number[] }> {
+  const { metadata, addonEpisodes, resolvedTmdbId, fetchTvDetails } = options;
+  if (!addonEpisodes) {
+    if (resolvedTmdbId == null) return { totalSeasons: undefined, extraSeasons: [] };
+    const tvDetails = await fetchTvDetails(resolvedTmdbId).catch(() => null);
+    return { totalSeasons: tvDetails?.number_of_seasons, extraSeasons: [] };
+  }
+
+  const addonSeasonCount = new Set(addonEpisodes.filter((item) => !item.unavailable).map((item) => item.season)).size;
+  if (resolvedTmdbId == null || isAnimeSeriesMeta(metadata)) {
+    return { totalSeasons: addonSeasonCount || undefined, extraSeasons: [] };
+  }
+
+  const tvDetails = await fetchTvDetails(resolvedTmdbId).catch(() => null);
+  const extraSeasons = getExtraPlayerTmdbSeasons(metadata, addonEpisodes, tvDetails?.seasons);
+  const combinedCount = new Set([
+    ...addonEpisodes.filter((item) => !item.unavailable).map((item) => item.season),
+    ...extraSeasons,
+  ]).size;
+  return {
+    totalSeasons: combinedCount || undefined,
+    extraSeasons,
+  };
+}
+
+/** Resolve playable episodes for a player season drawer, seamlessly supporting TMDB-appended seasons. */
+export async function resolvePlayerSeasonEpisodes(options: {
+  metadata?: Partial<TMDBMovie> | null;
+  addonEpisodes?: readonly AddonEpisode[];
+  resolvedTmdbId: number | null;
+  seasonNum: number;
+  fetchTvDetails: (tmdbId: number) => Promise<PlayerTvDetailsSummary | null | undefined>;
+  fetchTvSeason: (tmdbId: number, seasonNumber: number) => Promise<{ episodes?: PlayerSeasonEpisodeEntry[] } | null | undefined>;
+}): Promise<{ episodes: PlayerSeasonEpisodeEntry[] }> {
+  const { metadata, addonEpisodes, resolvedTmdbId, seasonNum, fetchTvDetails, fetchTvSeason } = options;
+  if (!addonEpisodes) {
+    if (resolvedTmdbId == null) return { episodes: [] };
+    const seasonData = await fetchTvSeason(resolvedTmdbId, seasonNum);
+    return { episodes: seasonData?.episodes ?? [] };
+  }
+
+  const allAddonMatches = addonEpisodes.filter((item) => item.season === seasonNum);
+  const addonMatches = allAddonMatches
+    .filter((item) => !item.unavailable)
+    .map((item) => ({
+      episode_number: item.episode,
+      name: item.title,
+      still_path: item.thumbnail,
+      overview: item.overview,
+    }));
+  if (resolvedTmdbId == null || isAnimeSeriesMeta(metadata)) {
+    return { episodes: addonMatches };
+  }
+
+  const tvDetails = await fetchTvDetails(resolvedTmdbId).catch(() => null);
+  const aligned = isSeriesYearAligned(metadata, addonEpisodes, tvDetails?.seasons);
+  if (!aligned) return { episodes: addonMatches };
+
+  const maxAddonRegular = Math.max(0, ...addonEpisodes.filter((ep) => ep.season > 0).map((ep) => ep.season));
+  const tmdbSeasonCount = tvDetails?.seasons?.find((item) => item.season_number === seasonNum)?.episode_count ?? 0;
+  const hasTrailingInAddonSeason =
+    addonMatches.length > 0 && seasonNum === maxAddonRegular && tmdbSeasonCount > allAddonMatches.length;
+
+  const extraSeasons = getExtraPlayerTmdbSeasons(metadata, addonEpisodes, tvDetails?.seasons);
+  if (!hasTrailingInAddonSeason && (addonMatches.length > 0 || !extraSeasons.includes(seasonNum))) {
+    return { episodes: addonMatches };
+  }
+
+  const seasonData = await fetchTvSeason(resolvedTmdbId, seasonNum);
+  const rawEpisodes = Array.isArray(seasonData?.episodes) ? seasonData.episodes : [];
+  if (hasTrailingInAddonSeason) {
+    const trailing = collectTrailingTmdbSeasonEpisodes(allAddonMatches, rawEpisodes, seasonNum, aligned, true);
+    const trailingPlayable = trailing
+      .filter((ep) => !ep.unavailable)
+      .map((ep) => ({
+        episode_number: ep.episode_number,
+        name: ep.title,
+        still_path: ep.still_path,
+        overview: ep.overview,
+      }));
+    return { episodes: [...addonMatches, ...trailingPlayable] };
+  }
+  const filtered = filterAiredEpisodeEntries(
+    rawEpisodes.map((ep) => ({
+      ...ep,
+      season: seasonNum,
+      episode: ep.episode_number,
+      title: ep.name,
+      released: ep.air_date,
+    })),
+  );
+  return { episodes: filtered.filter((ep) => !ep.unavailable) };
 }

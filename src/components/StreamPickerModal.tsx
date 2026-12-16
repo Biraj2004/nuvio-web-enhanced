@@ -23,6 +23,7 @@ import {
   getVisibleStreamSources,
   orderStreamAddons,
   replaceStreamAddonSources,
+  resolveStreamEpisodeState,
   settleStreamSource,
   type StreamSource,
 } from "@/lib/streamPickerState";
@@ -35,11 +36,12 @@ interface StreamPickerModalProps {
   type: string;
   season?: number;
   episode?: number;
+  episodeUnavailable?: boolean;
   onClose: () => void;
   onPlayStream: (stream: StreamItem) => void;
 }
 
-export default function StreamPickerModal({ tmdbId, metadata, type: mediaType, season, episode, onClose, onPlayStream }: StreamPickerModalProps) {
+export default function StreamPickerModal({ tmdbId, metadata, type: mediaType, season, episode, episodeUnavailable, onClose, onPlayStream }: StreamPickerModalProps) {
   useLockBodyScroll(true);
   const panel = useDialogFocus(true, onClose);
   const { activeProfileId, loading: profilesLoading } = useProfiles();
@@ -59,6 +61,7 @@ export default function StreamPickerModal({ tmdbId, metadata, type: mediaType, s
       isSeries={isSeries}
       season={season}
       episode={episode}
+      episodeUnavailable={episodeUnavailable}
       activeProfileId={activeProfileId}
       owner={owner}
       panel={panel}
@@ -74,6 +77,7 @@ function StreamPickerModalContent({
   isSeries,
   season,
   episode,
+  episodeUnavailable,
   activeProfileId,
   owner,
   panel,
@@ -85,6 +89,7 @@ function StreamPickerModalContent({
   isSeries: boolean;
   season?: number;
   episode?: number;
+  episodeUnavailable?: boolean;
   activeProfileId: number;
   owner?: string;
   panel: React.RefObject<HTMLDivElement | null>;
@@ -95,9 +100,14 @@ function StreamPickerModalContent({
   const reloadAddons = useRef<(() => void) | null>(null);
   const source = metadata?.addon;
   const addonEpisodes = isSeries && shouldUseAddonEpisodes(source, config.addonEpisodeEnrichment) ? source?.episodes : undefined;
-  const addonEpisode = addonEpisodes?.find((item) => item.season === (season ?? 1) && item.episode === (episode ?? 1));
+  const { addonEpisode, unavailableEpisode } = resolveStreamEpisodeState({
+    isSeries,
+    season,
+    episode,
+    addonEpisodes,
+    episodeUnavailable,
+  });
   const invalidId = !tmdbId || tmdbId === "NaN";
-  const unavailableEpisode = Boolean(addonEpisodes && (!addonEpisode || addonEpisode.unavailable));
   const pluginsEnabledInitial = typeof window !== "undefined" ? getPluginsEnabledGlobal() : false;
   const [sources, setSources] = useState<StreamSource[]>([]);
   const [loadingAddons, setLoadingAddons] = useState(!invalidId && !unavailableEpisode);

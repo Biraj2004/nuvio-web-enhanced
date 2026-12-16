@@ -1,7 +1,13 @@
 "use client";
 
 import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
-import { metadataImage, nextAddonEpisode, shouldUseAddonEpisodes } from "@/lib/addonMetadata";
+import {
+  metadataImage,
+  resolvePlayerNextEpisode,
+  resolvePlayerSeasonEpisodes,
+  resolvePlayerSeasons,
+  shouldUseAddonEpisodes,
+} from "@/lib/addonMetadata";
 
 import { playbackRelayUrl, resolveExternalTicket, selectPlaybackSource } from "@/lib/playbackSource";
 import { observeBrowserPlayerFailure, releaseBrowserMedia } from "@/lib/playbackLifecycle";
@@ -893,6 +899,10 @@ export default function LocalPlayerScreen() {
     items: [],
   });
   const [totalSeasons, setTotalSeasons] = useState<number>(1);
+  const [extraTmdbSeasonsState, setExtraTmdbSeasonsState] = useState<{ movieId: string; seasons: number[] }>({
+    movieId: "",
+    seasons: [],
+  });
   const [episodesSeasonNum, setEpisodesSeasonNum] = useState<number>(() => {
     const s = searchParams.get("s");
     return s ? parseInt(s) : 1;
@@ -910,6 +920,16 @@ export default function LocalPlayerScreen() {
     ? tmdbResolution.id
     : null;
   const hasValidTmdbId = resolvedTmdbId !== null;
+  const extraTmdbSeasons = movieId && extraTmdbSeasonsState.movieId === movieId ? extraTmdbSeasonsState.seasons : [];
+  const playerSeasonOptions = addonSeasons?.length ? [...addonSeasons, ...extraTmdbSeasons] : undefined;
+  const activeSeasonIdx = playerSeasonOptions ? playerSeasonOptions.indexOf(episodesSeasonNum) : -1;
+  const prevSeasonTarget = playerSeasonOptions
+    ? (activeSeasonIdx > 0 ? playerSeasonOptions[activeSeasonIdx - 1] : null)
+    : (episodesSeasonNum > 1 ? episodesSeasonNum - 1 : null);
+  const nextSeasonTarget = playerSeasonOptions
+    ? (activeSeasonIdx >= 0 && activeSeasonIdx < playerSeasonOptions.length - 1 ? playerSeasonOptions[activeSeasonIdx + 1] : null)
+    : (episodesSeasonNum < totalSeasons ? episodesSeasonNum + 1 : null);
+  const showTotalSeasonCount = !playerSeasonOptions;
 
   const isSeriesEpisode = Boolean(movieId && (hasValidTmdbId || addonEpisodes) && (mediaType === "series" || mediaType === "tv" || season) && season && episode);
   const currentEpisodeFetchId = isSeriesEpisode ? `${movieId}:${addonEpisodes ? "addon" : "tmdb"}:${season}:${episode}` : "";
@@ -1111,8 +1131,15 @@ export default function LocalPlayerScreen() {
 
     (async () => {
       try {
-        const next = addonEpisodes ? nextAddonEpisode(addonEpisodes, Number(season), Number(episode))
-          : await fetchNextEpisode(resolvedTmdbId!, parseInt(season!), parseInt(episode!));
+        const next = await resolvePlayerNextEpisode({
+          metadata: playbackMetadata,
+          addonEpisodes,
+          resolvedTmdbId,
+          season: Number(season),
+          episode: Number(episode),
+          fetchTvDetails,
+          fetchNextEpisode,
+        });
         setNextEpisodeState({ key: currentEpisodeFetchId, meta: next });
         setNextSearching(false);
         setNextCountdown(null);
@@ -1121,21 +1148,29 @@ export default function LocalPlayerScreen() {
         setNextEpisodeState({ key: currentEpisodeFetchId, meta: null });
       }
     })();
-  }, [isSeriesEpisode, currentEpisodeFetchId, resolvedTmdbId, season, episode, addonEpisodes]);
+  }, [isSeriesEpisode, currentEpisodeFetchId, resolvedTmdbId, season, episode, addonEpisodes, playbackMetadata]);
 
   // Fetch total seasons count for the episodes panel
   useEffect(() => {
     if (!movieId || (!hasValidTmdbId && !addonEpisodes)) return;
     const isSeries = mediaType === "series" || mediaType === "tv" || season;
     if (!isSeries) return;
+    let active = true;
     (async () => {
       try {
-        const count = addonEpisodes ? new Set(addonEpisodes.filter((item) => !item.unavailable).map((item) => item.season)).size
-          : (await fetchTvDetails(resolvedTmdbId!))?.number_of_seasons;
+        const { totalSeasons: count, extraSeasons } = await resolvePlayerSeasons({
+          metadata: playbackMetadata,
+          addonEpisodes,
+          resolvedTmdbId,
+          fetchTvDetails,
+        });
+        if (!active) return;
         if (count) setTotalSeasons(count);
+        setExtraTmdbSeasonsState({ movieId, seasons: extraSeasons });
       } catch { /* ignore */ }
     })();
-  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, addonEpisodes]);
+    return () => { active = false; };
+  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, addonEpisodes, playbackMetadata]);
 
   // Fetch episodes when the episodes panel is opened or season changes
   useEffect(() => {
@@ -1143,9 +1178,14 @@ export default function LocalPlayerScreen() {
     let active = true;
     (async () => {
       try {
-        const data = addonEpisodes ? { episodes: addonEpisodes.filter((item) => !item.unavailable && item.season === episodesSeasonNum).map((item) => ({
-          episode_number: item.episode, name: item.title, still_path: item.thumbnail, overview: item.overview,
-        })) } : await fetchTvSeason(resolvedTmdbId!, episodesSeasonNum);
+        const data = await resolvePlayerSeasonEpisodes({
+          metadata: playbackMetadata,
+          addonEpisodes,
+          resolvedTmdbId,
+          seasonNum: episodesSeasonNum,
+          fetchTvDetails,
+          fetchTvSeason,
+        });
         if (active) setEpisodesState({ key: currentEpisodesKey, items: (data?.episodes || []) as PlayerEpisodeItem[] });
       } catch (e) {
         console.error("Failed to fetch season episodes", e);
@@ -1153,7 +1193,7 @@ export default function LocalPlayerScreen() {
       }
     })();
     return () => { active = false; };
-  }, [showEpisodesPanel, movieId, hasValidTmdbId, resolvedTmdbId, episodesSeasonNum, currentEpisodesKey, addonEpisodes]);
+  }, [showEpisodesPanel, movieId, hasValidTmdbId, resolvedTmdbId, episodesSeasonNum, currentEpisodesKey, addonEpisodes, playbackMetadata]);
 
 
   // --------------------------------------------------------------------------------
@@ -3268,16 +3308,16 @@ EventDump: ${JSON.stringify(collected)}`;
             {/* Season Selector */}
             <div className="flex items-center gap-2 px-4 py-3 border-b border-white/5">
               <button
-                disabled={addonSeasons ? addonSeasons.indexOf(episodesSeasonNum) <= 0 : episodesSeasonNum <= 1}
-                onClick={() => setEpisodesSeasonNum((n) => addonSeasons ? addonSeasons[addonSeasons.indexOf(n) - 1] ?? n : Math.max(1, n - 1))}
+                disabled={prevSeasonTarget === null}
+                onClick={() => { if (prevSeasonTarget !== null) setEpisodesSeasonNum(prevSeasonTarget); }}
                 className="w-7 h-7 rounded bg-white/10 text-white hover:bg-white/20 disabled:opacity-30 flex items-center justify-center font-bold text-sm"
               >‹</button>
               <span className="text-white font-semibold text-sm flex-1 text-center">
-                Season {episodesSeasonNum}{!addonSeasons && ` of ${totalSeasons}`}
+                Season {episodesSeasonNum}{showTotalSeasonCount && ` of ${totalSeasons}`}
               </span>
               <button
-                disabled={addonSeasons ? addonSeasons.indexOf(episodesSeasonNum) >= addonSeasons.length - 1 : episodesSeasonNum >= totalSeasons}
-                onClick={() => setEpisodesSeasonNum((n) => addonSeasons ? addonSeasons[addonSeasons.indexOf(n) + 1] ?? n : Math.min(totalSeasons, n + 1))}
+                disabled={nextSeasonTarget === null}
+                onClick={() => { if (nextSeasonTarget !== null) setEpisodesSeasonNum(nextSeasonTarget); }}
                 className="w-7 h-7 rounded bg-white/10 text-white hover:bg-white/20 disabled:opacity-30 flex items-center justify-center font-bold text-sm"
               >›</button>
             </div>

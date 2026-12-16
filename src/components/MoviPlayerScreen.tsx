@@ -1,7 +1,13 @@
 "use client";
 
 import { playerRoute, readPlayerSource } from "@/lib/playerRoute";
-import { metadataImage, nextAddonEpisode, shouldUseAddonEpisodes } from "@/lib/addonMetadata";
+import {
+  metadataImage,
+  resolvePlayerNextEpisode,
+  resolvePlayerSeasonEpisodes,
+  resolvePlayerSeasons,
+  shouldUseAddonEpisodes,
+} from "@/lib/addonMetadata";
 
 import { isProviderStatusMedia, playbackRelayUrl, PROVIDER_STATUS_MESSAGE, resolveExternalTicket, selectPlaybackSource } from "@/lib/playbackSource";
 import { observeBrowserPlayerFailure, readPlaybackEntry, releaseBrowserMedia, writePlaybackEntry, type PlaybackEntry } from "@/lib/playbackLifecycle";
@@ -422,7 +428,7 @@ export default function MoviPlayerScreen() {
   const { url: streamUrl, headers: streamHeadersStr, metadata: playbackMetadata } = readPlayerSource(searchParams);
   const addon = playbackMetadata?.addon;
   const addonEpisodes = shouldUseAddonEpisodes(addon, config.addonEpisodeEnrichment) ? addon?.episodes : undefined;
-  const addonSeasons = addonEpisodes && [...new Set(addonEpisodes.map((item) => item.season))];
+  const baseAddonSeasons = addonEpisodes && [...new Set(addonEpisodes.map((item) => item.season))];
   const forceProxy = searchParams.get("proxy") === "1";
   const streamProxyEnabled = config.streamProxyEnabled;
   const season = searchParams.get("s");
@@ -865,6 +871,10 @@ export default function MoviPlayerScreen() {
   // Episodes panel (TV shows only)
   const [showEpisodesPanel, setShowEpisodesPanel] = useState(false);
   const [totalSeasons, setTotalSeasons] = useState<number>(1);
+  const [extraTmdbSeasonsState, setExtraTmdbSeasonsState] = useState<{ movieId: string; seasons: number[] }>({
+    movieId: "",
+    seasons: [],
+  });
 
   const currentEntry = entryOverride?.selection === selection ? entryOverride : baseEntry;
   const mode = currentEntry?.mode;
@@ -974,6 +984,9 @@ export default function MoviPlayerScreen() {
   const tmdbKey = movieId ? `${movieId}:${mediaType ?? ""}` : "";
   const resolvedTmdbId = tmdbKey && tmdbResolution.key === tmdbKey ? tmdbResolution.id : null;
   const hasValidTmdbId = resolvedTmdbId !== null;
+  const addonSeasons = baseAddonSeasons
+    ? [...baseAddonSeasons, ...(movieId && extraTmdbSeasonsState.movieId === movieId ? extraTmdbSeasonsState.seasons : [])]
+    : undefined;
 
   // Cached TMDB metadata used for watch-progress heartbeat so mobile/desktop
   // continue-watching entries get a real title, backdrop image, and IMDb ID.
@@ -1207,29 +1220,44 @@ export default function MoviPlayerScreen() {
     const activeKey = nextEpisodeKey;
     (async () => {
       try {
-        const next = addonEpisodes ? nextAddonEpisode(addonEpisodes, Number(season), Number(episode))
-          : await fetchNextEpisode(resolvedTmdbId!, parseInt(season!), parseInt(episode!));
+        const next = await resolvePlayerNextEpisode({
+          metadata: playbackMetadata,
+          addonEpisodes,
+          resolvedTmdbId,
+          season: Number(season),
+          episode: Number(episode),
+          fetchTvDetails,
+          fetchNextEpisode,
+        });
         setNextEpisodeState({ key: activeKey, next });
       } catch (e) {
         console.error("fetchNextEpisode failed", e);
         setNextEpisodeState({ key: activeKey, next: null });
       }
     })();
-  }, [nextEpisodeKey, movieId, resolvedTmdbId, season, episode, addonEpisodes]);
+  }, [nextEpisodeKey, movieId, resolvedTmdbId, season, episode, addonEpisodes, playbackMetadata]);
 
   // Fetch total seasons count for the episodes panel
   useEffect(() => {
     if (!movieId || (!hasValidTmdbId && !addonEpisodes)) return;
     const isSeries = mediaType === "series" || mediaType === "tv" || season;
     if (!isSeries) return;
+    let active = true;
     (async () => {
       try {
-        const count = addonEpisodes ? new Set(addonEpisodes.filter((item) => !item.unavailable).map((item) => item.season)).size
-          : (await fetchTvDetails(resolvedTmdbId!))?.number_of_seasons;
+        const { totalSeasons: count, extraSeasons } = await resolvePlayerSeasons({
+          metadata: playbackMetadata,
+          addonEpisodes,
+          resolvedTmdbId,
+          fetchTvDetails,
+        });
+        if (!active) return;
         if (count) setTotalSeasons(count);
+        setExtraTmdbSeasonsState({ movieId, seasons: extraSeasons });
       } catch { /* ignore */ }
     })();
-  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, addonEpisodes]);
+    return () => { active = false; };
+  }, [movieId, hasValidTmdbId, resolvedTmdbId, mediaType, season, addonEpisodes, playbackMetadata]);
 
   // Fetch episodes when the episodes panel is opened or season changes
   useEffect(() => {
@@ -1237,16 +1265,21 @@ export default function MoviPlayerScreen() {
     const activeKey = episodesKey;
     (async () => {
       try {
-        const data = addonEpisodes ? { episodes: addonEpisodes.filter((item) => !item.unavailable && item.season === episodesSeasonNum).map((item) => ({
-          episode_number: item.episode, name: item.title, still_path: item.thumbnail, overview: item.overview,
-        })) } : await fetchTvSeason(resolvedTmdbId!, episodesSeasonNum);
+        const data = await resolvePlayerSeasonEpisodes({
+          metadata: playbackMetadata,
+          addonEpisodes,
+          resolvedTmdbId,
+          seasonNum: episodesSeasonNum,
+          fetchTvDetails,
+          fetchTvSeason,
+        });
         setEpisodesState({ key: activeKey, items: (data?.episodes as PlayerEpisodeItem[]) || [], loaded: true });
       } catch (e) {
         console.error("Failed to fetch season episodes", e);
         setEpisodesState({ key: activeKey, items: [], loaded: true });
       }
     })();
-  }, [episodesKey, hasValidTmdbId, resolvedTmdbId, episodesSeasonNum, addonEpisodes]);
+  }, [episodesKey, hasValidTmdbId, resolvedTmdbId, episodesSeasonNum, addonEpisodes, playbackMetadata]);
 
   const resumeTimeRef = useRef<number>(0);
   const resumeTimeResolvedRef = useRef<boolean>(false);
