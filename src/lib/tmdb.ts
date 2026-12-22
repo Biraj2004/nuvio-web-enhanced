@@ -1,6 +1,10 @@
 import axios from "axios";
 import type { AddonTitleMetadata } from "./addonMetadata";
-import type { TmdbEpisodeGroupDetail, TmdbEpisodeGroupSummary } from "./addonEpisodeState";
+import type {
+  EpisodeStillSupplementCandidate,
+  TmdbEpisodeGroupDetail,
+  TmdbEpisodeGroupSummary,
+} from "./addonEpisodeState";
 import type { TitleDetails } from "./titleDetails";
 
 export const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/original";
@@ -452,3 +456,37 @@ export const fetchTmdbCollectionSource = async (source: TMDBCollectionSource): P
   const { items } = await fetchTmdbCollectionSourcePage(source, 1);
   return items;
 };
+
+/**
+ * Fetch external anime episode still candidates (AniZip / Kitsu) via `/api/metadata`
+ * when TMDB and installed add-ons lack per-episode stills.
+ */
+export async function fetchAnimeEpisodeStillsFallback(
+  params: {
+    tmdbId?: number;
+    imdbId?: string;
+    tvdbId?: number;
+    kitsuId?: number;
+    startEp?: number;
+  },
+  signal?: AbortSignal,
+): Promise<EpisodeStillSupplementCandidate[]> {
+  const query = new URLSearchParams({ provider: "episode_stills" });
+  if (params.tmdbId) query.set("tmdb_id", String(params.tmdbId));
+  if (params.imdbId) query.set("imdb_id", params.imdbId);
+  if (params.tvdbId) query.set("tvdb_id", String(params.tvdbId));
+  if (params.kitsuId) query.set("kitsu_id", String(params.kitsuId));
+  if (params.startEp && params.startEp > 1) query.set("start_ep", String(params.startEp));
+  if (!params.tmdbId && !params.imdbId && !params.tvdbId && !params.kitsuId) return [];
+
+  try {
+    const res = await fetch(`/api/metadata?${query.toString()}`, {
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(6_000)]) : AbortSignal.timeout(6_000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.episodes) ? (data.episodes as EpisodeStillSupplementCandidate[]) : [];
+  } catch {
+    return [];
+  }
+}

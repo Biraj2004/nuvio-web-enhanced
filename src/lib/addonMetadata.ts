@@ -14,6 +14,7 @@ import {
 export {
   buildAddonArcOptions,
   buildAlignedAddonEpisodeMap,
+  buildStrictEpisodeStillSupplementMap,
   collectTrailingTmdbSeasonEpisodes,
   filterAiredEpisodeEntries,
   findReplaceableAddonThumbnailSet,
@@ -26,6 +27,7 @@ export {
   resolvePlayerNextEpisode,
   resolvePlayerSeasonEpisodes,
   resolvePlayerSeasons,
+  sanitizeEpisodeThumbnail,
   selectPreferredEpisodeGroup,
   selectVerifiedArcTmdbCandidate,
   shouldUseAddonEpisodes,
@@ -229,6 +231,8 @@ async function buildAddonTitle(
  * Fetch normalized episodes from enabled installed meta-capable add-ons when a title
  * was opened from TMDB Search or Library without an attached add-on payload (e.g. TVDB stills
  * missing on TMDB, or TMDB lookup unavailable).
+ * Continues scanning candidate IDs/add-ons when earlier results lack episode thumbnails, and
+ * merges missing thumbnails across aligned results without overwriting existing valid stills.
  */
 export async function fetchInstalledAddonEpisodes(
   candidateIds: ReadonlyArray<string | number | null | undefined>,
@@ -243,6 +247,22 @@ export async function fetchInstalledAddonEpisodes(
   if (!normalizedIds.length) return [];
   const controller = new AbortController();
   const requestSignal = AbortSignal.any([...(signal ? [signal] : []), controller.signal, AbortSignal.timeout(5000)]);
+  let bestEpisodes: AddonEpisode[] = [];
+  let bestThumbCount = 0;
+
+  const mergeMissingThumbnails = (base: AddonEpisode[], donor: AddonEpisode[]): AddonEpisode[] => {
+    const donorByCoord = new Map<string, string>();
+    for (const ep of donor) {
+      if (ep.thumbnail) donorByCoord.set(`${ep.season}:${ep.episode}`, ep.thumbnail);
+    }
+    if (!donorByCoord.size) return base;
+    return base.map((ep) => {
+      if (ep.thumbnail) return ep;
+      const thumb = donorByCoord.get(`${ep.season}:${ep.episode}`);
+      return thumb ? { ...ep, thumbnail: thumb } : ep;
+    });
+  };
+
   try {
     const addons = await awaitWithSignal(fetchAddons(undefined, { installedOnly: true }), requestSignal);
     const addonType = mediaType === "tv" ? "series" : "movie";
@@ -262,15 +282,30 @@ export async function fetchInstalledAddonEpisodes(
           const payload: unknown = (await response.json())?.meta;
           const details = readAddonMetaPayload<AddonDetails>(payload, candidateId);
           const episodes = normalizeAddonEpisodes(details?.videos);
-          if (episodes.length > 0) return episodes;
+          if (episodes.length === 0) continue;
+
+          const thumbCount = episodes.filter((ep) => Boolean(ep.thumbnail)).length;
+          if (!bestEpisodes.length) {
+            bestEpisodes = episodes;
+            bestThumbCount = thumbCount;
+          } else if (thumbCount > bestThumbCount) {
+            bestEpisodes = mergeMissingThumbnails(episodes, bestEpisodes);
+            bestThumbCount = bestEpisodes.filter((ep) => Boolean(ep.thumbnail)).length;
+          } else if (thumbCount > 0) {
+            bestEpisodes = mergeMissingThumbnails(bestEpisodes, episodes);
+            bestThumbCount = bestEpisodes.filter((ep) => Boolean(ep.thumbnail)).length;
+          }
+          if (bestThumbCount >= bestEpisodes.length && bestEpisodes.length > 0) {
+            return bestEpisodes;
+          }
         }
       } catch {
         /* Try next enabled meta-capable add-on. */
       }
     }
-    return [];
+    return bestEpisodes;
   } catch {
-    return [];
+    return bestEpisodes;
   } finally {
     controller.abort();
   }

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { TMDB_IMAGE_W1280, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds, resolveStremioIdToMovie, searchTmdbTvCandidates } from "@/lib/tmdb";
+import { TMDB_IMAGE_W1280, TMDB_IMAGE_W500, TMDBMovie, getGenreNames, fetchTmdbTitleDetails, fetchTvSeason, fetchTvEpisodeGroups, fetchTvEpisodeGroup, fetchExternalIds, resolveStremioIdToMovie, searchTmdbTvCandidates, fetchAnimeEpisodeStillsFallback } from "@/lib/tmdb";
 import StreamPickerModal from "./StreamPickerModal";
 import EpisodeList, { type EpisodeListItem } from "./EpisodeList";
 import DetailsScrollTop from "./DetailsScrollTop";
@@ -14,6 +14,7 @@ import {
   appendMissingTmdbSeasons,
   buildAlignedAddonEpisodeMap,
   buildAlignedTmdbEpisodeMap,
+  buildStrictEpisodeStillSupplementMap,
   collectTrailingTmdbSeasonEpisodes,
   findReplaceableAddonThumbnailSet,
   isGenericEpisodeTitle,
@@ -99,6 +100,7 @@ interface TMDBTvDetails {
   id: number;
   number_of_seasons?: number;
   seasons?: TMDBSeasonSummary[];
+  genres?: Array<{ id: number; name?: string }>;
 }
 
 function filterTmdbSeasonEpisodes(seasonNum: number, raw: unknown): EpisodeListItem[] {
@@ -173,6 +175,10 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     key: string;
     episodes: TmdbSeasonEpisodeSupplement[];
   }>();
+  const [animeStillSupplement, setAnimeStillSupplement] = useState<{
+    key: string;
+    stills: Map<number, string>;
+  }>();
   const [forceSeasonSupplementKey, setForceSeasonSupplementKey] = useState<string>("");
   
   const [imdbRating, setImdbRating] = useState<string | null>(null);
@@ -194,12 +200,16 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   const [pendingLibraryChange, setPendingLibraryChange] = useState<ReturnType<typeof getPendingLibraryChange>>();
   const [retryingLibrary, setRetryingLibrary] = useState(false);
   const libraryRemovalScope = useRef<string | null>(null);
-  const [externalIdentity, setExternalIdentity] = useState<{ movieId: number | string; imdbId: string }>();
+  const [externalIdentity, setExternalIdentity] = useState<{
+    movieId: number | string;
+    imdbId?: string;
+    tvdbId?: number;
+  }>();
   const isSeries = movie.media_type === "tv" || movie.media_type === "series" || (!movie.media_type && !movie.title && !!movie.name);
   const resolvingSeriesIdentity = Boolean(
     isSeries && !addon && directTmdbId == null && resolvedTmdbEntry?.movieId !== movie.id,
   );
-  const libraryMatchId = (externalIdentity?.movieId === movie.id ? externalIdentity.imdbId : movie.imdb_id) || movie.id;
+  const libraryMatchId = (externalIdentity?.movieId === movie.id ? externalIdentity.imdbId : undefined) || movie.imdb_id || movie.id;
   const libraryControls = useRef<HTMLDivElement>(null);
   const categoryTrigger = useRef<HTMLButtonElement>(null);
   const removeTrigger = useRef<HTMLButtonElement>(null);
@@ -419,9 +429,13 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       .then((ratings) => { if (!cancelled) setExternalRatings(ratings); });
     external.then(externalIds => {
       if (cancelled) return;
-      const imdbId = externalIds?.imdb_id;
+      const imdbId = typeof externalIds?.imdb_id === "string" && externalIds.imdb_id ? externalIds.imdb_id : undefined;
+      const rawTvdbId = Number(externalIds?.tvdb_id);
+      const tvdbId = Number.isSafeInteger(rawTvdbId) && rawTvdbId > 0 ? rawTvdbId : undefined;
+      if (imdbId || tvdbId) {
+        setExternalIdentity({ movieId: movie.id, imdbId, tvdbId });
+      }
       if (!imdbId) return;
-      setExternalIdentity({ movieId: movie.id, imdbId });
 
       if (config.imdbRatingsApiBaseUrl) {
         fetch(`${config.imdbRatingsApiBaseUrl}rating?id=${imdbId}`)
@@ -536,7 +550,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
   }, [displayedSeason, installedAddonMeta, titleKey]);
   const episodesError = (!useAddonEpisodes || usingTmdbOnlySeason) && episodeState.key === seasonKey && episodeState.error && addonFallbackEpisodes.length === 0;
   const loadingEpisodes = isSeries && (!useAddonEpisodes || usingTmdbOnlySeason) && displayedSeason !== undefined && (resolvingSeriesIdentity || (tmdbId != null && episodeState.key !== seasonKey && !episodesError));
-  const episodes = useMemo<EpisodeListItem[]>(() => {
+  const baseEpisodes = useMemo<EpisodeListItem[]>(() => {
     if (useAddonEpisodes && !usingTmdbOnlySeason) {
       const sourceList = activeArc ? activeArc.episodes : displayedAddonEpisodes;
       const alignedTmdb = !activeArc && tmdbSeasonSupplement?.key === addonSeasonSupplementKey
@@ -621,6 +635,23 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     }
     return baseTmdbEpisodes;
   }, [activeArc, addonFallbackEpisodes, addonSeasonSupplementKey, displayedAddonEpisodes, displayedSeason, episodeState, loadingEpisodes, maxAddonRegularSeason, movie.backdrop_path, movie.id, movie.poster_path, replaceableAddonThumbs, seasonKey, tmdbSeasonSupplement, tmdbSeriesAligned, useAddonEpisodes, usingTmdbOnlySeason]);
+
+  const episodes = useMemo<EpisodeListItem[]>(() => {
+    if (animeStillSupplement?.key !== seasonKey || animeStillSupplement.stills.size === 0) {
+      return baseEpisodes;
+    }
+    return baseEpisodes.map((ep) => {
+      const hasUsableStill = Boolean(ep.still_path && !replaceableAddonThumbs.has(ep.still_path));
+      if (hasUsableStill) return ep;
+      const fallbackStill = animeStillSupplement.stills.get(ep.episode_number);
+      if (!fallbackStill) return ep;
+      return {
+        ...ep,
+        still_path: fallbackStill,
+        fallback_still_path: ep.fallback_still_path,
+      };
+    });
+  }, [animeStillSupplement, baseEpisodes, replaceableAddonThumbs, seasonKey]);
   const firstPlayableEpisode = useMemo(() => episodes.find((episode) => !episode.unavailable), [episodes]);
 
   const loadSeason = useCallback((seasonNum: number) => {
@@ -664,6 +695,9 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
       externalIdentity?.movieId === movie.id ? externalIdentity.imdbId : undefined,
       movie.imdb_id,
       resolvedTmdbEntry?.movieId === movie.id ? resolvedTmdbEntry.imdbId : undefined,
+      externalIdentity?.movieId === movie.id && externalIdentity.tvdbId
+        ? `tvdb:${externalIdentity.tvdbId}`
+        : undefined,
       tmdbId != null ? `tmdb:${tmdbId}` : undefined,
       typeof movie.id === "string" ? movie.id : undefined,
     ];
@@ -686,6 +720,7 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     episodeState.key,
     externalIdentity?.imdbId,
     externalIdentity?.movieId,
+    externalIdentity?.tvdbId,
     installedAddonMeta?.key,
     isSeries,
     mediaType,
@@ -699,6 +734,64 @@ export default function MovieModal({ movie: inputMovie, onClose, onPlay }: Movie
     tmdbId,
     useAddonEpisodes,
     usingTmdbOnlySeason,
+  ]);
+
+  const isAnimationSeries = isAnime
+    || Boolean(movie.genre_ids?.includes(16))
+    || Boolean(tvDetails?.genres?.some((g) => g.id === 16));
+  const firstMissingStillEp = useMemo(
+    () => baseEpisodes.find((ep) => !ep.still_path || replaceableAddonThumbs.has(ep.still_path))?.episode_number,
+    [baseEpisodes, replaceableAddonThumbs],
+  );
+  const externalImdbForStills = (externalIdentity?.movieId === movie.id ? externalIdentity.imdbId : undefined)
+    ?? movie.imdb_id
+    ?? (resolvedTmdbEntry?.movieId === movie.id ? resolvedTmdbEntry.imdbId : undefined);
+  const externalTvdbForStills = externalIdentity?.movieId === movie.id ? externalIdentity.tvdbId : undefined;
+  const externalKitsuForStills = useMemo(() => {
+    const raw = typeof movie.id === "string" ? movie.id : "";
+    const m = /^kitsu:([1-9]\d*)$/i.exec(raw.trim());
+    return m ? Number(m[1]) : undefined;
+  }, [movie.id]);
+
+  useEffect(() => {
+    if (!isSeries || !isAnimationSeries || loadingEpisodes || displayedSeason === undefined) return;
+    if (firstMissingStillEp === undefined || animeStillSupplement?.key === seasonKey) return;
+    if (!tmdbId && !externalImdbForStills && !externalTvdbForStills && !externalKitsuForStills) return;
+
+    let active = true;
+    const controller = new AbortController();
+    void fetchAnimeEpisodeStillsFallback(
+      {
+        tmdbId,
+        imdbId: externalImdbForStills,
+        tvdbId: externalTvdbForStills,
+        kitsuId: externalKitsuForStills,
+        startEp: firstMissingStillEp,
+      },
+      controller.signal,
+    ).then((candidates) => {
+      if (!active) return;
+      const aligned = buildStrictEpisodeStillSupplementMap(baseEpisodes, candidates, displayedSeason);
+      setAnimeStillSupplement({ key: seasonKey, stills: aligned });
+    });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    animeStillSupplement?.key,
+    baseEpisodes,
+    displayedSeason,
+    externalImdbForStills,
+    externalKitsuForStills,
+    externalTvdbForStills,
+    firstMissingStillEp,
+    isAnimationSeries,
+    isSeries,
+    loadingEpisodes,
+    seasonKey,
+    tmdbId,
   ]);
 
   useEffect(() => {

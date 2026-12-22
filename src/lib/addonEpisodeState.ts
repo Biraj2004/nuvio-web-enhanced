@@ -53,7 +53,7 @@ const ISO_DATE_PREFIX = /^(\d{4}-\d{2}-\d{2})/;
 const NON_MIDNIGHT_TZ_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T(?!00:00:00(?:\.0+)?(?:Z|[+-]00:00)?$)\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 const GENERIC_EPISODE_TITLE = /^(?:episode|ep\.?)\s*#?\s*\d+$/i;
 const TBA_EPISODE_TITLE = /^(?:tba|tbd|to be announced|unannounced|untitled)$/i;
-const PLACEHOLDER_EPISODE_THUMBNAIL = /(?:^|\/)(?:missing[-_]?thumbnail|no[-_]?thumbnail|default[-_]?thumbnail|empty[-_]?thumbnail|placeholder[-_]?thumbnail|episode[-_]?placeholder)\.(?:png|jpe?g|webp|svg)$/i;
+const PLACEHOLDER_EPISODE_THUMBNAIL = /(?:^|\/)(?:missing(?:[-_]?thumbnail|[-_]?image)?|no[-_]?(?:thumbnail|image)|default[-_]?thumbnail|empty[-_]?thumbnail|placeholder[-_]?thumbnail|episode[-_]?placeholder)\.(?:png|jpe?g|webp|svg)$|\/missing\//i;
 
 /** Reject empty or known add-on placeholder episode thumbnail URLs (e.g. AIOMetadata's missing_thumbnail.png). */
 export function sanitizeEpisodeThumbnail(value: unknown): string | undefined {
@@ -208,6 +208,73 @@ export function buildAlignedAddonEpisodeMap(
   if (overlapCount === 0) return new Map();
   if (datedComparisons > 0 && datedMatches === 0) return new Map();
   return byEpisode;
+}
+
+export interface EpisodeStillSupplementCandidate {
+  episode: number;
+  season?: number;
+  airDate?: string;
+  image: string;
+}
+
+/**
+ * Strictly align external anime episode stills (e.g. AniZip / Kitsu) against displayed episodes.
+ * Requires air-date alignment (<= 7 days) when dates exist, rejects misaligned seasons/sources,
+ * and filters individual mismatched episodes so wrong screenshots are never attached.
+ */
+export function buildStrictEpisodeStillSupplementMap(
+  targetEpisodes: ReadonlyArray<{
+    episode_number: number;
+    season_number?: number;
+    air_date?: string | null;
+  }>,
+  candidates: readonly EpisodeStillSupplementCandidate[],
+  targetSeason?: number,
+): Map<number, string> {
+  if (!targetEpisodes.length || !candidates.length) return new Map();
+
+  const targetByEp = new Map<number, { airDay?: string }>();
+  for (const ep of targetEpisodes) {
+    if (typeof ep?.episode_number === "number" && ep.episode_number >= 1) {
+      const airDay = ep.air_date && ISO_DATE_PREFIX.exec(ep.air_date.trim())?.[1];
+      targetByEp.set(ep.episode_number, { airDay: airDay || undefined });
+    }
+  }
+  if (!targetByEp.size) return new Map();
+
+  const validCandidates: Array<{ episode: number; airDay?: string; url: string }> = [];
+  let datedComparisons = 0;
+  let datedMatches = 0;
+
+  for (const cand of candidates) {
+    if (typeof cand?.episode !== "number" || cand.episode < 1) continue;
+    if (cand.season !== undefined && targetSeason !== undefined && cand.season !== targetSeason) continue;
+    const sanitized = sanitizeEpisodeThumbnail(cand.image);
+    if (!sanitized || !sanitized.startsWith("https://")) continue;
+
+    const target = targetByEp.get(cand.episode);
+    if (!target) continue;
+
+    const candDay = cand.airDate && ISO_DATE_PREFIX.exec(cand.airDate.trim())?.[1];
+    if (target.airDay && candDay) {
+      datedComparisons += 1;
+      const diff = Math.abs(Date.parse(`${target.airDay}T00:00:00Z`) - Date.parse(`${candDay}T00:00:00Z`));
+      if (!Number.isFinite(diff) || diff > 7 * 24 * 3600_000) {
+        continue;
+      }
+      datedMatches += 1;
+    }
+    validCandidates.push({ episode: cand.episode, airDay: candDay || undefined, url: sanitized });
+  }
+
+  if (!validCandidates.length || datedMatches === 0) return new Map();
+  if (datedComparisons > 0 && datedMatches === 0) return new Map();
+
+  const out = new Map<number, string>();
+  for (const item of validCandidates) {
+    if (!out.has(item.episode)) out.set(item.episode, item.url);
+  }
+  return out;
 }
 
 /** Return true when an add-on episode title is only a generic placeholder (e.g. "Episode 2"). */

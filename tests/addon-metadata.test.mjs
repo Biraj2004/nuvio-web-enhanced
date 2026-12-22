@@ -5,6 +5,7 @@ import {
   buildAddonArcOptions,
   buildAlignedAddonEpisodeMap,
   buildAlignedTmdbEpisodeMap,
+  buildStrictEpisodeStillSupplementMap,
   filterAiredEpisodeEntries,
   findReplaceableAddonThumbnailSet,
   formatOverviewForDisplay,
@@ -479,4 +480,39 @@ test("parseDirectTmdbId, repeated-backdrop replacement, and TMDB->addon still ba
     addonWithTvdbStills,
   );
   assert.equal(mismatch.size, 0);
+});
+
+test("buildStrictEpisodeStillSupplementMap fills air-date-aligned anime stills and rejects mismatched segments", () => {
+  assert.equal(sanitizeEpisodeThumbnail("https://artworks.thetvdb.com/banners/images/missing/episode.jpg"), undefined);
+  assert.equal(sanitizeEpisodeThumbnail("https://media.kitsu.app/episodes/missing.png"), undefined);
+
+  const tmdbSeason = [
+    { episode_number: 1, season_number: 1, air_date: "1992-04-13" },
+    { episode_number: 382, season_number: 1, air_date: "2001-01-12" },
+    { episode_number: 383, season_number: 1, air_date: "2001-01-19" },
+  ];
+
+  // Accepts matching dates (within 7 days) and strips placeholders
+  const aligned = buildStrictEpisodeStillSupplementMap(
+    tmdbSeason,
+    [
+      { episode: 1, season: 1, airDate: "1992-04-13T00:00:00Z", image: "https://media.kitsu.app/ep1.jpg" },
+      { episode: 382, season: 1, airDate: "2001-01-12T00:00:00Z", image: "https://artworks.thetvdb.com/banners/ep382.jpg" },
+      { episode: 383, season: 1, airDate: "2001-01-19T00:00:00Z", image: "https://artworks.thetvdb.com/banners/images/missing/episode.jpg" },
+    ],
+    1,
+  );
+  assert.equal(aligned.get(1), "https://media.kitsu.app/ep1.jpg");
+  assert.equal(aligned.get(382), "https://artworks.thetvdb.com/banners/ep382.jpg");
+  assert.equal(aligned.get(383), undefined);
+
+  // Rejects mismatched bundle vs segment schedules completely
+  const mismatched = buildStrictEpisodeStillSupplementMap(
+    tmdbSeason,
+    [
+      { episode: 382, season: 1, airDate: "2008-06-06T00:00:00Z", image: "https://artworks.thetvdb.com/wrong.jpg" },
+    ],
+    1,
+  );
+  assert.equal(mismatched.size, 0);
 });
