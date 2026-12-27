@@ -62,7 +62,10 @@
 - **Production Deployment:** [https://nuvio-web-enhanced-rho.vercel.app/](https://nuvio-web-enhanced-rho.vercel.app/)
 - **Source Repository:** [https://github.com/Biraj2004/nuvio-web-enhanced](https://github.com/Biraj2004/nuvio-web-enhanced)
 
-> **Notice:** Nuvio Web Enhanced is a software interface only. It does not host, index, or distribute any media content. Use only media sources, add-ons, and accounts you are authorized to access. See [TERMS.md](TERMS.md) and [PRIVACY.md](PRIVACY.md).
+### Client Interface, No Built-In Add-ons & Public Data Disclaimer
+
+- **No Built-In Add-ons, Plugins, or Media:** Nuvio Web Enhanced is strictly a bring-your-own-source client interface. It does **not** provide, bundle, host, distribute, or maintain any Stremio add-ons, scraper repositories, media files, or streams.
+- **Public & User-Supplied Metadata Only:** All titles, release details, episode stills, ratings, and catalogs displayed come exclusively from publicly available sources (TMDB, AniZip, IntroDB, AniSkip) or external add-ons and URLs you configure—none of that media data is owned, created, or claimed by the developer. See [TERMS.md](TERMS.md) and [PRIVACY.md](PRIVACY.md).
 
 ---
 

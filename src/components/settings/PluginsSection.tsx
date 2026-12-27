@@ -279,6 +279,10 @@ export default function PluginsSection() {
         during stream discovery. Plugin scrapers require a TMDB API key (set it under Integrations).
       </p>
 
+      <div className="bg-[#1a1a1a] border border-white/5 rounded-2xl p-4 mb-6 text-xs leading-relaxed text-[#888]">
+        <span className="font-semibold text-white">No Built-In Scrapers:</span> Nuvio Web Enhanced does not provide, host, or endorse any plugin repositories or media streams. You choose which external URLs to load.
+      </div>
+
       {/* OVERVIEW Header */}
       <p className="text-xs font-bold text-[#666] uppercase tracking-widest mb-3">Overview</p>
 

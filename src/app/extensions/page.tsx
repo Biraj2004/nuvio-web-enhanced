@@ -67,6 +67,9 @@ export default function ExtensionsPage() {
                 GitHub <ArrowUpRight aria-hidden="true" className="size-3.5" />
               </ExternalLink>
             </div>
+            <p className="mt-2 basis-full border-t border-white/8 pt-4 text-xs leading-relaxed text-(--nuvio-text-muted)">
+              <strong className="text-white">Disclaimer:</strong> Nuvio Web Enhanced is a client interface only—we do not provide, bundle, host, or endorse any streaming add-ons, scraper plugins, or media files. All titles, metadata, and artwork come strictly from public databases and user-configured external add-ons.
+            </p>
           </footer>
         </div>
       </main>

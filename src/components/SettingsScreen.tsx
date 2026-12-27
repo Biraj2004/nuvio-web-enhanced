@@ -196,8 +196,11 @@ export default function SettingsScreen() {
             {active === "advanced" && <AdvancedSection key={scope} />}
 
             {/* Footer */}
-            <div className="mt-16 text-center text-[#555] text-xs flex flex-col items-center gap-1">
-              <p>Made with ❤️ by Tapframe and friends</p>
+            <div className="mt-16 text-center text-[#555] text-xs flex flex-col items-center gap-1.5">
+              <p className="max-w-md leading-relaxed text-[#777]">
+                Client interface only — provides no built-in add-ons, scrapers, or streams. Metadata &amp; artwork come from public sources and external add-ons you connect.
+              </p>
+              <p className="mt-1">Made with ❤️ by Tapframe and friends</p>
               <div className="flex items-center gap-3 mt-2">
                 {config.contributionsUrl && (
                   <ExternalLink href={config.contributionsUrl} className={footerLink}>Contributions <ArrowUpRight aria-hidden="true" className="size-3.5" /></ExternalLink>

@@ -107,6 +107,10 @@ export default function AddonsSection() {
         scrapers, use the Plugins section instead.
       </p>
 
+      <div className="bg-[#1a1a1a] border border-white/5 rounded-2xl p-4 mb-6 text-xs leading-relaxed text-[#888]">
+        <span className="font-semibold text-white">Bring-Your-Own Addons Only:</span> Nuvio Web Enhanced does not provide, bundle, host, or maintain any add-ons, catalogs, or streams. Any addon URL added here belongs to its external operator, and metadata comes strictly from public sources or your connected add-ons.
+      </div>
+
       <p className="text-xs font-bold text-[#666] uppercase tracking-widest mb-3">Add Addon</p>
       <div className="bg-[#1a1a1a] border border-white/5 rounded-2xl p-5 mb-8 flex flex-col gap-3">
         <input

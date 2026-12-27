@@ -7,9 +7,9 @@ By accessing, cloning, deploying, or using Nuvio Web Enhanced ("the Software"), 
 
 ## 1. Software Interface Only — No Media Hosting
 
-Nuvio Web Enhanced is open-source client software designed to organize personal catalogs and play compatible media streams. **The Software and its maintainers do not host, store, index, upload, cache permanently, distribute, or control any media files, video/audio streams, subtitles, or third-party add-ons.**
+Nuvio Web Enhanced is open-source client software designed to organize personal catalogs and play compatible media streams. **The Software and its maintainers do not provide, bundle, host, store, index, upload, cache permanently, distribute, or control any media files, video/audio streams, subtitles, scraper plugins, or third-party add-ons.**
 
-The Software does not ship with pre-installed copyrighted media streams. Any catalogs, metadata, cloud storage items, or media streams accessed through the interface originate from external services, local files, or URLs explicitly configured or provided by the user.
+The Software does not ship with pre-installed add-ons or copyrighted media streams. Any add-ons, scraper repositories, catalogs, metadata, cloud storage items, or media streams accessed through the interface originate solely from publicly available databases or external services, local files, and URLs explicitly configured or provided by the user—none of which belong to or are claimed by the developer.
 
 ## 2. User Responsibility & Lawful Use
 

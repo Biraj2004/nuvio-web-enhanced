@@ -141,8 +141,13 @@ export default function Home() {
         </Link>
       </main>
 
-      <footer className="text-center text-[#555] text-xs py-6">
-        Powered by Nuvio · Tapframe &amp; friends
+      <footer className="mx-auto max-w-2xl px-6 py-6 text-center text-xs leading-relaxed text-[#666] space-y-1.5">
+        <p className="text-[#888]">
+          Client interface only — Nuvio Web Enhanced provides no add-ons, streams, or media files. Metadata &amp; artwork come strictly from public sources and external add-ons you connect.
+        </p>
+        <p className="text-[#555]">
+          Powered by Nuvio · Tapframe &amp; friends
+        </p>
       </footer>
 
       {showToast && (
