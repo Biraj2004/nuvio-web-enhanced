@@ -141,12 +141,20 @@ export default function Home() {
         </Link>
       </main>
 
-      <footer className="mx-auto max-w-2xl px-6 py-6 text-center text-xs leading-relaxed text-[#666] space-y-1.5">
+      <footer className="mx-auto max-w-2xl px-6 py-6 text-center text-xs leading-relaxed text-[#666] space-y-2">
         <p className="text-[#888]">
           Client interface only — Nuvio Web Enhanced provides no add-ons, streams, or media files. Metadata &amp; artwork come strictly from public sources and external add-ons you connect.
         </p>
+        <p className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[#777]">
+          <span className="text-[#555]">Hosted Suite:</span>
+          <a href="https://uni-metadata-sync.newkid.workers.dev/" target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">UnifiedMeta ↗</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://dupur-matinee.newkid.workers.dev/" target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">Dupur Matinee ↗</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://torbox-library-sync-addon.vercel.app/" target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">Torbox Library Sync ↗</a>
+        </p>
         <p className="text-[#555]">
-          Powered by Nuvio · Tapframe &amp; friends
+          Maintained by <a href="https://iambiraj.vercel.app" target="_blank" rel="noopener noreferrer" className="text-[#888] hover:text-white hover:underline">Biraj Sarkar</a> · Powered by Nuvio · Tapframe &amp; friends
         </p>
       </footer>
 

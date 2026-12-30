@@ -110,8 +110,9 @@ The Extensions page shows the installed extension and version when **Nuvio CORS 
 
 | Companion Project | Purpose | How it pairs with Nuvio Web Enhanced |
 | --- | --- | --- |
-| [**UNI-Metadata-Sync (`UnifiedMeta`)**](https://github.com/Biraj2004/UNI-Metadata-Sync) | Combined AIOMetadata + AniSync Cloudflare Worker | Add as your single metadata addon URL for unified catalogs, anime filler tags, cleaned placeholder thumbnails, and UTC-safe `+1 TBA` episode rosters. |
-| [**UnifiedPoster**](https://github.com/Biraj2004/Unified-Poster--Addon) | Free Cloudflare-native poster, transparent logo & still engine | Plug its `/up1.<token>/poster` URL into UnifiedMeta to fix blank covers and IMAX promo hijacks with fast `12–33 KB` edge-cached WebP posters. |
+| [**UNI-Metadata-Sync (`UnifiedMeta`)**](https://github.com/Biraj2004/UNI-Metadata-Sync) | Combined AIOMetadata + AniSync Cloudflare Worker | Add as your single metadata addon URL for unified catalogs, anime filler tags, cleaned placeholder thumbnails, and UTC-safe `+1 TBA` episode rosters ([live](https://uni-metadata-sync.newkid.workers.dev/)). |
+| [**Dupur Matinee**](https://github.com/Biraj2004/Dupur-Matinee) | Rule-based Bengali cinema archive (`Dupur Bengali Movies`) | Serves a curated 21-card daily 70/30 IST Bengali shelf directly or bundled inside UnifiedMeta ([live](https://dupur-matinee.newkid.workers.dev/)). |
+| [**Torbox Library Sync Addon**](https://github.com/Biraj2004/torbox-library-sync-addon) | Stateless TorBox Torrent / WebDL / Usenet streamer | Connects personal TorBox cloud media cleanly via HKDF + AES-256-GCM tokens and key-free `/play/` redirects ([live](https://torbox-library-sync-addon.vercel.app/)). |
 | [**Nuvio for Google Search (`v1.2.2`)**](https://github.com/Biraj2004/nuvio-google-search) | Floating **Watch on Nuvio** search button | Launches verified IMDb/TMDB/AniZip matches straight into Nuvio `/search` and reports its live version to the `/extensions` status view. |
 
 ---
